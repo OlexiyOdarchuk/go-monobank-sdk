@@ -126,13 +126,16 @@ func noteRefusal(err error, note string) error {
 
 // beside returns the answer of a 200 that says of an error, nil for any other err: a
 // write may have made something, and its id stands beside that.
-func beside(err error) object {
+func beside(err error) object { return firstFields(refusedBody(err)) }
+
+// refusedBody is the body of a 200 that says of an error, nil for any other err.
+func refusedBody(err error) []byte {
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
 		return nil
 	}
 
-	return firstFields(jsonfield.WithoutMark(refused.Body))
+	return jsonfield.WithoutMark(refused.Body)
 }
 
 // withNote adds note, which says that a write may have taken effect.
@@ -689,7 +692,8 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 		o := beside(err)
 		*out, _ = decode[T](o)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
-		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) {
+		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) &&
+			(o == nil || !errcode.DataBeside(req.Context(), refusedBody(err))) {
 			return nil, err
 		}
 

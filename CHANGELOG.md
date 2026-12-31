@@ -712,8 +712,10 @@
 - **Увага: `errCode` без `invoiceId` — відмова банку (`*monobank.APIError` з цим кодом) у
   `acquiring.InvoiceStatus`, `PollInvoice`, `SyncPayment`, `PaymentDirect` і `WalletPayment` (#711)**, хай що
   стоїть поруч: `failureReason`, `message`, невідоме поле. Досі це була помилка `the answer has no invoiceId, but
-  errCode …`, яку `acquiring.Code` не читав. Прочитаний стан, як і раніше, приходить поруч, `PollInvoice` так само
-  закінчується, а `monobank.MayHaveBeenDone` після запису лишається `true`. Повторений `errCode` — відмова, лише
+  errCode …`, яку `acquiring.Code` не читав. Прочитаний стан, як і раніше, приходить поруч, а
+  `monobank.MayHaveBeenDone` після запису лишається `true`. `PollInvoice` закінчується на такій відповіді, як і
+  раніше, але з кодом `TMR` (забагато запитів) тепер чекає й питає далі. `errors.Is(err,
+  monobank.ErrEmptyResponse)` для такої відповіді тепер `false`: це відмова, а не відповідь без потрібного поля. Повторений `errCode` — відмова, лише
   якщо поруч немає нічого, крім `errText`, `message`, `errorDescription`, `errorCode` і номера трасування.
 - Один byte order mark перед JSON відповіді пропускають усі клієнти, а не лише `installment` (#711): і в
   успішній відповіді, і в тілі помилки. Досі це була помилка `not JSON (offset 1)`. Другий поспіль чи той, що

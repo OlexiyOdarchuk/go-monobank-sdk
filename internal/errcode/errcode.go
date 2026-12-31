@@ -52,6 +52,12 @@ const invoiceID = "invoiceId"
 // fields are an error there too. [Strict] then changes nothing.
 func Data(ctx context.Context) context.Context { return with(ctx, data) }
 
+// DataBeside reports whether body, a refusal that a call marked with [Data] got,
+// has anything beside what describes an error: a state that the caller can read.
+func DataBeside(ctx context.Context, body []byte) bool {
+	return Of(ctx) == data && !lenient.Refusal(body, "message")
+}
+
 // Strict marks a call of the SDK for which any of the fields is an error,
 // whatever stands beside it.
 func Strict(ctx context.Context) context.Context {

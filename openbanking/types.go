@@ -11,6 +11,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -689,7 +690,7 @@ func Messages(err error) []ClientMessage {
 		return nil
 	}
 
-	return messagesIn(apiErr.Body)
+	return messagesIn(jsonfield.WithoutMark(apiErr.Body))
 }
 
 // messagesIn is [Messages] for the body itself.

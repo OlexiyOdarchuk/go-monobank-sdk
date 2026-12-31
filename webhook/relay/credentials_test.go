@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -171,6 +172,27 @@ func TestAccountTokenIsCheckedWithTheBank(t *testing.T) {
 	})
 }
 
+// The bank's answer is read as in the clients: without one byte order mark.
+func TestAccountCheckSkipsAByteOrderMark(t *testing.T) {
+	const info = `{"clientId":"` + ownerID + `","name":"Owner","accounts":[],"other":1}`
+	for mark, want := range map[string]int{"": 200, "\ufeff": 200, "\ufeff\ufeff": 503} {
+		synctest.Test(t, func(t *testing.T) {
+			bank := &fakeBank{}
+			bank.page.Store(&bankPage{http.StatusOK, "application/json", mark + info})
+			h := accountRelay(t, bank, nil).APIHandler()
+			require.Equal(t, want, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code, "%q", mark)
+			if want != http.StatusOK {
+				return
+			}
+			rec := call(t, h, http.MethodGet, "/personal/client-info", ownerToken, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			assert.InDelta(t, 1, got["other"], 0)
+		})
+	}
+}
+
 func TestBankChecksAreLimitedToOnePerFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bank := &fakeBank{}
@@ -311,6 +333,7 @@ func TestRefusalsOfTheBank(t *testing.T) {
 		{"JSON 403 of an unknown type", bankPage{http.StatusForbidden, "application/x-unknown", refusal}},
 		{"403 with no body", bankPage{http.StatusForbidden, "", ""}},
 		{"403 with a blank body", bankPage{http.StatusForbidden, "text/plain", "\r\n"}},
+		{"JSON 403 behind a mark", bankPage{http.StatusForbidden, "application/json", "\ufeff" + refusal}},
 		{"JSON 401", bankPage{http.StatusUnauthorized, "application/json", refusal}},
 		{"HTML 401", bankPage{http.StatusUnauthorized, "text/html", blockPage}},
 	} {

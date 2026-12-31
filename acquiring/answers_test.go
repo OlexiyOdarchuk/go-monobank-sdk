@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -692,6 +693,24 @@ func countedPages(t *testing.T, bodies ...string) (*acquiring.Client, *int) {
 	return cli, &n
 }
 
+// TMR says to slow down, whatever stands beside it, so the poll goes on.
+func TestPollInvoice_tooManyRequestsWithoutAnInvoice(t *testing.T) {
+	for _, body := range []string{
+		`{"errCode":"TMR"}`,
+		`{"errCode":"TMR","message":"m"}`,
+		`{"errCode":"TMR","status":"failure"}`,
+		`{"errCode":"TMR","failureReason":"r"}`,
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			cli, sent := countedPages(t, body, body, `{"invoiceId":"a","status":"success","amount":1,"ccy":980}`)
+			out, err := cli.PollInvoice(t.Context(), "a", acquiring.PollOptions{})
+			require.NoError(t, err, body)
+			assert.Equal(t, acquiring.InvoiceSuccess, out.Status, body)
+			assert.Equal(t, 3, *sent, body)
+		})
+	}
+}
+
 func TestSubscriptionPaymentsAll_badRowKeepsTheOthers(t *testing.T) {
 	const row = `{"status":"success","amount":2,"ccy":980}`
 	cli := pages(t,
@@ -1081,8 +1100,10 @@ func TestLostRows_nameTheID(t *testing.T) {
 // as before the answer without an invoiceId was a refusal (#711).
 func TestInvoiceStatus_stateBesideARefusal(t *testing.T) {
 	for body, want := range map[string]*acquiring.InvoiceStatusResponse{
-		`{"errCode":"Q7"}`:                                            nil,
-		`{"errCode":"Q7","failureReason":"r"}`:                        nil,
+		`{"errCode":"Q7"}`: nil,
+		`{"errCode":"Q7","message":"m","errText":"t","traceId":"t"}`:  nil,
+		`{"errCode":"Q6","errCode":"Q7"}`:                             nil,
+		`{"errCode":"Q7","failureReason":"r"}`:                        {FailureReason: "r", ErrCode: "Q7"},
 		`{"errCode":"Q7","status":"failure","failureReason":"r"}`:     {Status: acquiring.InvoiceFailure, FailureReason: "r", ErrCode: "Q7"},
 		`{"errCode":"Q7","status":"processing","amount":1,"ccy":980}`: {Status: acquiring.InvoiceProcessing, Amount: money.New(1, 980), FinalAmount: money.New(0, 980), Currency: 980, ErrCode: "Q7"},
 	} {
@@ -1093,6 +1114,15 @@ func TestInvoiceStatus_stateBesideARefusal(t *testing.T) {
 		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
 		assert.Equal(t, want, polled, body)
 	}
+	pay, err := answering(`{"errCode":"Q7","failureReason":"r"}`).PaymentDirect(t.Context(),
+		&acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
+	assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err))
+	require.NotNil(t, pay)
+	assert.Equal(t, "r", pay.FailureReason)
+	pay, err = answering(`{"errCode":"Q7","message":"m"}`).PaymentDirect(t.Context(),
+		&acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
+	assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err))
+	assert.Nil(t, pay)
 	// An error of another field comes alone, whatever the invoice.
 	got, err := answering(`{"errorDescription":"no","invoiceId":"a","status":"failure","amount":1,"ccy":980}`).InvoiceStatus(t.Context(), "a")
 	require.Error(t, err)
