@@ -14,9 +14,11 @@ import (
 // the caller the rest. They are private for the reason given in
 // statement_wire.go.
 
-// createdLink is the address of a link in the answer to a call that creates
-// something, empty when there is none.
-type createdLink string
+// createdLink is a link in the answer to a call that creates something.
+type createdLink struct {
+	address string
+	came    bool // it is there and not null, whatever it is
+}
 
 // UnmarshalJSON never fails. A text in place of the object is the address.
 func (l *createdLink) UnmarshalJSON(data []byte) error {
@@ -30,12 +32,12 @@ func (l *createdLink) UnmarshalJSON(data []byte) error {
 		_ = json.Unmarshal(data, &link)
 		text = link.Href
 	}
-	*l = createdLink(text)
+	*l = createdLink{address: text, came: string(data) != "null"}
 
 	return nil
 }
 
-func (l createdLink) href() *Href { return lenientLink(l).href() }
+func (l createdLink) href() *Href { return lenientLink(l.address).href() }
 
 type startLinkWire struct {
 	StartAuthorisation createdLink `json:"startAuthorisation"`
@@ -110,6 +112,17 @@ func (w *startAuthorisationWire) response() *StartAuthorisationResponse {
 }
 
 func (w *startAuthorisationWire) model() any { return w.response() }
+
+// lacks reports a scaRedirect without an address: the customer is to be sent
+// there. The spec allows an answer without the link.
+func (w *startAuthorisationWire) lacks() (string, error) {
+	const field = "_links.scaRedirect.href"
+	if links := w.Links.value; links != nil && links.SCARedirect.came && links.SCARedirect.href() == nil {
+		return field, noField(field)
+	}
+
+	return "", nil
+}
 
 // LogValue and Format mask the answer as [StartAuthorisationResponse] does.
 func (w startAuthorisationWire) LogValue() slog.Value { return w.response().LogValue() }
@@ -245,7 +258,7 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 		switch {
 		case amount == nil:
 			lost.add(row, ".balanceAmount", noAmount)
-		case isBlank(string(amount.Currency)):
+		case !currencyPattern.MatchString(string(amount.Currency)):
 			lost.add(row, ".balanceAmount.currency", noAmount)
 		case !amountPattern.MatchString(string(amount.Value)):
 			lost.add(row, ".balanceAmount.amount", noAmount)

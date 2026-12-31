@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -54,8 +54,9 @@ import (
 //     least 1, [ErrBelowMinimum]; at most the largest int32,
 //     [ErrInvalidProductCount]) and Sum (at least 0.01 UAH,
 //     [ErrBelowMinimum]);
-//   - ResultCallback: an absolute URL with a host and without spaces,
-//     [ErrInvalidResultCallback];
+//   - ResultCallback: an absolute https URL with a host and without spaces,
+//     http only on localhost or a loopback IP (see
+//     [WithInsecureResultCallback]), [ErrInvalidResultCallback];
 //   - AdditionalParams: a SellerPhone of the form of ClientPhone,
 //     [ErrInvalidPhone]; then NDS and ExtInitialSum, not negative,
 //     [ErrBelowMinimum];
@@ -71,7 +72,7 @@ import (
 // The SDK's own rules, which the spec does not state, refuse values that
 // cannot be right: a text of whitespace only names nothing, and an order
 // is found again by its StoreOrderID; a ResultCallback that is no URL gets no
-// callback; an international number has at most
+// callback, and over http anyone on the way reads it; an international number has at most
 // 15 digits (ITU-T E.164); the spec's example of SellerPhone has the form
 // of ClientPhone; NDS and ExtInitialSum are amounts, so they can be 0 but
 // not less.
@@ -90,7 +91,7 @@ import (
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
-	if err := checkOrder(in); err != nil {
+	if err := c.checkOrder(in); err != nil {
 		return nil, err
 	}
 	body := *in
@@ -132,8 +133,8 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
 // states are terminal. A missing or blank order_id or state gives
-// [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
-// [Client.RejectOrder]. An order_sub_state or a message that is not text is
+// [ErrIncompleteResponse], and so does an answer about another order_id, here
+// and in [Client.ConfirmOrder] and [Client.RejectOrder]. An order_sub_state or a message that is not text is
 // empty.
 //
 // The order of a QR cart appears only when the client scans the code; see
@@ -141,12 +142,12 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 //
 // POST /api/order/state  (200 → OrderStateInfo)
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	return c.stateCall(ctx, "/api/order/state", orderID, false)
+	return c.stateCall(ctx, "/api/order/state", orderID)
 }
 
 // stateCall is the shared body of the three endpoints that answer with
-// an [OrderStateInfo]. sameOrder refuses an answer about another order.
-func (c *Client) stateCall(ctx context.Context, path, orderID string, sameOrder bool) (*OrderStateInfo, error) {
+// an [OrderStateInfo]. An answer about another order is refused.
+func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderStateInfo, error) {
 	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
@@ -163,8 +164,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string, sameOrder 
 	if isBlank(string(out.State)) {
 		return nil, incomplete(seen, "state", "no state")
 	}
-	// An order_id is a UUID, the same one in either case.
-	if sameOrder && !strings.EqualFold(strings.TrimSpace(out.OrderID), strings.TrimSpace(orderID)) {
+	if !sameid.Equal(out.OrderID, orderID) {
 		seen.Drop()
 
 		return nil, fmt.Errorf("%w: the answer has another order_id", ErrIncompleteResponse)
@@ -212,8 +212,8 @@ func readBeforeRepeat(err error, done string) error {
 //
 // Hand the goods over only when [Client.OrderState] says so
 // ([OrderStateInfo.IsWaitingForStoreConfirm]), and take the plan as active
-// only on the state that this answer has, SUCCESS: a nil error alone says
-// neither. An answer about another order_id is [ErrIncompleteResponse].
+// only when [OrderStateInfo.IsPaid] of this answer is true: a nil error alone
+// says neither, and SUCCESS is also the state of a returned order. An answer about another order_id is [ErrIncompleteResponse].
 //
 // An [*APIError] with a 4xx status other than 408 means the bank
 // refused the call.
@@ -225,7 +225,7 @@ func readBeforeRepeat(err error, done string) error {
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID, true)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID)
 
 	return out, readBeforeRepeat(err, "confirmed the order: read its state with OrderState")
 }
@@ -245,7 +245,7 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID, true)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID)
 
 	return out, readBeforeRepeat(err, "cancelled the order: read its state with OrderState")
 }

@@ -166,11 +166,12 @@ var ErrEmptyResultCallback = errors.New("installment: result_callback of a QR ca
 
 // ErrInvalidResultCallback is returned by [Client.CreateOrder] and
 // [Client.CreateQRCartWithResponse] when ResultCallback is not an absolute URL
-// with a host, or could be read as another address: it has whitespace, a
-// backslash, userinfo, a fragment, a "." or ".." segment, or a host or a port
-// that cannot exist. Nothing is sent, and the error does not repeat the
-// address. That it has to be such a URL is the SDK's own rule: the spec calls
-// the field a URL and gives it no format.
+// with a host, has http:// on a host that is not loopback, or could be read as
+// another address: it has whitespace, a backslash, userinfo, a fragment, a "."
+// or ".." segment, or a host or a port that cannot exist. Nothing is sent, and
+// the error does not repeat the address. [WithInsecureResultCallback] allows
+// http. These are the SDK's own rules: the spec calls the field a URL and
+// gives it no format.
 var ErrInvalidResultCallback = errors.New("installment: result_callback is not a valid URL")
 
 // ErrEmptyProducts is returned by [Client.CreateOrder],
@@ -402,6 +403,17 @@ func WithInsecureBaseURL(allow bool) Option {
 	return func(c *Client) { c.allowInsecureBaseURL = allow }
 }
 
+// WithInsecureResultCallback deliberately allows an http:// ResultCallback on
+// a non-loopback host in [Client.CreateOrder] and
+// [Client.CreateQRCartWithResponse]. Useful in development, for a server
+// without a certificate. It lifts only the check of the scheme: any other
+// fault of the address is still [ErrInvalidResultCallback]. Default false —
+// turn on only if you understand that the callbacks, with the order ids and
+// states, will travel in the clear.
+func WithInsecureResultCallback(allow bool) Option {
+	return func(c *Client) { c.allowInsecureResultCallback = allow }
+}
+
 // WithHTTPClient installs a custom http.Client; nil keeps the default one,
 // as in the other packages of the SDK. The client keeps a
 // copy of h with CheckRedirect replaced, and leaves h unchanged: the
@@ -502,7 +514,9 @@ type Client struct {
 	// is printed as a plain value without its methods.
 	secret               *string
 	allowInsecureBaseURL bool
-	retry                retry.Policy // of the calls that only read
+	// allowInsecureResultCallback is of [WithInsecureResultCallback].
+	allowInsecureResultCallback bool
+	retry                       retry.Policy // of the calls that only read
 	// userAgent is the header of every request. userAgentErr is why the
 	// last WithUserAgentPrefix was refused, for New to return.
 	userAgent    string

@@ -818,8 +818,10 @@ incoming bank callbacks: `cli.VerifyCallback(body, signatureHeader)`.
 Wrong-length signature → `ErrCallbackBadLength`; wrong MAC →
 `ErrCallbackSignatureMismatch` — separate sentinels for security
 telemetry. Parse the callback body with `installment.ParseCallback(body)`
-→ `*OrderStateInfo`; `state.IsTerminal()` / `state.IsSuccess()` report
-whether the state is final.
+→ `*OrderStateInfo`. `info.State.IsTerminal()` reports whether the state is
+final, and `info.IsPaid()` whether the sale went through: `SUCCESS` with `ACTIVE`
+or `DONE`. `SUCCESS` alone is not enough: a returned order has it too
+(`SUCCESS/RETURNED`).
 
 For the `result_callback` address there is a ready `http.Handler`,
 `installment.NewCallbackHandler`: it caps the body, verifies the signature
@@ -842,7 +844,8 @@ more than its capacity (100,000 by default), so a repeated callback can run
 `OnEvent` again.
 Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
-call `ConfirmOrder`, as the spec's flow has it. If `ConfirmOrder` fails, check
+call `ConfirmOrder`, as the spec's flow has it. The goods of a QR cart are handed
+over at `SUCCESS/ACTIVE`, without `ConfirmOrder`. If `ConfirmOrder` fails, check
 the order with `OrderState` again. Check an order whose callback did not
 arrive with `OrderState` too.
 
@@ -1017,8 +1020,8 @@ The same guard lives in `installment.New`, `jar.New`, and
 `corporate.Client.Auth` (for the `X-Callback URL`; the callback is
 optional — without it, poll `CheckAuth`, where pending is a 401
 "X-Request-Id unauthorized", see `corporate.IsAuthPending` and
-`corporate.AuthReasonOf`). Each package has
-its own `WithInsecureBaseURL` / `AllowInsecureCallback` for opt-out.
+`corporate.AuthReasonOf`), and for `ResultCallback` in `installment`. Each package has
+its own `WithInsecureBaseURL` / `AllowInsecureCallback` / `WithInsecureResultCallback` for opt-out.
 
 ### Masking tokens and personal data
 

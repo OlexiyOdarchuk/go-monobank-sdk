@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -75,9 +76,9 @@ func TestCreates_oddLinks(t *testing.T) {
 	}
 	for _, tc := range calls {
 		for value, want := range map[string]string{
-			`null`: "", `5`: "", `"https://ob/x"`: "", `[{"href":"https://ob/x"}]`: "", `{}`: "",
-			`{"startAuthorisation":5,"scaRedirect":[],"scaStatus":null}`:                                            "",
-			`{"startAuthorisation":{"href":{}},"scaRedirect":{"href":" "},"scaStatus":{}}`:                          "",
+			`{"scaRedirect":null}`: "", `{"scaStatus":{"href":" "}}`: "", `null`: "", `5`: "", `"https://ob/x"`: "", `[{"href":"https://ob/x"}]`: "", `{}`: "",
+			`{"startAuthorisation":5,"scaStatus":[]}`:                                                               "",
+			`{"startAuthorisation":{"href":{}},"scaStatus":{}}`:                                                     "",
 			`{"startAuthorisation":"https://ob/x","scaRedirect":"https://ob/x","scaStatus":"https://ob/x"}`:         "https://ob/x",
 			`{"startAuthorisation":{"href":"/x"},"scaRedirect":{"href":"/x"},"scaStatus":{"href":"/x"},"self":[1]}`: "/x",
 		} {
@@ -97,6 +98,63 @@ func TestCreates_oddLinks(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Without the link the customer cannot be sent anywhere, so one that came and
+// cannot be read is an error. The authorisation exists all the same, and
+// its id is in no error text.
+func TestStartAuthorisation_unreadableRedirect(t *testing.T) {
+	calls := map[string]func(*Client) (*StartAuthorisationResponse, error){
+		"consent": func(c *Client) (*StartAuthorisationResponse, error) {
+			return c.StartConsentAuthorisation(t.Context(), "c1")
+		},
+		"payment": func(c *Client) (*StartAuthorisationResponse, error) {
+			return c.StartPaymentAuthorisation(t.Context(), CreditTransfers, "p1", AuthorisationOptions{})
+		},
+	}
+	for name, call := range calls {
+		for _, link := range []string{`{}`, `{"href":""}`, `{"href":" "}`, `{"href":null}`, `{"href":5}`, `""`, `5`, `[]`, `["https://ob/x"]`} {
+			body := `{"authorisationId":"SECRET-id","scaStatus":"started","_links":{"scaRedirect":` + link + `,"scaStatus":{"href":"/s"}}}`
+			cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body))
+			got, err := call(cli)
+			var accepted *AcceptedError
+			require.ErrorAs(t, err, &accepted, "%s %s", name, link)
+			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+			require.ErrorContains(t, err, "_links.scaRedirect")
+			assert.Equal(t, body, string(accepted.Body))
+			assert.Equal(t, &StartAuthorisationResponse{
+				AuthorisationID: "SECRET-id", SCAStatus: SCAStarted, Links: AuthorisationLinks{SCAStatus: &Href{Href: "/s"}},
+			}, got)
+		}
+		for _, body := range []string{
+			`{"authorisationId":"SECRET-id"`, `{"authorisationId":"SECRET-id`, `{"authorisationId":["SECRET-id"],"scaStatus":"started"}`,
+			`{"authorisationId":"SECRET-id"}`, `{"authorisationId":"SECRET-id","scaStatus":5}`, `"SECRET-id"`,
+			`{"authorisationId":"SECRET-id","scaStatus":"started","errCode":"X"}`,
+			`{"authorisationId":"SECRET-id","scaStatus":"started","_links":{"scaRedirect":{}}}`,
+		} {
+			cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body))
+			got, err := call(cli)
+			require.Error(t, err, body)
+			assert.NotContains(t, err.Error(), "SECRET-id")
+			assert.NotContains(t, fmt.Sprintf("%+v %#v %s", got, got, got), "SECRET-id")
+		}
+	}
+}
+
+func TestBalances_currency(t *testing.T) {
+	for currency, ok := range map[string]bool{"UAH": true, "uah": false, "UAHX": false, "UA": false, "980": false, " UAH": false, "ГРН": false} {
+		cli, _ := newTestClient(t, jsonHandler(http.StatusOK,
+			`{"account":{},"balances":[{"balanceAmount":{"currency":"`+currency+`","amount":"1"},"balanceType":"x"}]}`))
+		got, err := cli.Balances(t.Context(), "a1", AccountOptions{ConsentID: "c1"})
+		if ok {
+			require.NoError(t, err)
+			assert.Len(t, got.Balances, 1)
+
+			continue
+		}
+		require.EqualError(t, err, ErrUnreadableRow.Error()+": balances[0] has no readable balanceAmount", currency)
+		assert.Empty(t, got.Balances)
 	}
 }
 
@@ -163,7 +221,7 @@ func TestBalances_rows(t *testing.T) {
 		`{"balanceAmount":{"currency":"UAH","amount":"1,5"}}`: {nil, noAmount},
 		`{"balanceAmount":{"currency":"UAH","amount":{}}}`:    {nil, noAmount},
 		`{"balanceAmount":{"amount":"1.5"}}`:                  {nil, noAmount},
-		`{"balanceAmount":{"currency":980,"amount":"1.5"}}`:   {&Balance{BalanceAmount: Amount{"980", "1.5"}}, ""},
+		`{"balanceAmount":{"currency":980,"amount":"1.5"}}`:   {nil, noAmount},
 		`5`:    {nil, "balances[1] is not an object"},
 		`null`: {nil, "balances[1] is not an object"},
 		`{"balanceAmount":{"currency":"UAH","amount":1.5},"balanceType":5}`:             {&Balance{BalanceAmount: Amount{"UAH", "1.5"}, BalanceType: "5"}, ""},

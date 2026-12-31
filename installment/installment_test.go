@@ -257,8 +257,6 @@ func TestReturnOrder(t *testing.T) {
 	assert.Equal(t, "OK", resp.Status)
 }
 
-// The spec documents only "OK". ReturnOrder leaves Status to the caller,
-// as its godoc says, so another value is not an error.
 func TestCheckPaid(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"fully_paid":true,"bank_can_return_money_to_card":true}`))

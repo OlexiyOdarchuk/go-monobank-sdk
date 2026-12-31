@@ -69,7 +69,10 @@
 - `installment.OrderStateInfo.IsWaitingForStoreConfirm` — чи замовлення у стані
   `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
-- `installment.ErrInvalidResultCallback` — адреса для callback-а, на яку він не прийде (#672).
+- `installment.OrderStateInfo.IsPaid` — чи покупка відбулася: `SUCCESS` із `ACTIVE` або `DONE`. Самого
+  `SUCCESS` замало: його має й повернуте замовлення (#672).
+- `installment.ErrInvalidResultCallback` — адреса для callback-а, на яку SDK не дає його надсилати;
+  `installment.WithInsecureResultCallback` дозволяє в ній `http` для розробки (#672).
 - `installment.APIError` і `jar.APIError` за статусом відповідають помилкам кореневого пакета:
   `monobank.ErrUnauthorized`, `ErrForbidden`, `ErrNotFound`, `ErrTooManyRequests` (#672).
 
@@ -829,7 +832,7 @@
 - **Увага: `jar.ByShortID` повертає помилку, якщо `extJarId` чи `longJarId` у відповіді порожній, а
   іншого ID немає (#672).** Відповідь 200, що не є JSON або більша за `MaxResponseBytes`, — помилка
   з `*jar.APIError` і статусом 200; для завеликої вона відповідає й `monobank.ErrResponseTooLarge`.
-  404 теж має `*jar.APIError` поруч із `ErrNotFound`.
+  404 теж має `*jar.APIError` поруч із `ErrNotFound`, тож порівнюйте через `errors.Is`, а не `==`.
 
 - **Увага: адресу вебхука, яку можна прочитати як іншу, відхилено (#620).** SDK надсилає адресу
   такою, як її написано, або не надсилає зовсім. Відхиляються `\` і текст не в UTF-8 будь-де;
@@ -999,11 +1002,16 @@
   тим, що заданий через `ContextWithRequestID` (#589).
 - **Увага: `openbanking.Accounts` і `Balances` повертають рядки, які вдалося прочитати, разом із
   помилкою `ErrUnreadableRow` про решту (#672).** Пропущено рахунок без `resourceId` і баланс без
-  придатного `balanceAmount` або з `creditLimitIncluded`, що не є `true` чи `false`; помилка
-  називає місце рядка, від 0. Якщо рядок потрібен, перевіряйте `err`, а не лише результат.
+  придатного `balanceAmount` (сума й код валюти з трьох великих латинських літер) або з
+  `creditLimitIncluded`, що не є `true` чи `false`; помилка називає місце рядка, від 0. Якщо рядок потрібен, перевіряйте `err`, а не лише результат.
 - **Увага: `openbanking.TestCertificateStatus` зі статусом `approved` без сертифіката — помилка,
   а запит на сертифікат із ключем, що не є ECDSA, `RequestTestCertificate` відхиляє до надсилання
   з `ErrInvalidRequest` (#672).**
+- **Увага: `openbanking.StartConsentAuthorisation` і `StartPaymentAuthorisation` повертають
+  `*AcceptedError`, якщо посилання `scaRedirect` прийшло без адреси (#672).** Авторизацію створено, і
+  вона повертається поруч із помилкою. Відповідь без цього посилання — не помилка.
+- `openbanking.StartAuthorisationResponse` у `fmt` та `slog` показує не ID авторизації, а лише те, чи
+  він є (#672).
 
 - **Увага: неповні відповіді `personal`, `corporate` і `bank` тепер є помилкою (#593).** `null`
   замість виписки чи курсів, дані клієнта без `clientId` (лише `personal`), статус або скасування
@@ -1037,17 +1045,20 @@
   надсилаються один раз, як і досі. Якщо ви повторюєте запити самі, вимкніть це через
   `installment.WithRetry(1, 0, 0)` (#583).
 
-- **Увага: `installment` повертає помилку там, де відповідь 200 не підтверджує дію (#672).** Усі
-  вони — `ErrIncompleteResponse`:
+- **Увага: `installment` повертає помилку там, де відповідь 200 не дає того, заради чого зроблено
+  виклик (#672).** Усі вони — `ErrIncompleteResponse`:
   - `ReturnOrder` зі статусом, відмінним від `OK`. Банк міг прийняти повернення: помилка має статус
     і повідомлення банку, відповідь повертається разом із нею;
-  - `ConfirmOrder` і `RejectOrder` з відповіддю про інший `order_id`;
+  - `OrderState`, `ConfirmOrder` і `RejectOrder` з відповіддю про інший `order_id`;
   - дані гарантійного листа без жодного поля специфікації;
-  - операція в `DailyReport` без придатної `total_sum`, `transferred_sum` чи `commission` і
-    повернення в `OrderData` без придатної суми. Решта рядків повертається разом із помилкою, яка
+  - операція в `DailyReport`, що не є об'єктом, без `order_id` або без придатної `total_sum`,
+    `transferred_sum` чи `commission`, і повернення в `OrderData` без придатної суми. Решта рядків повертається разом із помилкою, яка
     називає номер пропущеного, від 1. Не підсумовуйте такий результат.
 - **Увага: `installment.CreateOrder` і `CreateQRCartWithResponse` перевіряють `ResultCallback` до
-  надсилання (#672):** це абсолютний URL із хостом і без пробілів, інакше `ErrInvalidResultCallback`.
+  надсилання (#672):** це абсолютний `https` URL із хостом і без пробілів, інакше
+  `ErrInvalidResultCallback`. Відхиляються також адреси з логіном, з fragment, зі зворотною скісною
+  рискою та із сегментами `.` і `..` у шляху. `http` приймається лише на localhost і loopback-IP; для розробки його
+  дозволяє `installment.WithInsecureResultCallback(true)`, решта перевірок адреси діє й тоді.
   Порожній у `CreateOrder` не надсилається, як і раніше.
 
 - **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**

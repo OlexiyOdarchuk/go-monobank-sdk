@@ -807,8 +807,9 @@ if err != nil { return err }
 Невалідна довжина підпису → `ErrCallbackBadLength`; невалідний MAC →
 `ErrCallbackSignatureMismatch` — окремі sentinel-и для security-телеметрії.
 Тіло callback розбирається типізовано: `installment.ParseCallback(body)` →
-`*OrderStateInfo`, а `state.IsTerminal()` / `state.IsSuccess()` кажуть, чи
-стан фінальний.
+`*OrderStateInfo`. `info.State.IsTerminal()` каже, чи стан фінальний, а `info.IsPaid()` — чи
+покупка відбулася: `SUCCESS` із `ACTIVE` або `DONE`. Самого `SUCCESS` замало: його має й
+повернуте замовлення (`SUCCESS/RETURNED`).
 
 Готовий `http.Handler` для адреси з `result_callback` —
 `installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
@@ -829,7 +830,8 @@ if err != nil { return err }
 може знову запустити `OnEvent`. Callback —
 лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
-тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Якщо `ConfirmOrder` повернув
+тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Товар із QR-кошика видають на
+`SUCCESS/ACTIVE`, без `ConfirmOrder`. Якщо `ConfirmOrder` повернув
 помилку, перевірте замовлення через `OrderState` ще раз. Замовлення, callback якого не
 прийшов, теж перевіряйте через `OrderState`.
 
@@ -992,8 +994,8 @@ cli := personal.New(token,
 (для `X-Callback URL`; колбек необовʼязковий — без нього підтвердження
 відстежується опитуванням `CheckAuth`, де очікування — це 401
 «X-Request-Id unauthorized», див. `corporate.IsAuthPending` і
-`corporate.AuthReasonOf`). Кожен з пакетів має власну
-`WithInsecureBaseURL` / `AllowInsecureCallback` для opt-out.
+`corporate.AuthReasonOf`) і для `ResultCallback` в `installment`. Кожен з пакетів має власну
+`WithInsecureBaseURL` / `AllowInsecureCallback` / `WithInsecureResultCallback` для opt-out.
 
 ### Маскування токенів і персональних даних
 

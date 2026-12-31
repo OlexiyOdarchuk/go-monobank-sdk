@@ -221,6 +221,11 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}
 	}
+	if r, ok := any(&out).(incomplete); ok {
+		if path, err := r.lacks(); err != nil {
+			return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: a.seen.Missing(path, err)}
+		}
+	}
 
 	return &out, nil
 }

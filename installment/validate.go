@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -97,39 +98,24 @@ func checkProducts(products []Product) error {
 // isUUID reports whether s is 8-4-4-4-12 hexadecimal digits, in either
 // case, and not the nil UUID. Other spellings of a UUID (braces, a
 // urn:uuid: prefix, no hyphens) are not what format uuid means.
-func isUUID(s string) bool {
-	if len(s) != len(nilUUID) || s == nilUUID {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-				return false
-			}
-		}
+func isUUID(s string) bool { return s != nilUUID && sameid.IsUUID(s) }
+
+var errInsecureResultCallback = fmt.Errorf(
+	"%w: it must be https for non-loopback hosts (WithInsecureResultCallback allows http)", ErrInvalidResultCallback)
+
+// checkResultCallback refuses an address that cannot get a callback, and one
+// with http on a host that is not loopback unless allowHTTP is set. That check
+// is the last one of webhookurl.Check, so allowHTTP hides no other fault.
+func checkResultCallback(address string, allowHTTP bool) error {
+	err := webhookurl.Check(address, ErrInvalidResultCallback, errInsecureResultCallback)
+	if allowHTTP && errors.Is(err, errInsecureResultCallback) {
+		return nil
 	}
 
-	return true
+	return err
 }
 
-// checkResultCallback refuses an address that cannot get a callback. One with
-// http on any host is sent.
-func checkResultCallback(address string) error {
-	insecure := errors.New("http")
-	if err := webhookurl.Check(address, ErrInvalidResultCallback, insecure); err != nil && !errors.Is(err, insecure) {
-		return err
-	}
-
-	return nil
-}
-
-func checkQRCart(in *CreateQRCartRequest) error {
+func (c *Client) checkQRCart(in *CreateQRCartRequest) error {
 	switch {
 	case in == nil:
 		return ErrNilRequest
@@ -141,7 +127,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
 	}
-	if err := checkResultCallback(in.ResultCallback); err != nil {
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil {
 		return err
 	}
 
@@ -152,7 +138,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 // SDK's own rules for values that cannot be right, in the order of its
 // fields. The godoc of [Client.CreateOrder] promises that
 // order.
-func checkOrder(in *CreateOrderRequest) error {
+func (c *Client) checkOrder(in *CreateOrderRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -175,7 +161,7 @@ func checkOrder(in *CreateOrderRequest) error {
 	if err := checkProducts(in.Products); err != nil {
 		return err
 	}
-	if err := checkResultCallback(in.ResultCallback); err != nil { // an empty one is not sent
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil { // an empty one is not sent
 		return err
 	}
 	if err := checkAdditionalParams(in.AdditionalParams); err != nil {

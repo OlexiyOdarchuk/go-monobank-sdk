@@ -199,7 +199,11 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 			t.Run(c.name+"/"+body, func(t *testing.T) {
 				got, err := c.call(clientReturning(t, c.status, body))
 				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-				assert.Nil(t, got)
+				if c.name == "DailyReport" { // a list without the rows that cannot be read
+					assert.Empty(t, got)
+				} else {
+					assert.Nil(t, got)
+				}
 				assert.NotContains(t, err.Error(), "BODY-MARK")
 			})
 		}
@@ -211,7 +215,7 @@ func TestRecordOfAnotherTypeIsAnError(t *testing.T) {
 		"OrderInfo": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
 		"OrderData": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
 		"DailyReport": {
-			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`, `{"orders":["BODY-MARK"]}`,
+			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`,
 			`[]`,
 		},
 	}
@@ -239,7 +243,7 @@ func TestRecordErrorText(t *testing.T) {
 	require.EqualError(t, err, "installment: incomplete response: no order fields")
 	_, err = clientReturning(t, http.StatusOK, `{}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: no orders")
-	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o"},{}]}`).DailyReport(ctx, "2026-05-13")
+	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":1},{}]}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: operation 2: no order_id")
 }
 
@@ -291,7 +295,7 @@ func TestResponseValuesKeepTheirSpaces(t *testing.T) {
 		CreateQRCartWithResponse(ctx, validCart())
 	require.NoError(t, err)
 	assert.Equal(t, " o ", cart.ID)
-	state, err := clientReturning(t, http.StatusOK, `{"order_id":" o ","state":" SUCCESS "}`).OrderState(ctx, "o")
+	state, err := clientReturning(t, http.StatusOK, `{"order_id":" o ","state":" SUCCESS "}`).OrderState(ctx, " o ")
 	require.NoError(t, err)
 	assert.Equal(t, installment.OrderState(" SUCCESS "), state.State)
 	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o ","total_sum":1,"transferred_sum":1,"commission":1}]}`).DailyReport(ctx, "2026-05-13")
