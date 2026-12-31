@@ -1,5 +1,5 @@
 // Package dedupclaim asks a webhook handler's deduper for an event, with a
-// time limit, and lets the store calls of one delivery share that limit.
+// time limit, and lets the store calls of one delivery share a limit.
 package dedupclaim
 
 import (
@@ -12,21 +12,42 @@ import (
 // on a personal webhook after 5 s, 3 of which may go to waits.
 const Timeout = 2 * time.Second
 
+// Window is how long after the arrival of a delivery the store calls that
+// share a limit may last in any case: the bank's 5 s without one.
+const Window = 4 * time.Second
+
 type limitKey struct{}
 
-// limit is the time that the store calls sharing it have used.
-type limit struct{ used atomic.Int64 }
+// limit is what the store calls of one delivery share.
+type limit struct {
+	arrived time.Time
+	used    atomic.Int64 // time inside the calls
+}
 
-// Share returns ctx for store calls that share one [Timeout], those made with
-// [Begin] and [Claim]. Only the time inside the calls counts, so ctx has no
-// deadline and what comes between the calls takes nothing from them. A limit
-// that ctx already has stays.
-func Share(ctx context.Context) context.Context {
+// left is how long a call that starts now may last.
+func (l *limit) left() time.Duration {
+	return min(Timeout, max(Window-time.Since(l.arrived), Timeout-time.Duration(l.used.Load())))
+}
+
+// Share returns ctx for the store calls, made with [Begin] and [Claim], of a
+// delivery that came at arrived. They may last until [Window] after that, or
+// until they have used up one [Timeout] together, whichever is later, and
+// never longer than Timeout each. So a delivery that came to its stores late
+// still has Timeout for them, and slow stores can use all the time there is.
+//
+// ctx has no deadline: the waits between the calls have limits of their own.
+// The zero time and one in the future count as now. A limit that ctx already
+// has stays.
+func Share(ctx context.Context, arrived time.Time) context.Context {
 	if l, _ := ctx.Value(limitKey{}).(*limit); l != nil {
 		return ctx
 	}
 
-	return context.WithValue(ctx, limitKey{}, new(limit))
+	if now := time.Now(); arrived.IsZero() || arrived.After(now) {
+		arrived = now
+	}
+
+	return context.WithValue(ctx, limitKey{}, &limit{arrived: arrived})
 }
 
 // Begin returns the context of one store call: it ends after what is left of
@@ -40,9 +61,8 @@ func Begin(ctx context.Context, least time.Duration) (call context.Context, done
 	if l == nil {
 		return context.WithTimeout(ctx, Timeout)
 	}
-	left := max(Timeout-time.Duration(l.used.Load()), least)
 	start := time.Now()
-	call, cancel := context.WithTimeout(context.WithValue(ctx, limitKey{}, (*limit)(nil)), left)
+	call, cancel := context.WithTimeout(context.WithValue(ctx, limitKey{}, (*limit)(nil)), max(l.left(), least))
 
 	return call, func() {
 		cancel()
@@ -58,7 +78,7 @@ type Store[S any] interface {
 }
 
 // Claim is d.Claim on a context that keeps the values of ctx but not its end,
-// and ends after [Timeout], or what is left of it (see [Share]). A Claim that failed may still have taken the key.
+// and ends after [Timeout], or what [Share] leaves it. A Claim that failed may still have taken the key.
 // When it gave its token with the error, Claim releases the key, with a
 // [Timeout] of its own; without one a release could drop somebody else's claim. An error
 // of that release says nothing new, since the key may not be held at all.

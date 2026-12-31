@@ -52,7 +52,7 @@ type Deduper interface {
 // Deduper: Has before OnEvent, Add only after OnEvent succeeded.
 //
 // Each call gets 2 s, or less as the Record of a relay, where the calls for
-// one event share them; return ctx.Err() when they run out: the handler cannot
+// one event also have a limit together; return ctx.Err() when they run out: the handler cannot
 // stop a call that ignores its context.
 //
 // See [Options.DedupContext] for how the handler answers

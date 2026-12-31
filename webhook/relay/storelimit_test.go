@@ -154,12 +154,42 @@ func (run *storeRun) deliver(body, hops string) string {
 	return fmt.Sprint(status, " ", took)
 }
 
-// The claim and Record.Has share 2 s; the claim is released with 2 s of its
-// own, and nothing is queued.
+// A store call may last until 4 s after the delivery arrived, at most 2 s
+// each: stores that are slow every time still let the event through within the
+// bank's 5 s.
 func TestStoreLimit_FirstDelivery(t *testing.T) {
+	for _, tt := range []struct {
+		takes, ranAfter time.Duration
+		answer          string
+		calls           []string
+		reported        string
+	}{
+		{1100 * time.Millisecond, 3300 * time.Millisecond, "200 4.4s",
+			[]string{"Claim 2s", "Has 2s", "Add 1.8s", "Complete 2s"}, ""},
+		{slow, 4800 * time.Millisecond, "200 6.7s",
+			[]string{"Claim 2s", "Has 2s", "Add 1s", "Complete 2s"},
+			"relay: record a queued event: context deadline exceeded\n"},
+	} {
+		t.Run(tt.takes.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				run := newStoreRun(t, newSlowStores(tt.takes), Options{}, nil)
+				assert.Equal(t, tt.answer, run.deliver(stmt("acc", "tx", 1), ""))
+				assert.Equal(t, tt.calls, run.stores.took())
+				assert.Equal(t, tt.ranAfter, run.ranAfter)
+				assert.Equal(t, int32(1), run.events.Load())
+				assert.Equal(t, 1, run.log.count())
+				assert.Equal(t, tt.reported, run.reported.text())
+			})
+		})
+	}
+}
+
+// After a late key the claim and Record.Has share 2 s; the claim is released
+// with 2 s of its own, and nothing is queued.
+func TestStoreLimit_LateKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run := newStoreRun(t, newSlowStores(slow), Options{}, nil)
-		assert.Equal(t, "503 3.9s", run.deliver(stmt("acc", "tx", 1), ""))
+		run := newStoreRun(t, newSlowStores(slow), Options{}, lateKey)
+		assert.Equal(t, "503 6.8s", run.deliver(stmt("acc", "tx", 1), "")) // 2.9 + 2 + 1.9
 		assert.Equal(t, []string{"Claim 2s", "Has 100ms", "Release 2s"}, run.stores.took())
 		assert.Contains(t, run.reported.text(), "relay: record check: context deadline exceeded")
 		assert.Zero(t, run.events.Load())
@@ -168,7 +198,7 @@ func TestStoreLimit_FirstDelivery(t *testing.T) {
 		// Nothing half done: the bank's repeat to a quick store is handled.
 		run.stores.takes = 100 * time.Millisecond
 		assert.Equal(t, "200 400ms", run.deliver(stmt("acc", "tx", 1), ""))
-		assert.Equal(t, []string{"Claim 2s", "Has 1.9s", "Add 1.8s", "Complete 2s"}, run.stores.took())
+		assert.Equal(t, []string{"Claim 2s", "Has 2s", "Add 2s", "Complete 2s"}, run.stores.took())
 		assert.Equal(t, int32(1), run.events.Load())
 		assert.Equal(t, 1, run.log.count())
 	})
@@ -190,20 +220,44 @@ func TestStoreLimit_Repeat(t *testing.T) {
 }
 
 // An event that waits for a smaller counter is a repeat with a relay's
-// calls: they share the limit with the claim, and the event goes on waiting.
+// calls.
 func TestStoreLimit_EventThatWaitsForASmallerCounter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := newStoreRun(t, newSlowStores(slow), Options{}, nil)
 		assert.Equal(t, "200 3.8s", run.deliver(stmt("acc", "tx", 1), "4"))
 		assert.Equal(t, []string{"Claim 2s", "Complete 2s"}, run.stores.took())
 
-		assert.Equal(t, "503 2s", run.deliver(stmt("acc", "tx", 1), ""))
-		assert.Equal(t, []string{"Claim 2s", "Has 100ms"}, run.stores.took())
+		assert.Equal(t, "200 4.8s", run.deliver(stmt("acc", "tx", 1), ""))
+		assert.Equal(t, []string{"Claim 2s", "Has 2s", "Add 1s"}, run.stores.took())
+		assert.Equal(t, 1, run.log.count())
+		assert.Equal(t, int32(1), run.events.Load())
+	})
+}
+
+// With a late key too, that event shares the limit with the claim, and goes on
+// waiting when the limit is over.
+func TestStoreLimit_LateEventThatWaitsForASmallerCounter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stores := newSlowStores(0)
+		run := newStoreRun(t, stores, Options{}, nil)
+		assert.Equal(t, "200 0s", run.deliver(stmt("acc", "tx", 1), "4"))
+		stores.took()
+
+		stores.takes = slow
+		stores.done["tx"] = true
+		late := run.handler(func(o *webhook.Options) {
+			o.DedupClaim = slowDeduper{stores}
+			lateKey(o)
+		})
+		start := time.Now()
+		assert.Equal(t, http.StatusServiceUnavailable, run.send(late, stmt("acc", "tx", 1), ""))
+		assert.Equal(t, 4900*time.Millisecond, time.Since(start))
+		assert.Equal(t, []string{"Claim 2s", "Has 100ms"}, stores.took())
+		synctest.Wait()
 		assert.Zero(t, run.log.count())
 
-		run.stores.takes = 600 * time.Millisecond
-		assert.Equal(t, "200 1.8s", run.deliver(stmt("acc", "tx", 1), ""))
-		assert.Equal(t, []string{"Claim 2s", "Has 1.4s", "Add 1s"}, run.stores.took())
+		stores.takes = 0
+		assert.Equal(t, "200 0s", run.deliver(stmt("acc", "tx", 1), ""))
 		assert.Equal(t, 1, run.log.count())
 		assert.Equal(t, int32(1), run.events.Load())
 	})
@@ -215,8 +269,9 @@ func TestStoreLimit_AddAfterTheLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := newStoreRun(t, newSlowStores(slow), Options{}, func(o *webhook.Options) {
 			o.DedupClaim, o.NoDedup = nil, true
+			lateKey(o)
 		})
-		assert.Equal(t, "200 2.9s", run.deliver(stmt("acc", "tx", 1), ""))
+		assert.Equal(t, "200 5.8s", run.deliver(stmt("acc", "tx", 1), ""))
 		assert.Equal(t, []string{"Has 2s", "Add 1s"}, run.stores.took())
 		assert.Equal(t, "relay: record a queued event: context deadline exceeded\n", run.reported.text())
 		assert.Equal(t, 1, run.log.count())
@@ -227,11 +282,17 @@ func TestStoreLimit_AddAfterTheLimit(t *testing.T) {
 	})
 }
 
-// slowKeys gives the bank's key after 2 s.
-type slowKeys struct{ bankKeys }
+// slowKeys gives the bank's key after a time.
+type slowKeys struct {
+	bankKeys
+	takes time.Duration
+}
+
+// lateKey is a key that comes just before the wait for it ends.
+func lateKey(o *webhook.Options) { o.Keys = slowKeys{takes: 2900 * time.Millisecond} }
 
 func (k slowKeys) ServerKey(ctx context.Context) (*bank.ServerKey, error) {
-	time.Sleep(2 * time.Second)
+	time.Sleep(k.takes)
 
 	return k.bankKeys.ServerKey(ctx)
 }
@@ -243,7 +304,7 @@ func TestStoreLimit_WaitsAreNotCounted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// The key comes at 2 s, the claim at 2.7 s, client-info at 2.95 s.
 		run := newStoreRun(t, newSlowStores(700*time.Millisecond), Options{Owner: slowInfo(250 * time.Millisecond)},
-			func(o *webhook.Options) { o.Keys = slowKeys{} })
+			func(o *webhook.Options) { o.Keys = slowKeys{takes: 2 * time.Second} })
 		assert.Equal(t, "200 5.05s", run.deliver(stmt("card", "tx", 1), ""))
 		assert.Equal(t, []string{"Claim 2s", "Has 1.3s", "Add 1s", "Complete 2s"}, run.stores.took())
 		assert.Equal(t, 4350*time.Millisecond, run.ranAfter)
@@ -271,9 +332,28 @@ func TestStoreLimit_UnknownType(t *testing.T) {
 		run := newStoreRun(t, newSlowStores(500*time.Millisecond), Options{}, func(o *webhook.Options) {
 			o.OnUnknownEvent = nil
 			o.OnUnknownType = func(context.Context, []byte) {}
+			lateKey(o)
 		})
-		assert.Equal(t, "200 2s", run.deliver(`{"type":"New","data":{"account":"acc"}}`, ""))
+		assert.Equal(t, "200 4.9s", run.deliver(`{"type":"New","data":{"account":"acc"}}`, ""))
 		assert.Equal(t, []string{"Claim 2s", "Has 1.5s", "Add 1s", "Complete 2s"}, run.stores.took())
+	})
+}
+
+// OnUnknownType cannot ask for another delivery, so it runs although the
+// deduper hung, and the relay's Record still has its time.
+func TestStoreLimit_UnknownTypeWithADeduperThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deduper, runs := newSlowStores(time.Hour), 0
+		run := newStoreRun(t, newSlowStores(slow), Options{}, func(o *webhook.Options) {
+			o.DedupClaim = slowDeduper{deduper}
+			o.OnUnknownEvent = nil
+			o.OnUnknownType = func(context.Context, []byte) { runs++ }
+		})
+		assert.Equal(t, "200 4.9s", run.deliver(`{"type":"New","data":{"account":"acc"}}`, ""))
+		assert.Equal(t, []string{"Claim 2s"}, deduper.took())
+		assert.Equal(t, []string{"Has 2s", "Add 1s"}, run.stores.took())
+		assert.Equal(t, 1, runs)
+		assert.Equal(t, 1, run.log.count())
 	})
 }
 
@@ -292,9 +372,10 @@ func TestStoreLimit_EndsBeforeOnEvent(t *testing.T) {
 
 				return other.Forward(ctx, delivery(t, body))
 			}
+			lateKey(o)
 		})
-		assert.Equal(t, "200 3s", run.deliver(body, ""))
-		assert.Equal(t, []string{"Has 2s", "Add 1.5s", "Complete 2s"}, stores.took())
+		assert.Equal(t, "200 5.9s", run.deliver(body, ""))
+		assert.Equal(t, []string{"Has 2s", "Add 2s", "Complete 2s"}, stores.took())
 	})
 }
 

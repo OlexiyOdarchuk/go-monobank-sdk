@@ -163,12 +163,14 @@ type Options struct {
 	//
 	// The time before OnEvent is not part of it: up to 3 s after the
 	// delivery arrived for the wait for the bank's key and for a concurrent
-	// duplicate (see Dedup), then 2 s for the calls of your stores: the
-	// deduper's check (Has or Claim) and, with Relay, the calls of its record
-	// store share them. When a wait or a check takes longer, the answer is
-	// 503. Only recording an event that the relay has queued has at least 1 s,
-	// also when the 2 s are over. The deduper's record gets 2 s of its own
-	// after OnEvent.
+	// duplicate (see Dedup), then the calls of your stores: the deduper's
+	// check (Has or Claim) and, with Relay, the calls of its record store.
+	// Each has at most 2 s, and together they may last until 4 s after the
+	// delivery arrived or take 2 s, whichever ends later. When a wait or a
+	// check takes longer, the answer is 503. Recording an event that the relay
+	// has queued has at least 1 s. So OnEvent starts within the bank's 5 s, or
+	// 1 s later when that record is slow. The deduper's record gets 2 s of its
+	// own after OnEvent.
 	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
@@ -344,8 +346,8 @@ type Options struct {
 	// fails after OnEvent succeeded, the handler still responds 200
 	// and reports the error. Has and Add each run on a context that the
 	// request ending does not cancel, bounded by 2 s: a Has that takes
-	// longer has failed. The relay's Record has what Has left of its 2 s, see
-	// EventTimeout.
+	// longer has failed. With Relay, Has and the calls of the relay's Record
+	// also have a limit together, see EventTimeout.
 	//
 	// After a failed Add the handler remembers the key in memory (the
 	// last 1024 such keys), so later deliveries of it to this handler,
@@ -1098,9 +1100,9 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 
 		return
 	}
-	// The claim and the relay's calls of its Record share one time limit. The
+	// The claim and the relay's calls of its Record share a time limit. The
 	// function and the calls after it get r, which does not have it.
-	limited := r.WithContext(dedupclaim.Share(r.Context()))
+	limited := r.WithContext(dedupclaim.Share(r.Context(), arrived))
 	token, state := h.claim(limited.Context(), w, dedup, id)
 	switch state {
 	case ClaimAcquired:

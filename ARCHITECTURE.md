@@ -29,8 +29,8 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/baseurl       checks the base URL given to a client                -
 internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
-internal/dedupclaim    asks a deduper for an event; 2 s for a delivery's     -
-                       store calls before the function
+internal/dedupclaim    asks a deduper for an event; time limit of a          -
+                       delivery's store calls before the function
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/inprogress    counts verified deliveries, for WaitForHandlers       -
@@ -1090,14 +1090,17 @@ nothing from `EventTimeout`. The earlier steps have limits of their own. Waiting
 concurrent duplicate runs on the request's context, and until 3 s after the delivery arrived
 (`keylock.Left`): then the answer is 503, `OnError` hears of it, and the bank repeats the
 delivery. The 3 s are one budget of a delivery: the wait for the bank's key (`keycache`) and
-those of the relay end by then too. The store calls before the function get 2 s on a detached
-context; a check (`Has`, `Claim`) that fails or takes longer is answered 503. In `webhook` the
-deduper's check and the relay's `Options.Record` share these 2 s. Only the time inside the calls
-counts, so the waits between them take nothing from it: the limit travels as a value of the
-context (`dedupclaim.Share`), not as its deadline, and the function's context does not have it.
-So a delivery gets to the function within 3 s + 2 s, the bank's 5 s, with two exceptions: a body
-may take `BodyTimeout`, longer than the 3 s, and `Record.Add` has at least 1 s after the event
-was queued, since without the record the event would be relayed again after a restart. Each call
+those of the relay end by then too. A store call before the function gets at most 2 s on a
+detached context; a check (`Has`, `Claim`) that fails or takes longer is answered 503. In
+`webhook` several come before the function, the deduper's check and those of the relay's
+`Options.Record`, and they have a limit together: until 4 s after the delivery arrived, or until
+they have used 2 s, whichever is later. The first lets slow stores use the time there is, the
+second leaves 2 s to a delivery that waited 3 s for the key. The limit travels as a value of the
+context (`dedupclaim.Share`), not as its deadline, since the relay's waits between the calls have
+limits of their own; the function's context does not have it. So a delivery gets to the function
+within 3 s + 2 s, the bank's 5 s, with two exceptions: a body may take `BodyTimeout`, longer than
+the 3 s, and `Record.Add` has at least 1 s after the event was queued, since without the record
+the event would be relayed again after a restart. Each call
 after the function (`Add`, `Complete`, `Release`) has 2 s of its own. The limits only end a
 context: a store that ignores it is waited for. A `Claim` that failed may have taken the key.
 `internal/dedupclaim` releases it when `Claim` gave its token with the error, in 2 s more, so that 503 can come after 7 s; without

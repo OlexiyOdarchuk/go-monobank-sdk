@@ -46,7 +46,7 @@ var (
 // because of X-Mono-Relay-Hops. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked,
-// also because the 2 s it shares with the deduper's check are over,
+// also because the time it shares with the deduper's check is over,
 // or one for the end of the 3 s since the delivery arrived while Forward
 // waited for a concurrent delivery of the same event (each a temporary failure);
 // any other error is answered 500. In each case

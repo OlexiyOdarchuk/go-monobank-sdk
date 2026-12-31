@@ -138,10 +138,10 @@ type Options struct {
 	// be the store of the handler's DedupContext: the keys differ. Keep
 	// the keys at least webhook.Options.MaxEventAge (24 h).
 	//
-	// For one event, Has and Add share a limit of 2 s, after which their
-	// context ends; the check of the handler's deduper counts toward it too.
-	// Add has at least 1 s, also when the limit is over. When Has fails,
-	// also because of the limit, Forward returns the error and the handler
+	// Has and Add each get a context that ends after 2 s, or sooner: for one
+	// event they and the check of the handler's deduper may last until 4 s
+	// after it arrived or take 2 s together, whichever ends later. Add has at
+	// least 1 s. When Has fails, also because of the limit, Forward returns the error and the handler
 	// answers 503, a temporary failure, so the bank delivers the event
 	// again. The same holds when 3 s have passed since the event arrived and
 	// a concurrent delivery of it still holds the key, as one can for as
@@ -532,8 +532,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return nil
 	}
 	// The handler's limit, which its deduper's check has used too, or a new
-	// one. Only the calls of Record count, not the waits above.
-	ctx = dedupclaim.Share(ctx)
+	// one.
+	ctx = dedupclaim.Share(ctx, d.Arrived)
 	if r.record != nil {
 		hctx, done := dedupclaim.Begin(ctx, 0)
 		seen, err := r.record.Has(hctx, key)
