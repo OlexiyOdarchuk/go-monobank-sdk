@@ -191,7 +191,7 @@ func mayBeDone(err error) error {
 		return err
 	}
 
-	return fmt.Errorf("%w; the operation may have been done", err)
+	return notsent.Openf("%w; the operation may have been done", err)
 }
 
 // readBeforeRepeat adds to the error of a call that changes an order, if it
@@ -203,7 +203,7 @@ func readBeforeRepeat(err error, done string) error {
 		return err
 	}
 
-	return fmt.Errorf("%w; the bank may have %s before repeating", err, done)
+	return notsent.Openf("%w; the bank may have %s before repeating", err, done)
 }
 
 // ConfirmOrder confirms that the goods have been handed over — this

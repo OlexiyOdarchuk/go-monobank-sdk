@@ -12,6 +12,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -422,7 +423,7 @@ func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*Reg
 		return nil, err
 	}
 	if err := requireField(seen, "status", string(out.Status)); err != nil {
-		return nil, fmt.Errorf("corporate: the application may have been canceled: %w", err)
+		return nil, notsent.Openf("corporate: the application may have been canceled: %w", err)
 	}
 	return &out, nil
 }

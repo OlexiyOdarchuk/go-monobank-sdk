@@ -44,6 +44,7 @@ func TestWritesWithoutAResult(t *testing.T) {
 		for _, body := range []string{`<html>MARK</html>`, `ok`, `{"a"`} {
 			err := call(answering(t, body))
 			require.ErrorContains(t, err, "may have been done", "%s %q", name, body)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.NotContains(t, err.Error(), "MARK")
 		}
 	}

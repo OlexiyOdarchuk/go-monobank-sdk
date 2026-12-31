@@ -20,6 +20,9 @@
 // call, a wrong "not sent" gives it a wrong answer. monobank-rs draws the line
 // in the same place.
 //
+// The counterpart, [IsOpen], tells the errors of a call that may have been done:
+// see [Openf]. It is here so that the two cannot both be true.
+//
 // The tracker also keeps what a 4xx cannot say of the attempts before it:
 // a call that is retried may take effect on one attempt and be refused on
 // the next. [Unsettled] marks such an attempt. It is a fact of the whole

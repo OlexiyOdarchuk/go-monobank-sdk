@@ -140,6 +140,7 @@ func TestReceipt_letterMayHaveBeenSent(t *testing.T) {
 				want = 1
 			}
 			assert.Equal(t, want, strings.Count(err.Error(), note), "%s, %q: %v", name, email, err)
+			assert.Equal(t, want == 1, monobank.MayHaveBeenDone(err), "%s, %q: %v", name, email, err)
 		}
 	}
 

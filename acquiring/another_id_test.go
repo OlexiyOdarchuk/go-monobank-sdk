@@ -317,6 +317,7 @@ func TestReceipt_anotherInvoiceWithAnEmail(t *testing.T) {
 	out, err := answering(`{"invoiceId":"p2_other","file":"cGRm"}`).Receipt(t.Context(), "p2_x", "a@example.test")
 	require.ErrorContains(t, err, "p2_other")
 	assert.ErrorContains(t, err, "the letter may have been sent")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 	assert.Nil(t, out)
 }
 

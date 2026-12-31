@@ -248,6 +248,16 @@ The error of a call that changes something says once that the operation may have
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
 adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
+`MayHaveBeenDone` tells a program the same (#676, agreed with monobank-rs on 2026-12-31). The mark is
+beside `NotSent` in `internal/notsent`, and each text is made together with it: `Openf` for the
+words of a package, `OpenSentinel` for the two `ErrOutcomeUnknown`, `Open` embedded in
+`openbanking.AcceptedError`, `Call.LeaveOpen` in the root client. The outermost answer of a call
+counts, so an error that a read took from another call is not open; unlike `NotSent`, a join is
+looked into. The one error with the mark and without the words is that of an answer into an
+`io.Writer`, which the caller of `Client.Do` words itself. What a request of the application's own
+does is known by its method only, since the mark of a read-only `POST` (`internal/readpost`) is
+internal. `laravelmonobank` does not use it: its 502 means that the bank answered.
+
 A whole success in which `errCode`, `errorCode` or `errorDescription` says something is an
 error of every call of every package, read or write, whatever stands beside it (#633 and #663, agreed
 with monobank-rs on 2026-12-31). No published spec has one of them in another successful answer.

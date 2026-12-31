@@ -704,7 +704,8 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    `processing`, `hold` or `success`. One in `created` can still be paid. The
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
-2. **A lost response** (no answer, 408, 5xx) means unknown, not failed.
+2. **A lost response** (no answer, 408, 5xx) means unknown, not failed:
+   `monobank.MayHaveBeenDone(err)` is `true`.
    The exception is `monobank.NotSent(err)` being `true`: the request certainly
    did not reach the bank, and the attempt is closed. Give every attempt a new
    `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
@@ -957,7 +958,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   only with the standard transport (`*http.Transport`): another one, a wrapper
   included, may not report its connections. If the outcome of a write is unknown
   (its answer was lost or cannot be used, a 408, a 5xx), the error says that the
-  operation may have been done: check the state before you repeat it.
+  operation may have been done, and `monobank.MayHaveBeenDone(err)` is `true`:
+  check the state before you repeat it.
   `installment` has its own client and `installment.WithRetry` with the same
   numbers: it repeats only the calls that read and sends those that create or
   change something once; `jar` retries `ByLongID` and `ByShortID` itself, see
@@ -1234,6 +1236,13 @@ if errors.As(err, &apiErr) {
 
 `monobank.NotSent(err)` says that the request certainly did not reach the bank: the
 SDK refused it, or no connection was made. `false` means "sent, or not known".
+
+`monobank.MayHaveBeenDone(err)` is the counterpart: the call changes something, and the bank may
+have carried it out despite the error (a lost answer, a time-out, a 408, a 5xx, an answer that
+cannot be used). It is `true` also when the last answer is a plain 400 and the answer to an earlier
+attempt was lost. Look for the payment first, then decide whether to repeat. It is `false` for reads
+and refusals, and never `true` together with `NotSent`. Ask it of the error the method returned, not
+of an `*APIError` taken out with `errors.As`, nor of a copy of its text.
 
 `apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
 from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.

@@ -68,6 +68,7 @@ func TestAnswers_connectionBreaksOff(t *testing.T) {
 				err := tc.call(t.Context(), breakingOff(t, body))
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
+				assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 			}
 		})
 	}
@@ -125,6 +126,7 @@ func TestAnswers_tooLong(t *testing.T) {
 			err := tc.call(t.Context(), limited(tc.good[:len(tc.good)-1]))
 			require.ErrorIs(t, err, monobank.ErrResponseTooLarge)
 			assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%v", err)
+			assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 		})
 	}
 }

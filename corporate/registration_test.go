@@ -54,6 +54,7 @@ func TestRegister_failedStatusWithAnErrCode(t *testing.T) {
 		assert.Equal(t, "X", answer.ErrorCode)
 		assert.Equal(t, tc.failed, errors.Is(err, ErrRegistrationFailed), "%d %s", tc.status, tc.body)
 		assert.Equal(t, !tc.failed, strings.Contains(err.Error(), "may have been done"), "%v", err)
+		assert.Equal(t, !tc.failed, monobank.MayHaveBeenDone(err), "%v", err)
 	}
 }
 

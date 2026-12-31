@@ -357,7 +357,9 @@ func isInsecureBaseURL(uri string) bool {
 // another one; so should one with RegisterProtocol for https, but the SDK
 // cannot see that. Nothing is retried once the caller's context has ended.
 //
-// When the attempts are used up, the error is that of the last one.
+// When the attempts are used up, the error is that of the last one. It may be a
+// plain refusal although an earlier attempt was carried out and only its answer
+// was lost: the text says so then, and [MayHaveBeenDone] is true.
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with

@@ -21,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -371,7 +372,7 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // [*monobank.APIError] with a 4xx status other than 408 means the
 // bank refused this request. After any other error, a timeout, a 5xx or an
 // answer that cannot be decoded included, the payment may have been
-// created. Repeating the call with the same ExternalID is then safe: the
+// created ([monobank.MayHaveBeenDone]). Repeating the call with the same ExternalID is then safe: the
 // bank refuses a repeated externalId of the same client for 24 hours
 // ("Повторний externalId того самого клієнта протягом 24 годин
 // відхиляється"), so there is no second payment within that time. The
@@ -557,7 +558,7 @@ func luhn(digits string) bool {
 // outcomeUnknown wraps the reason why the bank's answer to a create
 // request, already accepted with 200, gives the caller no payment ID.
 func outcomeUnknown(err error) error {
-	return fmt.Errorf("personal: the payment may have been created, its outcome is unknown: %w", err)
+	return notsent.Openf("personal: the payment may have been created, its outcome is unknown: %w", err)
 }
 
 // paymentAnswer receives the body of a create response. received is set
@@ -707,7 +708,7 @@ type paymentIDRequest struct {
 // maybeCancelled wraps the reason why the bank's answer to a cancel, already
 // accepted with 200, does not tell the state of the payment.
 func maybeCancelled(err error) error {
-	return fmt.Errorf("personal: the payment may be cancelled, read its status instead of repeating the cancel: %w", err)
+	return notsent.Openf("personal: the payment may be cancelled, read its status instead of repeating the cancel: %w", err)
 }
 
 var errAnotherPayment = jsonfield.Unusable(errors.New("personal: the response is about another payment"))

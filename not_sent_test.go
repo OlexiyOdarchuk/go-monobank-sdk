@@ -69,6 +69,7 @@ func TestNotSent(t *testing.T) {
 		ctx  context.Context
 		path string
 		want bool
+		open bool // MayHaveBeenDone
 		is   error
 	}{
 		"refused connection":                  {opts: []Option{WithBaseURL(closed)}, want: true},
@@ -80,14 +81,14 @@ func TestNotSent(t *testing.T) {
 		"limiter of the caller":               {opts: []Option{base, WithRateLimiter(&failFrom{n: 1, err: boom})}, want: true, is: boom},
 		"authorizer":                          {opts: []Option{base, WithAuth(&failFrom{n: 1, err: boom})}, want: true, is: boom},
 		"settings":                            {opts: []Option{WithBaseURL("http://bank.example")}, want: true, is: ErrInsecureBaseURL},
-		"lost answer":                         {opts: []Option{base}, path: "/lost"},
-		"timeout after sending":               {opts: []Option{base, WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond})}, path: "/slow"},
+		"lost answer":                         {opts: []Option{base}, path: "/lost", open: true},
+		"timeout after sending":               {opts: []Option{base, WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond})}, path: "/slow", open: true},
 		"refusal of the bank":                 {opts: []Option{base}, path: "/400"},
-		"answer that cannot be read":          {opts: []Option{base}},
-		"transport that may not report":       {opts: []Option{base, WithHTTPClient(&http.Client{Transport: roundTripFunc(noHost().RoundTrip)})}},
-		"doer that may not report":            {opts: []Option{base, WithHTTPDoer(doerFunc((&http.Client{Transport: noHost()}).Do))}},
-		"limiter after an attempt":            {opts: []Option{base, WithUnsafeRetries(true), WithRateLimiter(&failFrom{n: 2, err: boom})}, path: "/503", is: boom},
-		"authorizer after an attempt":         {opts: []Option{base, WithUnsafeRetries(true), WithAuth(&failFrom{n: 2, err: boom})}, path: "/503", is: boom},
+		"answer that cannot be read":          {opts: []Option{base}, open: true},
+		"transport that may not report":       {opts: []Option{base, WithHTTPClient(&http.Client{Transport: roundTripFunc(noHost().RoundTrip)})}, open: true},
+		"doer that may not report":            {opts: []Option{base, WithHTTPDoer(doerFunc((&http.Client{Transport: noHost()}).Do))}, open: true},
+		"limiter after an attempt":            {opts: []Option{base, WithUnsafeRetries(true), WithRateLimiter(&failFrom{n: 2, err: boom})}, path: "/503", is: boom, open: true},
+		"authorizer after an attempt":         {opts: []Option{base, WithUnsafeRetries(true), WithAuth(&failFrom{n: 2, err: boom})}, path: "/503", is: boom, open: true},
 		"limiter after a failure to connect":  {opts: []Option{base, std(noHost()), WithRateLimiter(&failFrom{n: 2, err: boom})}, want: true, is: boom},
 		"context that ended before the first": {opts: []Option{base}, ctx: ended, want: true, is: context.Canceled},
 	} {
@@ -106,6 +107,11 @@ func TestNotSent(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, tc.want, NotSent(err), "%v", err)
 			assert.Equal(t, tc.want, NotSent(fmt.Errorf("mine: %w", err)))
+			assert.Equal(t, tc.open, MayHaveBeenDone(err), "%v", err)
+			assert.Equal(t, tc.open, strings.Contains(err.Error(), "may have been done"), "%v", err)
+			assert.Equal(t, tc.open, MayHaveBeenDone(fmt.Errorf("mine: %w", err)))
+			assert.Equal(t, tc.open, MayHaveBeenDone(errors.Join(boom, err)))
+			assert.Equal(t, tc.open, MayHaveBeenDone(fmt.Errorf("%w: %w", err, boom)))
 			if tc.is != nil {
 				require.ErrorIs(t, err, tc.is)
 			}
@@ -116,6 +122,8 @@ func TestNotSent(t *testing.T) {
 	}
 	assert.False(t, NotSent(nil))
 	assert.False(t, NotSent(boom))
+	assert.False(t, MayHaveBeenDone(nil))
+	assert.False(t, MayHaveBeenDone(boom))
 }
 
 // The mark changes nothing else about the error.
@@ -184,6 +192,7 @@ func TestNotSent_contextEndsAfterSending(t *testing.T) {
 	err := New(WithBaseURL(srv.URL), WithRetry(1, 0, 0)).Do(postHook(t).WithContext(ctx), nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, NotSent(err))
+	assert.True(t, MayHaveBeenDone(err))
 }
 
 // The first attempt was answered 503, the second one got no connection.
@@ -205,6 +214,7 @@ func TestNotSent_laterAttemptWithoutConnection(t *testing.T) {
 	require.ErrorContains(t, err, "refused")
 	require.EqualValues(t, 2, dials.Load())
 	assert.False(t, NotSent(err))
+	assert.True(t, MayHaveBeenDone(err))
 }
 
 // A context that has ended ends the call before the transport, after the

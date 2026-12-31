@@ -70,6 +70,7 @@ func TestIncompleteAnswersToCreates(t *testing.T) {
 		for _, body := range bodies {
 			err := createCalls()[name](answering(t, body))
 			require.ErrorContains(t, err, existence, "%s %s", name, body)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.NotContains(t, err.Error(), "sig-1")
 			assert.NotContains(t, err.Error(), "rq-1")
 		}
@@ -89,6 +90,7 @@ func TestIncompleteAnswersToCreates(t *testing.T) {
 		err = createCalls()[name](refused)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), existence)
+		assert.False(t, monobank.MayHaveBeenDone(err))
 	}
 }
 
@@ -272,6 +274,7 @@ func TestClientInfoKeepsWhatCanBeRead(t *testing.T) {
 func TestRegistrationCancelWithoutStatus(t *testing.T) {
 	_, err := answering(t, `{}`).RegistrationCancel(context.Background(), []byte("PEM"))
 	require.EqualError(t, err, "corporate: the application may have been canceled: corporate: the response has no status")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 }
 
 func TestMonoIDWithBlankFieldsHasNoData(t *testing.T) {
@@ -342,5 +345,6 @@ func TestCreates_emptyBody(t *testing.T) {
 		err := call(c)
 		require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
 		assert.ErrorContains(t, err, "may have been created", name)
+		assert.True(t, monobank.MayHaveBeenDone(err))
 	}
 }

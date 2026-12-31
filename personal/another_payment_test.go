@@ -20,6 +20,7 @@ func TestPaymentAnswers_ofAnotherPayment(t *testing.T) {
 		out, err = answering(t, body).CancelPayment(t.Context(), "p-1")
 		require.ErrorContains(t, err, "another payment", body)
 		require.ErrorContains(t, err, "may be cancelled", body)
+		assert.True(t, monobank.MayHaveBeenDone(err))
 		assert.NotContains(t, err.Error(), "MARK")
 		assert.Nil(t, out, body)
 	}
@@ -44,6 +45,7 @@ func TestPaymentAnswers_repeatedField(t *testing.T) {
 		out, err = answering(t, body).CancelPayment(t.Context(), "p-1")
 		require.ErrorContains(t, err, `field "`+field+`" is repeated`)
 		require.ErrorContains(t, err, "may be cancelled")
+		assert.True(t, monobank.MayHaveBeenDone(err))
 		assert.NotContains(t, err.Error(), "MARK")
 		assert.Nil(t, out)
 	}

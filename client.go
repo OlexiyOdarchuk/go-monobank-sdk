@@ -580,7 +580,8 @@ func (c Client) StatementPacing() time.Duration {
 // caller has to say it. The error then wraps the [*APIError] or the
 // [*net/url.Error]: use [errors.As], not a type assertion. [os.IsTimeout] and
 // err.(net.Error) are false for it: use [errors.As] with a [net.Error] or
-// errors.Is(err, context.DeadlineExceeded).
+// errors.Is(err, context.DeadlineExceeded). [MayHaveBeenDone] is true for every
+// such error, that of an answer into a Writer included.
 //
 // Transient failures (429, and 5xx but 501 and 505) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
@@ -642,7 +643,7 @@ type progress struct {
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
-	// call is what [NotSent] will say of the error.
+	// call is what [NotSent] and [MayHaveBeenDone] will say of the error.
 	call notsent.Call
 	// errorMessage reads the message of an error body, if the API has its own
 	// way to spell it.
@@ -876,7 +877,7 @@ func (c *Client) sealed(req *http.Request, r rules) (send *http.Request, cancel 
 // that its outcome leaves nothing open.
 func readOnly(method string) bool {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions: // "" is GET to net/http
 		return true
 	default:
 		return false
@@ -1122,12 +1123,18 @@ func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte,
 }
 
 // withOutcome adds to err, with which a call that changes something ended,
-// that the operation may have been done, if an attempt leaves that open.
+// that the operation may have been done, if an attempt leaves that open, and
+// marks it for [MayHaveBeenDone]. A caller with words of its own (told) gets
+// the mark alone.
 func (p *progress) withOutcome(err error, r rules) error {
 	var answer *APIError
 	note := "; the operation may have been done"
 	switch {
-	case err == nil || p.told:
+	case err == nil:
+		return nil
+	case p.told && (p.pending || p.earlier):
+		return p.call.LeaveOpen(err)
+	case p.told:
 		return err
 	case p.pending:
 	case !p.earlier:
@@ -1141,7 +1148,7 @@ func (p *progress) withOutcome(err error, r rules) error {
 		note += ": repeat it only with the same Idempotency-Key"
 	}
 
-	return fmt.Errorf("%w%s", err, note)
+	return p.call.LeaveOpen(fmt.Errorf("%w%s", err, note))
 }
 
 // mayBeDone reports whether a write that got an answer with status may have
