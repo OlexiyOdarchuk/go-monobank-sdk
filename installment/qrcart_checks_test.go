@@ -189,7 +189,7 @@ func TestQRCart_blankFields(t *testing.T) {
 func TestQRCart_otherTextIsSent(t *testing.T) {
 	in := validCart()
 	in.QRID = " q "
-	in.ResultCallback = " not a URL "
+	in.ResultCallback = "HTTPS://Shop.example.com/%20?a=b"
 	eachCartMethod(t, in, func(t *testing.T, call func(*installment.Client) error) {
 		assertSentUnchanged(t, in, call)
 	})

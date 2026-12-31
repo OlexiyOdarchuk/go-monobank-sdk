@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // maxPhoneDigits is the most digits an international number has after the
@@ -95,28 +98,24 @@ func checkProducts(products []Product) error {
 // isUUID reports whether s is 8-4-4-4-12 hexadecimal digits, in either
 // case, and not the nil UUID. Other spellings of a UUID (braces, a
 // urn:uuid: prefix, no hyphens) are not what format uuid means.
-func isUUID(s string) bool {
-	if len(s) != len(nilUUID) || s == nilUUID {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-				return false
-			}
-		}
+func isUUID(s string) bool { return s != nilUUID && sameid.IsUUID(s) }
+
+var errInsecureResultCallback = fmt.Errorf(
+	"%w: it must be https for non-loopback hosts (WithInsecureResultCallback allows http)", ErrInvalidResultCallback)
+
+// checkResultCallback refuses an address that cannot get a callback, and one
+// with http on a host that is not loopback unless allowHTTP is set. That check
+// is the last one of webhookurl.Check, so allowHTTP hides no other fault.
+func checkResultCallback(address string, allowHTTP bool) error {
+	err := webhookurl.Check(address, ErrInvalidResultCallback, errInsecureResultCallback)
+	if allowHTTP && errors.Is(err, errInsecureResultCallback) {
+		return nil
 	}
 
-	return true
+	return err
 }
 
-func checkQRCart(in *CreateQRCartRequest) error {
+func (c *Client) checkQRCart(in *CreateQRCartRequest) error {
 	switch {
 	case in == nil:
 		return ErrNilRequest
@@ -128,6 +127,9 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
 	}
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil {
+		return err
+	}
 
 	return checkProducts(in.Products)
 }
@@ -136,7 +138,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 // SDK's own rules for values that cannot be right, in the order of its
 // fields. The godoc of [Client.CreateOrder] promises that
 // order.
-func checkOrder(in *CreateOrderRequest) error {
+func (c *Client) checkOrder(in *CreateOrderRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -157,6 +159,9 @@ func checkOrder(in *CreateOrderRequest) error {
 		return err
 	}
 	if err := checkProducts(in.Products); err != nil {
+		return err
+	}
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil { // an empty one is not sent
 		return err
 	}
 	if err := checkAdditionalParams(in.AdditionalParams); err != nil {
@@ -306,7 +311,8 @@ func onlyDigits(s string) bool {
 // ValidateClientLegacy is the deprecated client validation. It
 // returns the full information (full name, INN) when the client is
 // found. A response without found is [ErrIncompleteResponse], not a
-// client who was not found.
+// client who was not found. A Client that is not an object is nil, and a field
+// of it that is not text is empty.
 //
 // POST /api/client/validate  (200 → ValidateClientResponse)
 //
@@ -318,8 +324,8 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 	}
 	// A pointer tells a found that was not sent from false.
 	var out struct {
-		Found  *bool       `json:"found"`
-		Client *ClientInfo `json:"client"`
+		Found  *bool             `json:"found"`
+		Client soft[*clientWire] `json:"client"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -331,7 +337,7 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 		return nil, incomplete(seen, "found", "no found")
 	}
 
-	return &ValidateClientResponse{Found: *out.Found, Client: out.Client}, nil
+	return &ValidateClientResponse{Found: *out.Found, Client: out.Client.v.info()}, nil
 }
 
 // ValidateClient checks whether the phone belongs to a monobank

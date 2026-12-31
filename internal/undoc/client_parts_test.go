@@ -237,7 +237,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 		},
 		// The percent comes as a text too, so the sum is what differs.
 		"a daily report": {
-			body: `{"orders":[{"order_id":"SECRET","commission_percent":"1.5","total_sum":true}]}`,
+			body: `{"orders":{"order_id":"SECRET","commission_percent":"1.5","total_sum":true}}`,
 			call: func(t *testing.T) error {
 				c, err := installment.New("SECRET", "SECRET")
 				require.NoError(t, err)
@@ -245,9 +245,9 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /api/store/report",
-			path:     "orders[].total_sum",
+			path:     "orders",
 			request:  `{"client":"installment","query":[],"body":{"date":"string"},"attempt":1}`,
-			response: `{"orders":[{"order_id":"string","commission_percent":"string","total_sum":"boolean"}]}`,
+			response: `{"orders":{"?":"boolean|string"}}`,
 		},
 		"GET of jar": {
 			body: `{"jarId":"SECRET","title":5,"amount":"x","SECRET":1}`,

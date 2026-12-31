@@ -333,7 +333,7 @@ func TestProducts_countMaximum(t *testing.T) {
 // decides.
 func TestCreateOrder_uncheckedFieldsAreSent(t *testing.T) {
 	in := minimumsOrder()
-	in.ResultCallback = "not a URL"
+	in.ResultCallback = "https://shop.example.com/cb?a=b"
 	in.FinancialCompanyMerchantInfo = &installment.FinancialCompanyMerchantInfo{StoreName: " ", IBANAccount: "UA1"}
 	assertSentUnchanged(t, in, createOrder(t, in))
 }

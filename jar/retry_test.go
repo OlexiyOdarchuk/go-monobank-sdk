@@ -623,9 +623,9 @@ func TestDecodeErrorNamesTheField(t *testing.T) {
 	const value = "48150000999"
 	s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId":"a","amount":"` + value + `","jarAmount":"` + value + `"}`}}}
 	_, err := lookUp(t.Context(), clientOver(t, s))
-	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number`)
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number: jar: 200`)
 	_, err = clientOver(t, s).ByShortID(t.Context(), "x")
-	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number`)
+	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number: jar: 200`)
 }
 
 // The answer's status is what decides, not whether its body arrived whole:
@@ -868,7 +868,7 @@ func (h *hangingBank) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // The request carries the caller's context, so a context that ends while
 // the request is in flight ends the call at once, with its own error and
-// without another attempt. The client's own timeout is 15 s, far past the
+// without another attempt. The client's own timeout is 60 s, far past the
 // 2 s of the context, so a request that ignored the context would show in
 // the time taken.
 func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {

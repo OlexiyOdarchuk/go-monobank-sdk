@@ -45,17 +45,20 @@ const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","
 	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
-	"acquiring.MonoPayKeyImport":    `"result":{"keyId":"k"}`,
-	"acquiring.Receipt":             `"file":"JVBERi0="`,
-	"business.Account":              `"currency":980`,
-	"personal.PaymentStatus":        `"paymentId":"a1"`, // the id that was asked for, as in those below
-	"personal.CancelPayment":        `"paymentId":"a1"`,
-	"corporate.SignatureStatus":     `"requestId":"a1"`,
-	"corporate.RevokeGrant":         `"requestId":"a1"`,
-	"business.ImportStatus":         `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
-	"business.SendPayslipsToMobile": `"result":{"status":"ok","employeesSent":1}`,
-	"openbanking.Consent":           `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
-	"business.UploadPayslips":       `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
+	"installment.ReturnOrder":           `"status":"OK"`,
+	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
+	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
+	"acquiring.MonoPayKeyImport":        `"result":{"keyId":"k"}`,
+	"acquiring.Receipt":                 `"file":"JVBERi0="`,
+	"business.Account":                  `"currency":980`,
+	"personal.PaymentStatus":            `"paymentId":"a1"`, // the id that was asked for, as in those below
+	"personal.CancelPayment":            `"paymentId":"a1"`,
+	"corporate.SignatureStatus":         `"requestId":"a1"`,
+	"corporate.RevokeGrant":             `"requestId":"a1"`,
+	"business.ImportStatus":             `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
+	"business.SendPayslipsToMobile":     `"result":{"status":"ok","employeesSent":1}`,
+	"openbanking.Consent":               `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
+	"business.UploadPayslips":           `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
 }
 
 // errorFields are the fields in which the APIs say what went wrong. A 2xx with
@@ -424,7 +427,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, "", id, name)
 		}
 		id, _ = ask(`{"errCode":"Q7",`+with("made-1"), true)
-		if strings.HasPrefix(name, "acquiring.") || strings.Contains(name, "SalaryRegistry") {
+		if strings.HasPrefix(name, "acquiring.") || strings.HasPrefix(name, "installment.") || strings.Contains(name, "SalaryRegistry") {
 			assert.Equal(t, "made-1", id, "%s: the id came before the break", name)
 		} else {
 			assert.Equal(t, "", id, name)

@@ -40,8 +40,8 @@ func TestMaskedView(t *testing.T) {
 		// Masked before #464.
 		{V: openbanking.Party{Name: "ТMARKparty"}, Want: "{name:Т***}"},
 		{V: openbanking.StartAuthorisationResponse{
-			AuthorisationID: "auth-1", SCAStatus: openbanking.SCAStarted,
+			AuthorisationID: "MARKauth", SCAStatus: openbanking.SCAStarted,
 			Links: openbanking.AuthorisationLinks{SCARedirect: link("redirect")},
-		}, Want: "{authorisationId:auth-1 scaStatus:started scaRedirectSet:true scaStatusLinkSet:false scaApproach: locationSet:false}"},
+		}, Want: "{authorisationIdSet:true scaStatus:started scaRedirectSet:true scaStatusLinkSet:false scaApproach: locationSet:false}"},
 	})
 }
