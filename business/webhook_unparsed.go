@@ -15,8 +15,10 @@ import (
 )
 
 // UnparsedWebhook is a signed payment event this SDK cannot read: a field is
-// missing, repeated, empty or of another JSON type than the specification
-// gives it, the body is not JSON, or Type is not one of the event types the
+// missing, empty or of another JSON type than the specification gives it, a
+// key is repeated in its object, at any depth and also when the SDK does not
+// read it, the body is not JSON or is nested deeper than encoding/json reads,
+// or Type is not one of the event types the
 // specification lists. The bank does not repeat such an event once it is
 // answered 200, so store Body and alert someone, then send the report from
 // [UnparsedWebhook.Message].

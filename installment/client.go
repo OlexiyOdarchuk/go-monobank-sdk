@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -696,13 +698,20 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // first, then parse. Kept a free function (no client state needed) so
 // it composes with any transport.
 //
-// A body that does not decode, or has no order_id or no state (whitespace
-// only counts as none), is [ErrIncompleteResponse]. The error text names the
+// A body that does not decode, has no order_id or no state (whitespace
+// only counts as none), or in which an object, at any depth, has a key twice,
+// is [ErrIncompleteResponse]: which of the two values the bank meant is not
+// known. The names of the SDK's fields count as the same key in any letter
+// case, as encoding/json matches them. The error text names the
 // field, never its value.
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
 	if err := decodeJSON(body, &info); err != nil {
 		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
+	}
+	path, _ := callbackModels().RepeatedKey(body, reflect.TypeFor[OrderStateInfo](), undoc.FoldedKeys)
+	if path != "" {
+		return nil, fmt.Errorf("%w: parse callback: %s: repeated", ErrIncompleteResponse, path)
 	}
 	// {} and null decode without an error and leave info empty.
 	if isBlank(info.OrderID) {

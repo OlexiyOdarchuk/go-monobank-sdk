@@ -860,7 +860,16 @@ genuine delivery is asked for again. `Content-Type` refuses nothing; an unusual 
 `OnError`. The answer's body has a fixed text; the header's name and the difference between
 the clocks go only to `OnError`.
 
-A verified body is read by a table of fields over `internal/eventjson`, not
+A verified body in which an object, at any depth, has a key twice is an event the receiver
+cannot read, in `webhook`, `acquiring`, `business` and `installment`: which value the bank
+meant is not known. `undoc.Registry.RepeatedKey` finds it in one pass over the tokens. Names
+of the model count as one key in any letter case where `encoding/json` reads the body, and
+exactly in `business`, which reads exact names; keys the model does not have, and those of a
+map, are compared exactly. The reason has the names of the model, and "?" for any other key.
+`Parse`, `ParseWebhook` and `ParseCallback` refuse such a body too. The relay gets the body
+as it came and the event with the last value, so what it selects does not depend on this.
+
+A verified body of `business` is read by a table of fields over `internal/eventjson`, not
 `encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
 `OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
 the application may keep it.

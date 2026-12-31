@@ -12,7 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 )
 
 // Webhook verification errors.
@@ -185,13 +188,26 @@ func parseModifiedDate(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
 }
 
-// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook.
+// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook. Of
+// two dates neither is the state's.
 func bodyModifiedDate(body []byte) (time.Time, error) {
 	var probe struct {
 		ModifiedDate string `json:"modifiedDate"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
 		return time.Time{}, fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
+	}
+
+	root, _ := eventjson.Read(body)
+	object, _ := root.(eventjson.Object)
+	dates := 0
+	for _, m := range object {
+		if strings.EqualFold(m.Key, "modifiedDate") {
+			dates++
+		}
+	}
+	if dates > 1 {
+		return time.Time{}, fmt.Errorf("%w: modifiedDate is repeated", ErrWebhookNoTimestamp)
 	}
 
 	return parseModifiedDate(probe.ModifiedDate)
@@ -215,7 +231,7 @@ func bodyModifiedDate(body []byte) (time.Time, error) {
 //
 // Returns [ErrBadSignature] / [ErrBadSignatureEncoding] /
 // [ErrMissingPubKey] for crypto failures, [ErrWebhookNoTimestamp]
-// when modifiedDate is missing or unparseable, and [ErrWebhookStale]
+// when modifiedDate is missing, repeated or unparseable, and [ErrWebhookStale]
 // when the payload is too old.
 func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge time.Duration) error {
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
@@ -254,12 +270,21 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // the webhook with the larger modifiedDate is the current one — so do
 // not let an older state overwrite a newer one.
 //
+// A body in which an object, at any depth, has a key twice is an error: which
+// of the two values the bank meant is not known. The names of the SDK's
+// fields count as the same key in any letter case, as encoding/json matches
+// them; any other key only when it is the same. The error names the field,
+// and never a key the SDK does not know.
+//
 // Always verify the signature with [VerifyWebhook] before parsing —
 // otherwise anyone can send a fake payload.
 func ParseWebhook(body []byte) (*InvoiceStatusResponse, error) {
 	var out InvoiceStatusResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("acquiring: decode webhook: %w", err)
+	}
+	if reason := repeatedKey(body); reason != "" {
+		return nil, fmt.Errorf("acquiring: decode webhook: %s", reason)
 	}
 	return &out, nil
 }

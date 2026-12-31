@@ -88,7 +88,8 @@
 // urls.Route.
 //
 // The SDK's handler reads the body itself, JSON too, before Laravel parses
-// it: a signed body that is not valid JSON reaches the handler's OnUnparsed
+// it: a signed body that is not valid JSON, or has a key twice in one
+// object, reaches the handler's OnUnparsed
 // where it has one, and a request with the right address gets the handler's
 // answer. MaxBodyBytes in the webhook's options limits the size (1 MiB unless
 // it is set), and BodyTimeout the reading of the whole body: 0 means 10 s, a

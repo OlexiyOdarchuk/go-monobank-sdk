@@ -289,8 +289,7 @@ func unparsedKey(body []byte) string {
 // selects by it. Parse leaves an absent or null field at its zero value, so
 // the same decoder is asked again, and both agree on what a key is.
 //
-// The item is read on its own: of a "statementItem" that comes twice Parse
-// keeps the last one alone, while encoding/json would merge the two here.
+// A body with a repeated key does not come here: [Parse] refuses it.
 func missingField(body []byte, account bool) string {
 	var v struct {
 		Data struct {
@@ -366,6 +365,21 @@ type paymentFields struct {
 	Modified   json.RawMessage `json:"modified"`
 }
 
+// repeatedKey says which key of body its object has twice, or "" when none
+// does and for a body that is not JSON.
+func repeatedKey(body []byte) string {
+	model := reflect.TypeFor[Response]()
+	if isPayment(body) {
+		model = reflect.TypeFor[personal.PaymentStatus]()
+	}
+	path, _ := models().RepeatedKey(body, model, undoc.FoldedKeys)
+	if path == "" {
+		return ""
+	}
+
+	return path + ": repeated"
+}
+
 // readPayment reads the final state of a payment. reason is "" when it has
 // the fields that say what happened to which payment; otherwise it says
 // what is wrong, without a value from the body. personal.PaymentStatus
@@ -409,6 +423,9 @@ func unparsedReason(body []byte) string {
 		}
 
 		return "the body is not JSON"
+	}
+	if reason := repeatedKey(body); reason != "" {
+		return reason
 	}
 	if isPayment(body) {
 		if _, reason := readPayment(body); reason != "" {

@@ -226,7 +226,8 @@ type Options struct {
 
 	// OnUnparsed is optional. It receives a signed event that [Parse]
 	// refuses (a value of another JSON type than the SDK expects, such as
-	// a fractional amount, or a body that is not JSON), and a statement
+	// a fractional amount, a body that is not JSON, or an object at any depth
+	// that has a key twice), and a statement
 	// event without its statementItem.id, time, amount or currencyCode, or,
 	// when Accounts is set, without data.account: OnEvent would get it with
 	// empty fields.
@@ -249,7 +250,9 @@ type Options struct {
 	// account can be read and is not listed does not reach OnUnparsed (see
 	// Accounts); one whose account cannot be read does. An event whose
 	// "type" is a string other than StatementItem goes where unknown types
-	// go, whatever the shape of its data.
+	// go, whatever the shape of its data, unless a key in it is repeated.
+	// A repeated key brings the final state of a payment here too, also when
+	// OnPayment is not set.
 	OnUnparsed func(ctx context.Context, u *Unparsed) error
 
 	// OnError is optional. It is invoked for failures the handler
@@ -823,11 +826,15 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 // delivery is what a verified body turned out to be.
 type delivery struct {
 	// event is the body as Parse reads it, also when the handler finds it
-	// incomplete; nil for a body Parse refuses and for the other kinds.
+	// incomplete. The relay gets it for a body with a repeated key too, with
+	// the last value, so that what it selects does not depend on that check.
+	// nil for a body Parse refuses for another reason and for the other kinds.
 	event *Response
 	// unparsed is set for a body no typed function may get: Parse refused
 	// it, or it lacks a field that tells one payment from another.
 	unparsed *Unparsed
+	// repeated is set for an unparsed body that has a key twice.
+	repeated bool
 	// payment is the final state of a payment, when OnPayment is set.
 	payment *personal.PaymentStatus
 }
@@ -835,7 +842,15 @@ type delivery struct {
 // read says what a verified body is. The zero delivery is an event of a type
 // the SDK does not know.
 func (h *Handler) read(body []byte) delivery {
-	event, err := Parse(body)
+	event, err := decode(body)
+	if reason := repeatedKey(body); reason != "" {
+		d := delivery{unparsed: &Unparsed{Body: body, Reason: reason}, repeated: true}
+		if err == nil {
+			d.event = event
+		}
+
+		return d
+	}
 	switch {
 	case err == nil:
 		if reason := missingField(body, h.accounts != nil); reason != "" {
@@ -861,8 +876,12 @@ func (h *Handler) read(body []byte) delivery {
 
 // handle answers a verified delivery.
 func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, body []byte, arrived time.Time) {
+	dated := d.event
+	if d.repeated {
+		dated = nil // the time is read from the body, where two are none
+	}
 	switch {
-	case h.tooOld(d.event, body):
+	case h.tooOld(dated, body):
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
 		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
@@ -881,7 +900,13 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		// the body, not by what Parse makes of it, so the targets whose
 		// filter does not test the broken key still get it. Its account is
 		// in Accounts, cannot be read, or Accounts is not set.
-		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
+		seen := h.delivered(r, body).Unparsed()
+		if d.repeated && otherType(body) {
+			// Data of another shape is no fault in an event of an unknown
+			// type, and a report has no words for a repeated key.
+			seen = nil
+		}
+		seen.Serve(w, func(w http.ResponseWriter) {
 			h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
 				if h.opts.OnUnparsed == nil {
 					h.reportError(d.unparsed.err())
