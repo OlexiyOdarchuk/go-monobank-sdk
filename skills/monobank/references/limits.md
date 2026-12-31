@@ -68,7 +68,8 @@ A lost answer, a timeout, a 408, a 5xx or an unusable success response leaves a 
 unknown; the error says that it may have been done, and `monobank.MayHaveBeenDone` is true for it,
 also when the last answer is a plain refusal and the answer to an earlier attempt was lost. It is false
 for a read, for a refusal and whenever `monobank.NotSent` is true. Look for the payment first, then
-decide whether to repeat, as the second example does. Unwrap the `*monobank.APIError` with the standard errors package.
+decide whether to repeat, as the second example does. Ask it of the error the method returned, not of
+an API error taken out with errors.As, nor of a copy of its text. Unwrap the `*monobank.APIError` with the standard errors package.
 For a business payment generate a key with `business.NewIdempotencyKey` once,
 store it with the logical payment and pass it to `business.Client.PreparePayment`.
 Reuse that key only for the same operation. Reconcile with
@@ -80,6 +81,8 @@ package skill_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"testing"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -90,12 +93,12 @@ import (
 // prepare makes a payment once. key and in.ExternalReference were stored with it
 // before the first call. After an error call it again with the same two.
 func prepare(ctx context.Context, c *business.Client, key string, in *business.PaymentRequest) (id string, err error) {
-	made, err := c.PreparePayment(ctx, key, in)
-	if err == nil {
+	made, first := c.PreparePayment(ctx, key, in)
+	if first == nil {
 		return made.ID, nil
 	}
-	if !monobank.MayHaveBeenDone(err) {
-		return "", err // refused or not sent: this call made no payment
+	if !monobank.MayHaveBeenDone(first) {
+		return "", first // refused or not sent: this call made no payment
 	}
 	// Look for the payment first, then decide whether to repeat.
 	if found, err := c.PaymentStateByReference(ctx, in.ExternalReference); err == nil {
@@ -104,7 +107,7 @@ func prepare(ctx context.Context, c *business.Client, key string, in *business.P
 	// Not found, or not known. The same key makes no second payment; for a call
 	// without a key stop here and look again later.
 	if made, err = c.PreparePayment(ctx, key, in); err != nil {
-		return "", err
+		return "", errors.Join(first, err) // the first call is still open, whatever the second says
 	}
 
 	return made.ID, nil
@@ -116,13 +119,26 @@ func TestUnknownOutcome(t *testing.T) {
 	s.Handle("GET", "/ext/v1/payment/state", monobanktest.JSON(`{"id":"p-1","state":"DRAFT"}`))
 	c := business.New("fake", s.Option(), monobank.WithRetry(1, 0, 0))
 	defer c.Close()
-	id, err := prepare(t.Context(), c, "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", &business.PaymentRequest{
+	const key = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	payment := &business.PaymentRequest{
 		SenderIBAN:  "UA293220010000026000000000001",
 		Receiver:    business.PaymentReceiver{IBAN: "UA293220010000026002700000001", EDRPOU: "12345678", Name: "ТОВ"},
 		Destination: "оплата за послуги", Amount: 100_000, Currency: "980", ExternalReference: "order-42",
-	})
+	}
+	id, err := prepare(t.Context(), c, key, payment)
 	if err != nil || id != "p-1" {
 		t.Fatal(id, err)
+	}
+
+	// Nothing is found, and the repeat is refused: the first call is still open.
+	statuses := []int{502, 400}
+	s.Handle("POST", "/ext/v1/payment/prepare", monobanktest.ResponderFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(statuses[0])
+		statuses = statuses[1:]
+	}))
+	s.Handle("GET", "/ext/v1/payment/state", monobanktest.Error(400, "not found"))
+	if _, err = prepare(t.Context(), c, key, payment); !monobank.MayHaveBeenDone(err) || len(statuses) != 0 {
+		t.Fatal("expected an unknown outcome after both calls:", err)
 	}
 }
 ```

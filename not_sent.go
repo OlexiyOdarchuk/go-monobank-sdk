@@ -39,11 +39,17 @@ func NotSent(err error) bool { return notsent.IsNotSent(err) }
 //	    // Look for the payment first, then decide whether to repeat.
 //	}
 //
+// Ask it of the error the method returned, not of an [*APIError] taken out with
+// [errors.As], nor of a copy of its text. If you repeat the call yourself, keep
+// the first error: a refusal of the repeat does not close it.
+//
 // It is true if any attempt of the call left the outcome open: its answer was
 // lost, did not come in time, was a 408, a 5xx or a success status that was not
 // expected, or cannot be used. So it is true also when a later attempt got a
 // plain refusal, such as a 400, no connection, or was not made because the
-// context ended or the limiter failed. It is true for every error that wraps
+// context ended or the limiter failed. RevokeConsent and CancelPayment of package
+// openbanking read the state back after such a refusal, and if that shows that
+// nothing was changed, it is false. It is true for every error that wraps
 // ErrOutcomeUnknown of package business or openbanking or is an
 // openbanking.AcceptedError, and for an installment.ErrIncompleteResponse of a
 // call that creates or changes something.
@@ -51,8 +57,9 @@ func NotSent(err error) bool { return notsent.IsNotSent(err) }
 // It is false for nil, for a call that only reads, for a refusal (a 4xx but 408)
 // if no earlier attempt left the outcome open, for arguments that a method
 // refuses by itself, and whenever [NotSent] is true. For a request of your own
-// sent with [Client.Do] the method decides: GET, HEAD and OPTIONS only read, any
-// other method changes something, a POST that you know to read included.
+// sent with [Client.Do] the method decides: GET (an empty Method too), HEAD and
+// OPTIONS only read, any other method changes something, a POST that you know to
+// read included.
 //
 // An error keeps the answer when it is wrapped or joined with others; one that is
 // true is enough then. A method that makes several requests returns the error of

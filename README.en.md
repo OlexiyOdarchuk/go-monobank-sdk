@@ -1241,7 +1241,8 @@ SDK refused it, or no connection was made. `false` means "sent, or not known".
 have carried it out despite the error (a lost answer, a time-out, a 408, a 5xx, an answer that
 cannot be used). It is `true` also when the last answer is a plain 400 and the answer to an earlier
 attempt was lost. Look for the payment first, then decide whether to repeat. It is `false` for reads
-and refusals, and never `true` together with `NotSent`.
+and refusals, and never `true` together with `NotSent`. Ask it of the error the method returned, not
+of an `*APIError` taken out with `errors.As`, nor of a copy of its text.
 
 `apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
 from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.

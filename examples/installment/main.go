@@ -87,7 +87,11 @@ func main() {
 	order, err := cli.CreateOrder(ctx, request)
 	if monobank.MayHaveBeenDone(err) {
 		// Заявка могла створитися. Повтор із тим самим StoreOrderID дає її order_id.
-		order, err = cli.CreateOrder(ctx, request)
+		// Перша помилка лишається: відмова на повтор її не скасовує.
+		first := err
+		if order, err = cli.CreateOrder(ctx, request); err != nil {
+			err = errors.Join(first, err)
+		}
 	}
 	if err != nil {
 		log.Fatalf("CreateOrder: %v", err)
@@ -106,7 +110,10 @@ func main() {
 		confirmed, err := cli.ConfirmOrder(ctx, order.OrderID)
 		if monobank.MayHaveBeenDone(err) {
 			// Не повторюємо наосліп: спершу читаємо стан.
-			confirmed, err = cli.OrderState(ctx, order.OrderID)
+			first := err
+			if confirmed, err = cli.OrderState(ctx, order.OrderID); err != nil {
+				err = errors.Join(first, err)
+			}
 		}
 		if err != nil {
 			log.Fatalf("ConfirmOrder: %v", err)

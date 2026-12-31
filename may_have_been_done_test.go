@@ -43,6 +43,8 @@ func TestMayHaveBeenDone_ownRequests(t *testing.T) {
 		want     bool
 	}{
 		"GET, lost":                        {method: http.MethodGet, statuses: []int{0, 0}},
+		"no method, lost":                  {method: "", statuses: []int{0}},
+		"no method, 502":                   {method: "", statuses: []int{502}},
 		"HEAD, 502":                        {method: http.MethodHead, statuses: []int{502, 502}},
 		"OPTIONS, lost, then a 400":        {method: http.MethodOptions, statuses: []int{0, 400}},
 		"POST that reads":                  {method: http.MethodPost, mark: readpost.Mark, statuses: []int{502, 0}},
@@ -61,6 +63,7 @@ func TestMayHaveBeenDone_ownRequests(t *testing.T) {
 		for k, v := range tc.header {
 			req.Header[k] = v
 		}
+		req.Method = tc.method // NewRequest turns an empty one into GET
 		if tc.mark != nil {
 			tc.mark(req)
 		}
@@ -137,6 +140,27 @@ func TestMayHaveBeenDone_answerIntoAWriter(t *testing.T) {
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		assert.NotContains(t, err.Error(), "may have been done")
 		assert.Equal(t, want, MayHaveBeenDone(err), method)
+	}
+
+	// The first answer was lost, and that of the repeat is a refusal, which
+	// the caller expects and which breaks off.
+	for _, first := range []int{0, http.StatusTooManyRequests} {
+		sent := 0
+		c := New(WithRetry(2, 1, 1), WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			if sent++; sent == 1 {
+				return answersInTurn(first)(r)
+			}
+			resp, err := broken(r)
+			resp.StatusCode = http.StatusNotFound
+
+			return resp, err
+		})))
+		req := postHook(t)
+		req.Header.Set("Idempotency-Key", "k")
+		err := c.Do(req, new(bytes.Buffer), http.StatusNotFound)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		assert.Equal(t, 2, sent)
+		assert.Equal(t, first == 0, MayHaveBeenDone(err), "first %d: %v", first, err)
 	}
 }
 

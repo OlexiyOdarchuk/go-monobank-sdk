@@ -2,6 +2,7 @@ package business_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -55,7 +56,11 @@ func ExampleClient_PreparePayment() {
 
 			return
 		}
-		out, err = cli.PreparePayment(context.Background(), key, payment)
+		// The first error stays: a refusal of the repeat does not close it.
+		first := err
+		if out, err = cli.PreparePayment(context.Background(), key, payment); err != nil {
+			err = errors.Join(first, err)
+		}
 	}
 	if err != nil {
 		log.Fatal(err)

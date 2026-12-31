@@ -877,7 +877,7 @@ func (c *Client) sealed(req *http.Request, r rules) (send *http.Request, cancel 
 // that its outcome leaves nothing open.
 func readOnly(method string) bool {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions: // "" is GET to net/http
 		return true
 	default:
 		return false
