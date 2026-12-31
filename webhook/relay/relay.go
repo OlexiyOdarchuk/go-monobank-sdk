@@ -809,11 +809,6 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	select {
 	case <-readDone:
 		return err
-	default:
-	}
-	select {
-	case <-readDone:
-		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
