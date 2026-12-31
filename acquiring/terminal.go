@@ -183,10 +183,8 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []Terminal
-	err = c.readList(req, &out, fieldList, false)
 
-	return out, err
+	return readList(c, req, fieldList, false, func(rows []Terminal) *TerminalListResponse { return &TerminalListResponse{List: rows} })
 }
 
 // T2PPaymentStatus looks up a T2P payment by externalPaymentId — the
@@ -227,16 +225,15 @@ func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	out, bad := decode[T2PPaymentStatusResponse](o)
-	// The spec requires no field, but without any of these the answer is
-	// not about a payment.
-	if err := o.needAny(bad, fieldStatus, "externalPaymentId", "internalPaymentId", "transactionId", fieldAmount); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return fetch(c, req, func(o object) (*T2PPaymentStatusResponse, error) {
+		out, bad := decode[T2PPaymentStatusResponse](o)
+		// The spec requires no field, but without any of these the answer is
+		// not about a payment.
+		if err := o.needAny(bad, fieldStatus, "externalPaymentId", "internalPaymentId", "transactionId", fieldAmount); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }

@@ -140,12 +140,8 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
 
-	return readInvoice(o)
+	return fetch(c, req, readInvoice)
 }
 
 // CancelInvoice refunds a paid invoice in full. For an amount your code
@@ -456,10 +452,8 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []FiscalCheck
-	err = c.readList(req, &out, "checks", false)
 
-	return out, err
+	return readList(c, req, "checks", false, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
 }
 
 // leavesOpen reports whether err of a request leaves open what the bank did.
@@ -526,7 +520,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	const mayBeSent = "the letter may have been sent"
-	body, cut, err := c.send(req)
+	a, err := c.send(req)
 	if err != nil {
 		if email != "" && leavesOpen(err) {
 			err = withNote(err, mayBeSent)
@@ -534,7 +528,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 
 		return nil, err
 	}
-	o, err := parseAnswer(body, cut)
+	o, err := parseAnswer(a.body, a.cut)
 	var out ReceiptResponse
 	if err == nil {
 		var bad map[string]error
@@ -545,6 +539,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 			err = o.need(bad, "file")
 		}
 	}
+	report(a, &out, err)
 	if email != "" {
 		err = withNote(err, mayBeSent)
 	}

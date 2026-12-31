@@ -1402,12 +1402,15 @@ say where they are, or whose report was about another field, are built at most o
 
 What an API's package knows of its answers (the registry of its models and how its errors
 look) is an `undocopt.Package`, which `undocopt.Install` gives to its root client: `bank`,
-`personal`, `corporate`, `business` and `openbanking` do so, `acquiring` has one but does not
-install it yet, and `installment` and `jar`, with clients of their own, have none. The root client
+`personal`, `corporate`, `business`, `acquiring` and `openbanking` do so, and `installment` and
+`jar`, with clients of their own, have none. The root client
 looks at the last attempt of a call, after the retries and the hooks: `Refused` at an error answer,
 `Decoded` at a body it decoded itself. A package that decodes an answer, or needs a field that did
 not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls `Decoded` or
-`Missing` on it. A missing field gives one warn for each endpoint and field; the payload has no
+`Missing` on it. `acquiring` reads every body itself, field by field, and gives `Decoded` the
+result: its error is an `undoc.FieldError`, which names the field the call could not use, so the
+report is about that one and not about an optional field that is odd too. An answer that cannot
+be used and has an `errCode` is not looked at. A missing field gives one warn for each endpoint and field; the payload has no
 form for it, so it is neither sent nor given to `OnReport`. A body that broke off or was not read to
 its end is passed over. Nothing of this changes the result of a call, its error, its retries or what
 the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in `internal/undoc` compares
@@ -1426,9 +1429,10 @@ that does not decode is `unparsed`; one with a missing or empty field goes to `O
 before and is not reported. The unsigned monoKEP callback and `webhook/relay` report nothing.
 
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
-`go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
-client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
-the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
+`go run`, a debug build, an SDK version that is not a release, a base URL that the application set (also
+the same one) or a changed HTTP client, a webhook receiver whose keys do not come from the SDK's
+own client, a webhook of `business` or a callback of `installment` (the application gives the
+secret that they are checked with), a part outside the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
 no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
 enum, only its length and character class, and for a sensitive enum
 (`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those. The fields

@@ -17,10 +17,11 @@
 // The webhook handlers of webhook, acquiring, corporate
 // (BankRequestHandler), installment and business make reports, and only of a
 // delivery whose signature they verified. Of the clients, those of bank,
-// personal, corporate, business and openbanking make them of the answer to
-// the last attempt of a call, after the call's hooks. The clients of
-// acquiring, installment and jar do not yet. A report changes neither the
-// result of the call nor its error.
+// personal, corporate, business, acquiring and openbanking make them of the
+// answer to the last attempt of a call, after the call's hooks. The clients of
+// installment and jar do not yet. A report changes neither the result of the
+// call nor its error. An acquiring answer that the call cannot use and that
+// has the bank's errCode is not reported: the code says why.
 //
 // An answer without a field that the call needs gives the warn only: a report
 // has no form for it, so it is not sent and [Config].OnReport does not get it.

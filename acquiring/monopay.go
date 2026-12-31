@@ -38,6 +38,15 @@ type MonoPayKeyImportResponse struct {
 	} `json:"result"`
 }
 
+// check needs the id that the call returns.
+func (r *MonoPayKeyImportResponse) check() error {
+	if blankID(r.Result.KeyID) {
+		return incomplete("the answer has no result.keyId").at("result.keyId", true)
+	}
+
+	return nil
+}
+
 // MonoPayKeyDeleteRequest is the body of
 // POST /api/merchant/monopay/pubkey-delete.
 type MonoPayKeyDeleteRequest struct {
@@ -77,9 +86,6 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	if err != nil {
 		return "", err
 	}
-	if blankID(out.Result.KeyID) {
-		return "", mayBeDone("", incomplete("the answer has no result.keyId"))
-	}
 
 	return out.Result.KeyID, nil
 }
@@ -117,8 +123,6 @@ func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []MonoPayKey
-	err = c.readList(req, &out, "result", false)
 
-	return out, err
+	return readList(c, req, "result", false, func(rows []MonoPayKey) *MonoPayKeyListResponse { return &MonoPayKeyListResponse{Result: rows} })
 }

@@ -1733,9 +1733,9 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 Пакет [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
 визначає, що робить SDK, коли monobank відповідає не так, як описує документація: тіло не
 декодується, значення enum невідоме, статус або тіло помилки не описані, з'явилося нове поле.
-Звіти створюють клієнти `bank`, `personal`, `corporate`, `business` та `openbanking` і обробники
+Звіти створюють клієнти `bank`, `personal`, `corporate`, `business`, `acquiring` та `openbanking` і обробники
 вебхуків (`webhook`, `acquiring`, `corporate`, `installment`, `business`), останні лише для подій із
-дійсним підписом. Клієнти `acquiring`, `installment` і `jar` їх **ще не створюють**. Звіт не змінює
+дійсним підписом. Клієнти `installment` і `jar` їх **ще не створюють**. Звіт не змінює
 ні результату виклику, ні помилки. Якщо у відповіді немає поля, без якого виклик не має сенсу, SDK
 лише пише попередження: такий випадок не надсилається й не потрапляє в `OnReport`.
 

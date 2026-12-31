@@ -237,6 +237,8 @@ func New(token string, opts ...monobank.Option) *Client {
 	}
 	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
 
+	undocopt.Install(&cli.c, undocumented)
+
 	set := *acquiringopt.Of(&cli.c)
 	if set.Mode != "" && Mode(set.Mode) != ModeProduction {
 		cli.mode = ModeTest

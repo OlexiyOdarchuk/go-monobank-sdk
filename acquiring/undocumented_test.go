@@ -1,16 +1,21 @@
 package acquiring
 
 import (
-	"encoding/json"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc/undoctest"
 )
@@ -31,54 +36,144 @@ var responseModels = []reflect.Type{
 	reflect.TypeFor[T2PPaymentStatusResponse](), reflect.TypeFor[WalletResponse](), reflect.TypeFor[WalletPaymentResponse](),
 }
 
-func TestUndocumented_ModelsAreDescribed(t *testing.T) {
-	models := undocumented().Models
-	assert.Empty(t, models.Undescribed(responseModels...))
-
-	missing, err := undoctest.MissingEnums(".", reflect.TypeFor[Client]().PkgPath(), models)
-	require.NoError(t, err)
-	assert.Empty(t, missing)
-	assert.Equal(t, undoc.ClientAcquiring, undocumented().Client)
+func TestUndocumented_Models(t *testing.T) {
+	undoctest.Models(t, reflect.TypeFor[Client]().PkgPath(), undocumented(), responseModels...)
 }
 
-// lookAt gives the reports of v, decoded from body.
-func lookAt(t *testing.T, model reflect.Type, body []byte, v any) (got []*undoc.Report) {
+// seen are the warns and the reports of a call that the bank answered with
+// body.
+func seen(t *testing.T, body string, call func(context.Context, *Client) error) (warns string, reports []string, err error) {
 	t.Helper()
 	undoc.ResetForTests()
-	defer undoc.ResetForTests()
-	stop, ok := undoc.Capture(func(r *undoc.Report) { got = append(got, r) })
+	t.Cleanup(undoc.ResetForTests)
+	stop, ok := undoc.Capture(func(r *undoc.Report) { reports = append(reports, string(r.JSON())) })
 	require.True(t, ok)
 	defer stop()
-	undoc.Answer{
-		Where: undoc.EndpointOf(undoc.ClientAcquiring, "GET", "/api/merchant/statement").Where(), Action: undoc.DecodedAsUnknown,
-		Models: undocumented().Models,
-		Seen: func() undoc.SeenParts {
-			return undoc.SeenParts{Client: undoc.ClientAcquiring, Attempt: 1, Status: 200, BodyType: model, Body: body}
-		},
-	}.Values(v)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	var log strings.Builder
+	c := New("t", monobank.WithBaseURL(srv.URL), monobank.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
+	err = call(t.Context(), c)
 
-	return got
+	return log.String(), reports, err
 }
 
-// The enums of a report's paths have to be found by the walk, also behind the
-// decoders of the package.
-func TestUndocumented_UnknownValues(t *testing.T) {
-	body := `{"list":[{"invoiceId":"a","status":"success","amount":1,"ccy":980},` +
-		`{"invoiceId":"b","status":"frozen","amount":1,"ccy":"UAH","paymentScheme":"bnpl_parts_4","splitReceiverList":[]}]}`
-	o, err := parseAnswer([]byte(body), nil)
-	require.NoError(t, err)
-	rows, err := o.list(fieldList, true)
-	require.NoError(t, err)
-	list, err := readRows(fieldList, fieldInvoiceID, rows, readStatementRow)
-	require.NoError(t, err)
+func statement(ctx context.Context, c *Client) error {
+	_, err := c.Statement(ctx, time.Unix(1, 0), time.Unix(2, 0), "")
 
-	got := lookAt(t, reflect.TypeFor[StatementResponse](), []byte(body), StatementResponse{List: list})
-	require.Len(t, got, 1)
-	assert.Contains(t, string(got[0].JSON()), `"expected":{"enum":true,"path":"list[].status","type":"string"},`+
-		`"got":{"class":"lowercase","length":6,"type":"string"}`)
-	// All but the version of a test binary is in the report server's lists.
-	payload := regexp.MustCompile(`"sdk":"[^"]*"`).ReplaceAll(got[0].JSON(), []byte(`"sdk":"go-monobank-sdk 2.4.0"`))
-	assert.NoError(t, undoc.Validate(payload, undoc.SharedVocab()))
+	return err
+}
+
+func invoiceStatus(ctx context.Context, c *Client) error {
+	_, err := c.InvoiceStatus(ctx, "a")
+
+	return err
+}
+
+// The answers follow the rules for ccy and for a field that does not fit.
+func TestUndocumented_Answers(t *testing.T) {
+	row := func(rest string) string {
+		return `{"list":[{"invoiceId":"a","status":"success","amount":1,"ccy":"UAH"},{"invoiceId":"a","status":"success",` + rest + `}]}`
+	}
+	payment := func(ctx context.Context, c *Client) error {
+		_, err := c.T2PPaymentStatus(ctx, "a")
+
+		return err
+	}
+	qr := func(ctx context.Context, c *Client) error {
+		_, err := c.QRDetails(ctx, "a")
+
+		return err
+	}
+	create := func(ctx context.Context, c *Client) error {
+		_, err := c.CreateInvoice(ctx, &CreateInvoiceRequest{Amount: 1})
+
+		return err
+	}
+	importKey := func(ctx context.Context, c *Client) error {
+		_, err := c.MonoPayKeyImport(ctx, &MonoPayKeyImportRequest{KeyValue: "a"})
+
+		return err
+	}
+	for name, tt := range map[string]struct {
+		call func(context.Context, *Client) error
+		body string
+		// want is in the report: the path, the types expected and got.
+		want []string
+		// missing is the field that the warn names, without a report.
+		missing string
+		fails   bool
+	}{
+		"ccy as text":            {call: statement, body: row(`"amount":1,"ccy":"980"`)},
+		"ccy is no currency":     {call: statement, body: row(`"amount":1,"ccy":"zzz"`), want: []string{"list[].ccy", "integer", "string"}, fails: true},
+		"ccy is a boolean":       {call: statement, body: row(`"amount":1,"ccy":true`), want: []string{"list[].ccy", "integer", "boolean"}, fails: true},
+		"ccy with a fraction":    {call: statement, body: row(`"amount":1,"ccy":98.5`), want: []string{"list[].ccy", "integer", "number"}, fails: true},
+		"ccy out of range":       {call: statement, body: row(`"amount":1,"ccy":3000000000`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
+		"ccy below zero":         {call: statement, body: row(`"amount":1,"ccy":-980`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
+		"no ccy":                 {call: statement, body: row(`"amount":1`), missing: "list[].ccy", fails: true},
+		"ccy is null":            {call: statement, body: row(`"amount":1,"ccy":null`), missing: "list[].ccy", fails: true},
+		"ccy is blank":           {call: statement, body: row(`"amount":1,"ccy":" "`), missing: "list[].ccy", fails: true},
+		"ccy is 0":               {call: statement, body: row(`"amount":1,"ccy":0`), missing: "list[].ccy", fails: true},
+		"another field, ccy":     {call: statement, body: row(`"amount":"x","ccy":"UAH"`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"not the first that is":  {call: statement, body: row(`"maskedPan":5,"amount":"x","ccy":980`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"a refund's ccy":         {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980},{"amount":1,"ccy":"zz"}]`), want: []string{"list[].cancelList[].ccy", "integer", "string"}, fails: true},
+		"a refund without ccy":   {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1}]`), missing: "list[].cancelList[].ccy", fails: true},
+		"a receiver's amount":    {call: statement, body: row(`"amount":1,"ccy":980,"splitReceiverList":[{"amount":"x"}]`), want: []string{"list[].splitReceiverList[].amount", "integer", "string"}, fails: true},
+		"a row is null":          {call: statement, body: `{"list":[null]}`, want: []string{"list[]", "object", "null"}, fails: true},
+		"a row is no object":     {call: statement, body: `{"list":[5]}`, want: []string{"list[]", "object", "integer"}, fails: true},
+		"no list":                {call: statement, body: `{"list":5}`, want: []string{"list", "array", "integer"}, fails: true},
+		"left empty":             {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980`)},
+		"a number for a code":    {call: statement, body: row(`"rrn":5,"amount":1,"ccy":980`)},
+		"invoice's ccy":          {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
+		"finalAmount":            {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x"}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
+		"T2P, a number for ccy":  {call: payment, body: `{"status":"success","ccy":980}`},
+		"T2P, a type for status": {call: payment, body: `{"status":5}`, want: []string{"status", "string", "integer"}, fails: true},
+		"T2P, nothing":           {call: payment, body: `{"bank":"x"}`, missing: "status", fails: true},
+		"optional ccy":           {call: qr, body: `{"shortQrId":"a"}`},
+		"QR's ccy":               {call: qr, body: `{"shortQrId":"a","ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
+		"errCode explains":       {call: create, body: `{"invoiceId":"a","errCode":"SECRET"}`, fails: true},
+		"errCode alone":          {call: create, body: `{"errCode":"SECRET"}`, fails: true},
+		"no page":                {call: create, body: `{"invoiceId":"a"}`, missing: "pageUrl", fails: true},
+		"key without an id":      {call: importKey, body: `{"result":{}}`, missing: "result.keyId", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			warns, reports, err := seen(t, tt.body, tt.call)
+			assert.Equal(t, tt.fails, err != nil, "%v", err)
+			assert.NotContains(t, warns, "SECRET")
+			if tt.missing != "" {
+				assert.Contains(t, warns, ", and "+tt.missing+" was missing")
+				assert.Empty(t, reports)
+
+				return
+			}
+			if tt.want == nil {
+				assert.NotContains(t, warns, "undocumented API behaviour")
+				assert.Empty(t, reports)
+
+				return
+			}
+			require.Len(t, reports, 1)
+			assert.Regexp(t, `"expected":\{("enum":true,)?"path":"`+regexp.QuoteMeta(tt.want[0])+`","type":"`+tt.want[1]+`"\},"got":\{"type":"`+tt.want[2]+`"\}`, reports[0])
+		})
+	}
+}
+
+// A code sent as a number is read, so it is not what the webhook's report
+// is about.
+func TestUndocumented_LenientFields(t *testing.T) {
+	models := undocumented().Models
+	for path, body := range map[string]string{
+		"amount":              `{"errCode":5,"ccy":"UAH","amount":"x"}`,
+		"paymentInfo.fee":     `{"paymentInfo":{"rrn":5,"approvalCode":5,"tranId":5,"terminal":5,"country":804,"fee":"x"}}`,
+		"cancelList[].extRef": `{"cancelList":[{"ccy":"980","rrn":5,"approvalCode":5,"extRef":5}]}`,
+	} {
+		m, ok := models.Mismatch([]byte(body), reflect.TypeFor[InvoiceStatusResponse]())
+		assert.True(t, ok, path)
+		assert.Equal(t, path, m.Path().String())
+	}
 }
 
 func TestUndocumented_KnownError(t *testing.T) {
@@ -106,67 +201,4 @@ func TestUndocumented_KnownError(t *testing.T) {
 	} {
 		assert.Equal(t, want, undocumented().KnownError([]byte(body)), body)
 	}
-}
-
-// Every enum of the response types is found behind the package's decoders, at
-// the place it has in the body.
-func TestUndocumented_EveryEnumPath(t *testing.T) {
-	enums := map[reflect.Type]bool{}
-	for _, e := range undocumented().Models.EnumTypes() {
-		enums[e] = false
-	}
-	total := 0
-	for _, model := range responseModels {
-		for _, path := range enumPaths(model, enums, nil) {
-			total++
-			var body any = "zzNew"
-			for _, seg := range slices.Backward(path) {
-				if seg == "[]" {
-					body = []any{body}
-				} else {
-					body = map[string]any{seg: body}
-				}
-			}
-			raw, err := json.Marshal(body)
-			require.NoError(t, err)
-			v := reflect.New(model).Interface()
-			require.NoError(t, json.Unmarshal(raw, v))
-			got := lookAt(t, model, raw, v)
-			want := strings.ReplaceAll(strings.Join(path, "."), ".[]", "[]")
-			if assert.Len(t, got, 1, "%s %s", model, want) {
-				assert.Contains(t, string(got[0].JSON()), `"path":"`+want+`"`)
-			}
-		}
-	}
-	assert.Equal(t, 27, total)
-	for e, reached := range enums {
-		assert.True(t, reached, "%s is in no response type", e)
-	}
-}
-
-// enumPaths are the places of enums in t by its JSON tags. It marks the enums
-// it meets.
-func enumPaths(t reflect.Type, enums map[reflect.Type]bool, at []string) (out [][]string) {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if _, ok := enums[t]; ok {
-		enums[t] = true
-
-		return [][]string{slices.Clone(at)}
-	}
-	switch t.Kind() {
-	case reflect.Slice:
-		return enumPaths(t.Elem(), enums, append(at, "[]"))
-	case reflect.Struct:
-		for i := range t.NumField() {
-			f := t.Field(i)
-			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
-				out = append(out, enumPaths(f.Type, enums, append(at, name))...)
-			}
-		}
-	default:
-	}
-
-	return out
 }
