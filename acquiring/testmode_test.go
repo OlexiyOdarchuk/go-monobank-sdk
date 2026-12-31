@@ -46,7 +46,9 @@ func newRecorder(t *testing.T) *recorder {
 		rec.mu.Lock()
 		rec.requests = append(rec.requests, string(dump))
 		rec.mu.Unlock()
-		_, _ = w.Write([]byte(anyAnswer))
+		_, _ = w.Write([]byte(strings.NewReplacer(
+			`"id":"i"`, `"id":"`+testModeReceiver+`"`, `"invoiceId":"i"`, `"invoiceId":"`+testModeInvoice+`"`,
+		).Replace(anyAnswer)))
 	}))
 	t.Cleanup(rec.srv.Close)
 
@@ -113,7 +115,7 @@ func splitCalls() []acquiringCall {
 				return errOf(c.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 100, MerchantPaymInfo: info}))
 			}},
 			acquiringCall{"PaymentDirect/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
-				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info}))
+				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, CardData: docsCard(), MerchantPaymInfo: info}))
 			}},
 			acquiringCall{"WalletPayment/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
@@ -229,7 +231,7 @@ func TestTestModeSendsBasketWithoutSplit(t *testing.T) {
 	for _, info := range []*acquiring.MerchantPaymInfo{nil, {}, basketOf("", "")} {
 		_, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 100, MerchantPaymInfo: info})
 		require.NoError(t, err)
-		_, err = cli.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info})
+		_, err = cli.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, CardData: docsCard(), MerchantPaymInfo: info})
 		require.NoError(t, err)
 		_, err = cli.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
 			CardToken: "tok", Amount: 100, Currency: currency.UAH, InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: info,
@@ -247,7 +249,7 @@ func TestTestModeSendsSyncPayment(t *testing.T) {
 	ctx := t.Context()
 	for _, info := range []*acquiring.SyncMerchantPaymInfo{nil, {}, {Reference: "ref-1", Destination: "order"}} {
 		_, err := cli.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-			Amount: 100, Currency: currency.UAH, CardData: &acquiring.SyncCardData{}, MerchantPaymInfo: info,
+			Amount: 100, Currency: currency.UAH, CardData: docsSyncCard(), MerchantPaymInfo: info,
 		})
 		require.NoError(t, err)
 		assert.Len(t, rec.take(), 1)

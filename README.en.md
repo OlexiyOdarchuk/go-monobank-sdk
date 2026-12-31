@@ -723,7 +723,8 @@ lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
 cancelled, but not whether the refund was made. Do not refund again until the
 bank confirms the outcome.
 
-A 200 without a field the call needs is an error too, and `errors.Is` finds
+A 200 without a field or a list the call needs, or about another invoice,
+subscription or key than the one asked for, is an error too, and `errors.Is` finds
 `monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
 it says that the operation may have been done: that is a lost response, and the
 same rules apply. So it does for an answer that broke off in the middle or says of an
@@ -1546,7 +1547,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
-// Set LocalPayment.Status: without it a hold or failure row passes as a match.
+// Set LocalPayment.Status: without it a failure row passes as a match.
 // Refunds are always checked: without LocalPayment.Refunded every one in cancelList is a
 // "refund" mismatch.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }

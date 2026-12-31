@@ -284,9 +284,10 @@ type LocalPayment struct {
 	// with the statement row's when both codes are set; otherwise only
 	// minor units are compared.
 	Amount money.Money
-	// Status is optional: leave it "" to skip the status check. A row
-	// that is only held, still processing or failed then passes as a
-	// match, so set [StatusSuccess] for an invoice you count as paid.
+	// Status is optional. With "" only a row in [StatusHold] or
+	// [StatusProcessing] is a "status" mismatch: its money has not been taken
+	// yet. A row that failed then passes as a match, so set [StatusSuccess]
+	// for an invoice you count as paid.
 	Status ProcessingStatus
 	// Refunded is the total the merchant knows was refunded on this
 	// invoice, in minor units of the payment's currency; nil means that
@@ -308,7 +309,8 @@ type LocalPayment struct {
 //   - "currency": LocalAmount and RemoteAmount carry different
 //     currency codes (the amounts are then not compared);
 //   - "amount": the original amounts differ;
-//   - "status": LocalStatus and RemoteStatus differ;
+//   - "status": LocalStatus and RemoteStatus differ, or LocalStatus is "" and
+//     RemoteStatus is [StatusHold] or [StatusProcessing];
 //   - "extra": the statement has one more paid row of the invoice, with
 //     RemoteAmount and RemoteStatus;
 //   - "refund": LocalRefunded and RemoteRefunded (the sum of
@@ -370,8 +372,9 @@ func (r *Reconciliation) Clean() bool {
 // are not compared. Look at it by hand.
 //
 // Currency is compared only when both the local Amount
-// and the row carry a currency code, and Status only when the local record
-// sets one. Refunds are always compared (see [LocalPayment]): without
+// and the row carry a currency code. Without a Status in the local record a row
+// with [StatusHold] or [StatusProcessing] is a "status" mismatch, and any other
+// status is not compared. Refunds are always compared (see [LocalPayment]): without
 // Refunded any refund is a mismatch. The statement's refund entries carry no
 // status, so every entry in CancelList counts as refunded.
 //
@@ -681,7 +684,11 @@ func compareRow(row *StatementInvoice, lp LocalPayment) []Mismatch {
 	refunded, whole := sumRefunds(row.CancelList, cmp.Or(remote.Code, lp.Amount.Code))
 	reversed := lp.Status == ProcessingStatus(InvoiceReversed) && row.Status == StatusSuccess &&
 		whole && len(row.CancelList) > 0 && refunded == remote.Minor
-	if lp.Status != "" && lp.Status != row.Status && !reversed {
+	different := lp.Status != row.Status && !reversed
+	if lp.Status == "" {
+		different = row.Status == StatusHold || row.Status == StatusProcessing
+	}
+	if different {
 		out = append(out, Mismatch{
 			InvoiceID:    row.InvoiceID,
 			Reason:       "status",
