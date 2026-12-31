@@ -452,9 +452,13 @@ func (o object) need(bad map[string]error, names ...string) error {
 	return nil
 }
 
+// isCurrency reports whether c can be a code: an int32 in the spec, and no code
+// of ISO 4217 is below 1.
+func isCurrency(c currency.Code) bool { return c >= 1 && c <= math.MaxInt32 }
+
 func checkCurrency(raw json.RawMessage) error {
 	var c wireCurrency
-	if err := c.UnmarshalJSON(raw); err != nil || c < 1 || c > math.MaxInt32 {
+	if err := c.UnmarshalJSON(raw); err != nil || !isCurrency(currency.Code(c)) {
 		// 0 is no currency, as if none had come.
 		zero := err == nil && c == 0
 
@@ -462,6 +466,19 @@ func checkCurrency(raw json.RawMessage) error {
 	}
 
 	return nil
+}
+
+// optionalCurrency returns an error for a ccy that is there and is no
+// currency code. One that is null, blank or 0 is no currency, as if none had
+// come.
+func (o object) optionalCurrency() error {
+	var c wireCurrency
+	raw := o.field(fieldCurrency)
+	if raw == nil || c.UnmarshalJSON(raw) == nil && c == 0 {
+		return nil
+	}
+
+	return checkCurrency(raw)
 }
 
 // lacks is the error of an answer without name.
@@ -691,20 +708,18 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 }
 
 // readCancelOp needs the status. The spec does not require the amount and
-// the currency of an entry; when they are there, they have to be readable.
+// the currency of an entry; when they are there, they have to be readable. A
+// currency that is blank or 0 is none.
 func readCancelOp(o object) (CancelOp, error) {
 	out, bad := decode[CancelOp](o)
 	if err := o.need(bad, fieldStatus); err != nil {
 		return out, err
 	}
-	if err := unreadable(bad, fieldAmount, fieldCurrency); err != nil {
+	if err := unreadable(bad, fieldAmount); err != nil {
 		return out, err
 	}
-	if raw := o.field(fieldCurrency); raw != nil {
-		return out, checkCurrency(raw)
-	}
 
-	return out, nil
+	return out, o.optionalCurrency()
 }
 
 // readStatementRow needs the money of the row and of each of its refunds.
@@ -966,8 +981,8 @@ func errNoPageCount() error {
 // "UAH". The spec types it as a number everywhere but in the T2P status.
 type wireCurrency currency.Code
 
-// UnmarshalJSON implements [json.Unmarshaler]. null leaves the code as it
-// was, as it does for a plain number.
+// UnmarshalJSON implements [json.Unmarshaler]. A blank text is 0, no
+// currency. null leaves the code as it was, as it does for a plain number.
 func (c *wireCurrency) UnmarshalJSON(data []byte) error {
 	if len(data) == 0 || data[0] != '"' {
 		return json.Unmarshal(data, (*currency.Code)(c))
@@ -977,7 +992,7 @@ func (c *wireCurrency) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	code, ok := currency.Parse(s)
-	if !ok {
+	if !ok && strings.TrimSpace(s) != "" {
 		return errors.New("acquiring: ccy is not a currency code")
 	}
 	*c = wireCurrency(code)

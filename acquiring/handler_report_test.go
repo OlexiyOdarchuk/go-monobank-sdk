@@ -32,7 +32,7 @@ func TestWebhookHandler_reportsRejectedDeliveries(t *testing.T) {
 
 	const marker = "p2_marker"
 	body := func(modified string) []byte {
-		return signer.MarshalBody(t, &InvoiceStatusResponse{InvoiceID: marker, Status: InvoiceSuccess, ModifiedDate: modified})
+		return signer.MarshalBody(t, &InvoiceStatusResponse{InvoiceID: marker, Status: InvoiceSuccess, Currency: 980, ModifiedDate: modified})
 	}
 	fresh := time.Now().UTC().Format(time.RFC3339)
 	unsigned := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body(fresh)))

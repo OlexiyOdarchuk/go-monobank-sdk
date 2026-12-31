@@ -1750,7 +1750,7 @@ h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
 if err != nil { t.Fatal(err) }
 
 body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-    InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,
+    InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980,
 })
 req := signer.Request(t, "POST", "/webhook", body) // X-Sign set
 h.ServeHTTP(rec, req)                              // signature verifies against the real key

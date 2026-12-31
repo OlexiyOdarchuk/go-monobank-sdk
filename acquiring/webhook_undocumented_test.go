@@ -60,9 +60,12 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 			at+`new-field "?" decoded-as-unknown 200`),
 		"both": undoctest.Signed(`{"invoiceId":"SECRET","status":"newStatus","amount":4200,"ccy":980,"SECRET":1}`, 200,
 			at+`unknown-value "status" decoded-as-unknown 200`, at+`new-field "?" decoded-as-unknown 200`),
-		"broken": undoctest.Signed(broken, 400, at+`unparsed "amount" answered-400 400`),
-		"no id":  undoctest.Signed(partial, 400),
-		"known":  undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980}`, 200),
+		"broken":        undoctest.Signed(broken, 400, at+`unparsed "amount" answered-400 400`),
+		"no id":         undoctest.Signed(partial, 400),
+		"known":         undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980}`, 200),
+		"blank ccy":     undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":" "}`, 400),
+		"negative ccy":  undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":-5}`, 400),
+		"no refund ccy": undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980,"cancelList":[{"status":"success","ccy":""}]}`, 200),
 	}, forgeries)
 	undoctest.Receiver(t, handler(func(_ context.Context, u *UnparsedWebhook) error { clear(u.Body); return nil }), signed,
 		map[string]undoctest.Delivery{

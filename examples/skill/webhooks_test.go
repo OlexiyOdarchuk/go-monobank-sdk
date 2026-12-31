@@ -30,7 +30,7 @@ func TestInvoiceDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := signer.MarshalBody(t, acquiring.InvoiceStatusResponse{
-		InvoiceID: "demo", Status: acquiring.InvoiceSuccess,
+		InvoiceID: "demo", Status: acquiring.InvoiceSuccess, Currency: 980,
 	})
 	for range 2 {
 		rec := httptest.NewRecorder()

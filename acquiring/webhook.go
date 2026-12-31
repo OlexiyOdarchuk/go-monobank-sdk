@@ -263,7 +263,10 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 //
 // A field that is absent or null is left at its zero value, so check that
 // InvoiceID, Status, Amount and Currency came before acting on the state;
-// [WebhookHandler] does.
+// [WebhookHandler] does. A ccy of 0 is no currency either: Currency is 0 when
+// the ccy was absent, null or 0. A blank one is an error. A number that is no
+// currency code, below 0 or over int32, is left as it came. In CancelList,
+// where the spec does not require a ccy, a blank one is 0 too.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —
@@ -279,6 +282,24 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // Always verify the signature with [VerifyWebhook] before parsing —
 // otherwise anyone can send a fake payload.
 func ParseWebhook(body []byte) (*InvoiceStatusResponse, error) {
+	out, err := decodeWebhook(body)
+	if err != nil {
+		return nil, err
+	}
+	if out.Currency == 0 {
+		var has struct {
+			Currency json.RawMessage `json:"ccy"`
+		}
+		if json.Unmarshal(body, &has) == nil && blank(has.Currency) {
+			return nil, errors.New("acquiring: decode webhook: ccy: blank")
+		}
+	}
+
+	return out, nil
+}
+
+// decodeWebhook is [ParseWebhook] that takes a blank ccy for 0.
+func decodeWebhook(body []byte) (*InvoiceStatusResponse, error) {
 	var out InvoiceStatusResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("acquiring: decode webhook: %w", err)
