@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
@@ -119,7 +118,7 @@ func (p *grantsPace) add(now time.Time) {
 // wait blocks until one more request keeps to the limit, and records it.
 func (p *grantsPace) wait(ctx context.Context) error {
 	for {
-		if err := nilctx.Err(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		pause := p.take(time.Now())

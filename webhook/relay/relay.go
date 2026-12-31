@@ -674,8 +674,10 @@ func incomingHops(h http.Header) (int, bool) {
 // queued before Shutdown takes the queues, and then sent like the rest,
 // or answered 503. Shutdown returns when every goroutine of the relay
 // has ended: when everything is sent, when all that is left are retries
-// due after the deadline, or when ctx ends, then with ctx.Err(). Without
-// a deadline it waits for the retries too, up to 11 minutes.
+// due after the deadline, or when ctx ends, then with ctx.Err(). A nil ctx
+// is an error, and the relay is not stopped: call Shutdown again with a
+// context. Without a deadline it waits for the retries too, up to 11
+// minutes.
 //
 // Deliveries held while the removal of their target or the revocation of
 // its key is being saved wait for that save: they are sent if it fails
