@@ -51,7 +51,7 @@ func TestRevokeGrant_requestIDForm(t *testing.T) {
 		var body map[string]any
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		sent = append(sent, body["requestId"])
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"requestId":"r id"}`))
 	})
 
 	for _, id := range []string{

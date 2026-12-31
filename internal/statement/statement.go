@@ -6,6 +6,7 @@ package statement
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,11 +36,43 @@ const futureSlack = int64(time.Hour / time.Second)
 // past that hour leaves nothing to ask for and is
 // [bank.ErrInvalidTimeRange] too.
 //
+// A zero from is [bank.ErrInvalidTimeRange]: it is an unset one, and the walk
+// down to the year 1 would end with an error after thousands of requests.
+//
 // It returns cont=false when yield stopped the iteration, and the
-// first error of a fetch, wrapped with the window it failed in.
+// first error of a fetch, wrapped with the window it failed in. A stand-in for
+// a row that cannot be read (see [Page.All]) is not passed to yield. The walk
+// goes on, and the error for all of them comes at its end, joined with that of
+// a fetch if there is one.
 func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
 	yield func(bank.Transaction) bool) (cont bool, err error) {
 
+	var refused refusal
+	cont, err = walk(ctx, from, to, now, fetch, func(tx bank.Transaction) bool {
+		if row, ok := standsFor(&tx); ok {
+			refused = append(refused, row)
+
+			return true
+		}
+
+		return yield(tx)
+	})
+	switch {
+	case !cont || len(refused) == 0:
+		return cont, err
+	case err == nil:
+		return true, refused
+	}
+
+	return true, errors.Join(refused, err)
+}
+
+func walk(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
+	yield func(bank.Transaction) bool) (cont bool, err error) {
+
+	if from.IsZero() {
+		return true, fmt.Errorf("%w: from is the zero time", bank.ErrInvalidTimeRange)
+	}
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
 		return true, fmt.Errorf("%w: to (%d) is before from (%d)", bank.ErrInvalidTimeRange, hi, lo)

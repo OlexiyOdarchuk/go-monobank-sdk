@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
 // maxValues is how many unknown values of one answer are reported at once,
@@ -78,6 +80,35 @@ func (a Answer) Missing(path string) {
 // one.
 func (a Answer) Status(e Endpoint, knownFormat bool) {
 	Guard(a.Logger, func() { a.status(thisProcess(), e, knownFormat) })
+}
+
+// Unread reports optional fields that came as another JSON type than the model
+// has, which the call reads as absent: one report for each path and type, at
+// most four at once. The kind is that of an unknown value, as in monobank-rs,
+// and the value is never shown.
+func (a Answer) Unread(fields []lenient.Field) {
+	Guard(a.Logger, func() { a.unread(thisProcess(), fields) })
+}
+
+func (a Answer) unread(p process, fields []lenient.Field) {
+	s := a.Seen()
+	reported := map[answerKey]bool{}
+	for _, f := range fields {
+		if len(reported) == maxValues {
+			return
+		}
+		path := Path{f.Path}.shown()
+		hit := newEnumHit(path, textOf(f.Raw), typeOf(f.Raw))
+		if !hit.withheld {
+			hit.value = unknownSeg
+		}
+		key := a.key(UnknownValue, &s, "unread", path.String(), hit.got.String())
+		if reported[key] || passOver(p, key) {
+			continue
+		}
+		reported[key] = true
+		a.publish(p, a.Models.UnknownValue(a.Where, a.Action, s.Seen(), hit), key)
+	}
 }
 
 func (a Answer) values(p process, v any) {

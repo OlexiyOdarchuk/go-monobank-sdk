@@ -43,7 +43,13 @@ func (e *decodeError) Unwrap() error { return e.err }
 // [*time.ParseError] can still be found with errors.As, the first and the
 // last without the value; so can the error of a type that decodes itself, if
 // its own text does not repeat the value.
+//
+// An error with a method Explained is left as it is: the type of the whole of
+// data used this package itself.
 func Explain(err error, data []byte, t reflect.Type) error {
+	if _, ok := err.(interface{ Explained() }); ok { //nolint:errorlint // of the outermost type only
+		return err
+	}
 	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return NotJSON(err)
 	}

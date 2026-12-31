@@ -54,9 +54,12 @@ func checkCallback(raw string, allowInsecure bool, invalid, insecure error) erro
 const maxStatementPeriod = 2_682_000
 
 // checkPeriod refuses a period that the bank does not serve in one call, in
-// the whole seconds that are sent. A zero to is the bank's clock, so only
-// the bank can check that one.
+// the whole seconds that are sent, and a from that was not set. A zero to is
+// the bank's clock, so only the bank can check that one.
 func checkPeriod(from, to time.Time) error {
+	if from.IsZero() {
+		return fmt.Errorf("%w: from is the zero time", bank.ErrInvalidTimeRange)
+	}
 	if to.IsZero() {
 		return nil
 	}

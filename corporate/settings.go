@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
@@ -83,7 +84,8 @@ func (s Settings) Format(f fmt.State, verb rune) {
 //
 // This is a company-level call: it has no X-Request-Id, and X-Sign
 // covers X-Time and the path. An answer without id, which the spec
-// requires, is an error wrapping monobank.ErrEmptyResponse.
+// requires, is an error wrapping monobank.ErrEmptyResponse. Another field of an
+// unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	ctx, seen := undocopt.Watch(ctx)
@@ -93,7 +95,7 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out Settings
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out, "id"), http.StatusOK); err != nil {
 		return nil, err
 	}
 	if err := requireField(seen, "id", out.ID); err != nil {
@@ -132,6 +134,10 @@ type webhookRequest struct {
 // body, with a timeout of 5 s. The call fails if that request cannot be
 // completed (a connection error or a timeout), so the endpoint must
 // already be reachable when you call this.
+//
+// Nothing in the answer is needed: an empty body or any JSON value without an
+// error is a success. Another body, such as an HTML page, is an error that says
+// that the operation may have been done.
 //
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
@@ -173,5 +179,6 @@ func (c *Client) postWebHook(ctx context.Context, uri string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), nil, http.StatusOK, http.StatusNoContent)
+
+	return c.doneBy(req, c.authMaker.New(""))
 }

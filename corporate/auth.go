@@ -119,7 +119,8 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // request may have been created; it is of no use without them, so create a
 // new one. The bank deletes an unapproved request after 24 hours.
 //
-// An answer with an errCode is an error. If it has the tokenRequestId too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the tokenRequestId too, the result comes
 // with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
@@ -168,7 +169,8 @@ type authBody struct {
 // permissions the bank requests all of the company's, so SendIDs is
 // sent as is and the bank decides.
 //
-// An answer with an errCode is an error. If it has the tokenRequestId too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the tokenRequestId too, the result comes
 // with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) AuthWithOptions(
@@ -296,19 +298,51 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 // not found" means the request is unknown or was not approved within
 // 24 hours. Polling every 3-5 seconds is a typical strategy.
 //
-// CheckAuth ignores the body of the 200; [Client.CheckAuthStatus]
-// returns it. An empty or blank requestID, and one with spaces at its ends or
+// Only a JSON object in a 200 confirms the access, as the spec describes the
+// answer. Any other body, an empty one included, is an error, and so is an
+// object with an errCode, an errorCode or an errorDescription that is not blank
+// (a [monobank.APIError]). CheckAuth does not read the other fields;
+// [Client.CheckAuthStatus] returns them. An empty or blank requestID, and one with spaces at its ends or
 // a control character, is [ErrEmptyID], and nothing is sent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
 	if err := checkRequestID(requestID); err != nil {
 		return err
 	}
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
+	_, err := c.confirmation(ctx, seen, requestID)
+
+	return err
+}
+
+// confirmation asks for the state of the access and returns the object of the
+// 200, which confirms it.
+func (c *Client) confirmation(ctx context.Context, seen *undocopt.Answer, requestID string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(requestID), nil, http.StatusOK)
+	var body []byte
+	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
+		return nil, err
+	}
+	const unconfirmed = "corporate: the answer does not confirm the access: %w"
+	switch body = bytes.TrimSpace(body); {
+	case len(body) == 0:
+		return nil, fmt.Errorf(unconfirmed, monobank.ErrEmptyResponse)
+	case body[0] != '{' || !json.Valid(body):
+		var object map[string]json.RawMessage
+		err := jsonfield.Unmarshal(body, &object)
+		if err == nil {
+			err = errors.New("it is null")
+		}
+		seen.Decoded(new(AccessStatus), body, err)
+
+		return nil, fmt.Errorf(unconfirmed, err)
+	}
+
+	return body, nil
 }
 
 // ProlongStatus is the state of the bank's offer to the client to
@@ -333,20 +367,19 @@ type AccessStatus struct {
 }
 
 // ErrAccessStatusUnreadable is returned by [Client.CheckAuthStatus]
-// when the bank answered 200, so access is granted, but the body or a
-// field of it could not be read. The status returned with it holds what
+// when the bank confirmed the access with a JSON object, but a field of it
+// could not be read. The status returned with it holds what
 // could be read; do not take its zero ValidUntil for access without an end.
 var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but its status could not be read")
 
 // CheckAuthStatus is [Client.CheckAuth] that also returns the body of
 // the 200: until when the access is valid and whether the client has
 // been offered to prolong it. Errors are the same as for CheckAuth,
-// with one more: if the 200 body or a field of it cannot be read,
-// CheckAuthStatus returns an [AccessStatus] with what could be read together
-// with an error that matches [ErrAccessStatusUnreadable], because access is
-// granted all the same. An empty body is such an error too: for access
-// without an end the bank returns an empty object. A status answer with an
-// errCode is an error, a [monobank.APIError].
+// with one more: if a field of the object cannot be read, CheckAuthStatus
+// returns an [AccessStatus] with what could be read together with an error
+// that matches [ErrAccessStatusUnreadable], because access is granted all the
+// same. No other error says that it is. For access without an end the bank
+// returns an empty object.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
 	if err := checkRequestID(requestID); err != nil {
@@ -354,20 +387,12 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
+	body, err := c.confirmation(ctx, seen, requestID)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	// The body is read raw so that a 200 that does not decode can be
-	// told apart from a request the bank refused.
-	var body []byte
-	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out, err := readAccessStatus(body)
-	if !errors.Is(err, monobank.ErrEmptyResponse) {
-		seen.Decoded(&out, body, err)
-	}
+	seen.Decoded(&out, body, err)
 	if err != nil {
 		return &out, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
 	}
@@ -375,17 +400,9 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	return &out, nil
 }
 
-// readAccessStatus reads the fields one by one, so that one that cannot be
-// read does not take the other with it. Only an object may say that the
-// access has no end.
+// readAccessStatus reads the fields of the object one by one, so that one that
+// cannot be read does not take the other with it.
 func readAccessStatus(body []byte) (out AccessStatus, err error) {
-	body = bytes.TrimSpace(body)
-	if len(body) == 0 {
-		return out, monobank.ErrEmptyResponse
-	}
-	if body[0] != '{' {
-		return out, errors.New("the body is not a JSON object")
-	}
 	var sent struct {
 		ValidUntil    json.RawMessage `json:"validUntil"`
 		ProlongStatus json.RawMessage `json:"prolongStatus"`

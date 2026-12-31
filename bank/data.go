@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -224,13 +225,15 @@ func (a *Account) UnmarshalJSON(data []byte) error {
 		raw
 		// Shallower than raw's fields, so encoding/json fills these: a
 		// nil pointer tells an absent (or null) amount from a zero one.
-		Balance     *int64 `json:"balance"`
-		CreditLimit *int64 `json:"creditLimit"`
+		Balance     *int64       `json:"balance"`
+		CreditLimit *int64       `json:"creditLimit"`
+		Currency    currencyCode `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*a = Account(r.raw)
+	a.Currency = currency.Code(r.Currency)
 	if r.Balance != nil {
 		a.Balance.Minor = *r.Balance
 		a.HasBalance = true
@@ -270,12 +273,14 @@ func (j *Jar) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		// Shallower than raw.Balance; see [Account.UnmarshalJSON].
-		Balance *int64 `json:"balance"`
+		Balance  *int64       `json:"balance"`
+		Currency currencyCode `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*j = Jar(r.raw)
+	j.Currency = currency.Code(r.Currency)
 	if r.Balance != nil {
 		j.Balance.Minor = *r.Balance
 		j.HasBalance = true
@@ -363,6 +368,27 @@ func (c *numericCode) UnmarshalJSON(data []byte) error {
 		return errors.New("bank: a numeric code is text that is not a number")
 	}
 	*c = numericCode(n)
+
+	return nil
+}
+
+// currencyCode is a currency code that may come as a number, or as text with
+// its digits or its letters. Not for [Transaction], which webhooks decode.
+type currencyCode int32
+
+func (c *currencyCode) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '"' {
+		return json.Unmarshal(data, (*int32)(c))
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	code, ok := currency.Parse(s)
+	if !ok || code > math.MaxInt32 {
+		return errors.New("bank: a currency code is text that is no code")
+	}
+	*c = currencyCode(code) //nolint:gosec // G115: checked above
 
 	return nil
 }

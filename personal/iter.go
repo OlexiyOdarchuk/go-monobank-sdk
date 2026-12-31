@@ -33,8 +33,10 @@ import (
 //
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
-// [Client.TransactionsRange]; if to is before from, the iterator yields
-// one error, which matches [bank.ErrInvalidTimeRange], and stops.
+// [Client.TransactionsRange]; if from is zero or to is before it, the
+// iterator yields one error, which matches [bank.ErrInvalidTimeRange], and
+// stops. An error for rows that cannot be read,
+// [bank.ErrStatementRowsUnreadable], is the last thing it yields.
 func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 

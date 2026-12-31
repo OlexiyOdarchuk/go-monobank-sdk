@@ -402,7 +402,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // answers other than 200 may make the bank switch the statement webhook
 // off, so give payments a CallbackURL of their own.
 //
-// An answer with an errCode is an error. If it has the paymentId too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the paymentId too, the result comes
 // with the error: something may have been created.
 //
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1create/post
@@ -580,7 +581,8 @@ func (a *paymentAnswer) Write(p []byte) (int, error) {
 //
 // An answer without a paymentId or a status, {} and null included, is an
 // error wrapping [monobank.ErrEmptyResponse]: it says nothing sure about the
-// payment. The [PaymentStatus] beside the error holds what could be read.
+// payment. The [PaymentStatus] beside the error holds what could be read. An
+// answer about another payment is an error without a result.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1status/post
 func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	if strings.TrimSpace(paymentID) == "" {
@@ -593,7 +595,16 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 		return nil, err
 	}
 
-	return &out, checkStatus(seen, &out)
+	if err := checkStatus(seen, &out); err != nil {
+		return &out, err
+	}
+	if strings.TrimSpace(out.PaymentID) != strings.TrimSpace(paymentID) {
+		seen.Drop()
+
+		return nil, errors.New("personal: the response is about another payment")
+	}
+
+	return &out, nil
 }
 
 // CancelPayment cancels a payment still awaiting confirmation. The bank
@@ -612,7 +623,8 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // [monobank.ErrEmptyResponse], and the [PaymentStatus] beside it holds what
 // could be read.
 //
-// An answer with an errCode is an error. If it has the paymentId too, the
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the paymentId too, the
 // result comes with the error: the payment may be cancelled.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {

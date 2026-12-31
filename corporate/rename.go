@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Rename requests a new company name (up to 200 characters). The
@@ -22,7 +24,11 @@ import (
 // even with monobank.WithUnsafeRetries: if the bank opened the request
 // and only the answer was lost, a retry would be refused with 400 as a
 // second open request and report work that was done as a failure.
-// After a timeout or a 5xx the request may already be open.
+// After a timeout or a 5xx the request may already be open. So it may after an
+// answer without renameRequest, which is an error wrapping
+// monobank.ErrEmptyResponse: [Client.GetSettings] shows the request in
+// [Settings.RenameRequest]. Another field of an unexpected JSON type reads as
+// absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
 	if err := checkCompanyName(name); err != nil {
@@ -32,13 +38,16 @@ func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out ProviderInfo
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out), http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+
+	return &out, requireRename(seen, &out, "the name change may have been requested")
 }

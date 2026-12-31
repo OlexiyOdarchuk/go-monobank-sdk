@@ -1,0 +1,81 @@
+package undoc_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+)
+
+// An optional field that a call reads as absent, because it came as another
+// JSON type, is reported as in monobank-rs: an unknown value, with its type and
+// never its text. A row that is refused is a body that does not decode.
+func TestClientCalls_FieldsLeftOut(t *testing.T) {
+	quietDefault(t)
+	calls := map[string]func(t *testing.T) error{
+		"personal": func(t *testing.T) error { _, err := personal.New("t").ClientInfo(t.Context()); return err },
+		"rates":    func(t *testing.T) error { _, err := bank.New().Rates(t.Context()); return err },
+		"statement": func(t *testing.T) error {
+			from := time.Unix(1_700_000_000, 0)
+			_, err := personal.New("t").Transactions(t.Context(), "0", from, from.Add(time.Hour))
+
+			return err
+		},
+		"settings": func(t *testing.T) error {
+			c, err := corporate.New(corpAuth{})
+			require.NoError(t, err)
+			_, err = c.GetSettings(t.Context())
+
+			return err
+		},
+	}
+	const dropped = "unknown-value decoded-as-unknown "
+	for name, tc := range map[string]struct {
+		call, body string
+		refused    bool
+		want       []string
+	}{
+		"client info": {"personal", `{"clientId":"c","name":5,"jars":[{"id":"j","goal":"SECRET"},{"id":"k","goal":"SECRET2"}],"accounts":[{"id":"a","maskedPan":[{}]}]}`, false, []string{
+			dropped + "name integer", dropped + "jars[].goal string", dropped + "accounts[].maskedPan[] object",
+		}},
+		"an unknown value too": {"personal", `{"clientId":"c","name":5,"accounts":[{"id":"a","type":"newCard"}]}`, false, []string{
+			dropped + "accounts[].type string", dropped + "name integer",
+		}},
+		"rates":              {"rates", `[{"currencyCodeA":840,"currencyCodeB":980,"rateBuy":"SECRET"}]`, false, []string{dropped + "[].rateBuy string"}},
+		"settings":           {"settings", `{"id":"k","canRename":"SECRET"}`, false, []string{dropped + "canRename string"}},
+		"statement field":    {"statement", `[{"id":"a","time":1,"amount":1,"hold":"SECRET"}]`, false, []string{dropped + "[].hold string"}},
+		"statement row":      {"statement", `[{"id":"a","time":1,"amount":1},{"id":"b","time":1,"amount":"SECRET"}]`, true, []string{"unparsed returned-decode-error [].amount string"}},
+		"text of a currency": {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":"UAH"}]`, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answerAll(t, tc.body)
+			synctest.Test(t, func(t *testing.T) {
+				reports := capture(t)
+				assert.Equal(t, tc.refused, calls[tc.call](t) != nil)
+				synctest.Wait()
+				var got []string
+				for _, r := range *reports {
+					var parts struct {
+						Kind, Action string
+						Expected     struct{ Path string }
+						Got          struct{ Type string }
+					}
+					require.NoError(t, json.Unmarshal(r.JSON(), &parts))
+					got = append(got, fmt.Sprintf("%s %s %s %s", parts.Kind, parts.Action, parts.Expected.Path, parts.Got.Type))
+					for _, text := range []string{string(r.JSON()), r.Warn(), r.IssueURL()} {
+						assert.NotContains(t, text, "SECRET")
+					}
+				}
+				assert.ElementsMatch(t, tc.want, got)
+			})
+		})
+	}
+}

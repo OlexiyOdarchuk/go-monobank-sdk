@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
@@ -77,10 +78,15 @@ func (a *Answer) Set(r Response) { *a = Answer{Response: r} }
 // body in its JSON tags. body is nil when it is not JSON.
 //
 // A body that breaks off is no behaviour of the API and is passed over. Do not
-// call it for an empty one.
+// call it for an empty one. A v of package lenient also gives the fields that
+// were left out.
 func (a *Answer) Decoded(v any, body []byte, err error) {
 	if brokeOff(err) && !json.Valid(body) {
 		return
+	}
+	read, isLoose := v.(looseAnswer)
+	if isLoose {
+		v = read.Model()
 	}
 	a.model, a.body = reflect.TypeOf(v), body
 	a.good = err == nil && len(body) > 0
@@ -105,6 +111,23 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 			a.answer(pkg, undoc.DecodedAsUnknown).Values(v)
 		}
 	})
+	if !isLoose || err != nil {
+		return
+	}
+	if dropped := read.Dropped(); len(dropped) > 0 {
+		a.look(func(pkg *Package) { a.answer(pkg, undoc.DecodedAsUnknown).Unread(dropped) })
+	}
+	if refused, ok := read.(interface{ Refused() error }); ok && refused.Refused() != nil {
+		a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(refused.Refused()) })
+	}
+}
+
+// looseAnswer is what an answer was decoded into with optional fields left
+// out: a [lenient.Answer], or a page of a statement. One with rows that the call
+// refuses has a method Refused with their error too.
+type looseAnswer interface {
+	Model() any
+	Dropped() []lenient.Field
 }
 
 // brokeOff reports whether err, of encoding/json, says that a body ends in the

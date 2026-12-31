@@ -289,7 +289,7 @@ type RegistrationStatusResponse struct {
 // The bank reports an application it did not save (one with this key
 // already exists) as HTTP 200 with status FAILED; Register returns
 // [ErrRegistrationFailed] for it, never a response. If the answer has an
-// errCode too, the error also wraps the *monobank.APIError with it.
+// errCode, an errorCode or an errorDescription too, the error also wraps the *monobank.APIError with it.
 //
 // A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
 // [ErrLogoTooLarge], an empty logo or one that does not start as a PNG or a

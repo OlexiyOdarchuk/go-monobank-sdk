@@ -22,11 +22,21 @@ const StatementMaxRows = 500
 var ErrStatementOverflow = errors.New("bank: statement has too many transactions in one second")
 
 // ErrInvalidTimeRange is matched by [errors.Is] when to precedes from
-// in [DrainWindow] or the range helpers of personal and corporate. The
+// in [DrainWindow] or the range helpers of personal and corporate, and when
+// from is the zero time there or in Transactions. The
 // range helpers also reject a start more than an hour in the future, and
 // Transactions of personal a period the spec does not allow in one call.
 // Nothing is fetched.
 var ErrInvalidTimeRange = errors.New("bank: invalid statement time range")
+
+// ErrStatementRowsUnreadable is matched by [errors.Is] when a statement of
+// personal or corporate has rows with an amount or a currency code that is
+// there but cannot be read. Such a row is not given, because it would look
+// like one of 0; the text names its time and the field. All the other rows
+// come with the error: the range helpers read the rest of the range and give
+// this error at the end. An error that matches only this one leaves nothing
+// else out.
+var ErrStatementRowsUnreadable = errors.New("bank: some rows of the statement cannot be read")
 
 // StatementOverflowError reports a second that holds
 // [StatementMaxRows] or more transactions. The API pages only by time,
@@ -58,7 +68,7 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 
 // DrainWindow yields every transaction in [from, to], working around
 // the [StatementMaxRows]-per-response cap. Both bounds are inclusive and
-// taken in whole Unix seconds. An earlier to returns [ErrInvalidTimeRange]
+// taken in whole Unix seconds. An earlier to and a zero from return [ErrInvalidTimeRange]
 // without calling fetch or yield. The window must fit one request (see [MaxStatementWindow]).
 //
 // The bank keeps the newest rows of a window when it cuts a response,
@@ -98,6 +108,9 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // an error for the same reason: its place in the window is unknown. The
 // rows of earlier pages were passed on before it.
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
+	if from.IsZero() {
+		return true, fmt.Errorf("%w: from is the zero time", ErrInvalidTimeRange)
+	}
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
 		return true, fmt.Errorf("%w: to (%d) is before from (%d)", ErrInvalidTimeRange, hi, lo)
