@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -49,6 +50,7 @@ var ErrUnreadableRow = errors.New("openbanking: a row of the answer could not be
 // Check for this error first. Err can be a deadline or a broken connection,
 // which [errors.Is] finds, and after most calls that is a reason to try
 // again; here it is not. As a [net.Error] an AcceptedError is not a timeout.
+// [monobank.MayHaveBeenDone] is true for it.
 type AcceptedError struct {
 	// Call is the name of the method, for example "CreateConsent".
 	Call string
@@ -57,7 +59,13 @@ type AcceptedError struct {
 	// Err says what is wrong with the answer. For a missing field and an
 	// empty body it wraps [monobank.ErrEmptyResponse].
 	Err error
+
+	leavesOpen
 }
+
+// leavesOpen has [monobank.MayHaveBeenDone] say what the text of an
+// [AcceptedError] says.
+type leavesOpen = notsent.Open
 
 // Error implements error.
 func (e *AcceptedError) Error() string {

@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -452,7 +453,7 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 // noIDOfWrite is the error of a call with an Idempotency-Key that the bank
 // answered with a success and without the id of what it made.
 func noIDOfWrite(seen *undocopt.Answer) error {
-	return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key",
+	return notsent.Openf("%w; the operation may have been done: repeat it only with the same Idempotency-Key",
 		seen.Missing("id", noFieldError("id")))
 }
 

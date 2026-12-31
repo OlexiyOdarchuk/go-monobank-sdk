@@ -23,10 +23,41 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 // and for an error joined with another one ([errors.Join], several %w).
 // A nil err gives false.
 //
-// After true a payment may be made again without looking for the first one:
-//
-//	_, err := cli.CreateInvoice(ctx, req)
-//	if err != nil && !monobank.NotSent(err) {
-//	    // The outcome may be unknown: read the state before repeating.
-//	}
+// After true a payment may be made again without looking for the first one.
+// [MayHaveBeenDone] is the counterpart: it tells when to look. The two are never
+// both true; both are false after a refusal of the bank, for example.
 func NotSent(err error) bool { return notsent.IsNotSent(err) }
+
+// MayHaveBeenDone reports whether err, returned by a client of this SDK, is of
+// a call that changes something and that the bank may have carried out all the
+// same: a payment made, an invoice created, a registry sent. The text of such an
+// error says so too. Look for what the call makes before you repeat it, or repeat
+// it with the same Idempotency-Key or external id, if the call takes one:
+//
+//	_, err := cli.PreparePayment(ctx, key, req)
+//	if monobank.MayHaveBeenDone(err) {
+//	    // Look for the payment first, then decide whether to repeat.
+//	}
+//
+// It is true if any attempt of the call left the outcome open: its answer was
+// lost, did not come in time, was a 408, a 5xx or a success status that was not
+// expected, or cannot be used. So it is true also when a later attempt got a
+// plain refusal, such as a 400, no connection, or was not made because the
+// context ended or the limiter failed. It is true for every error that wraps
+// ErrOutcomeUnknown of package business or openbanking or is an
+// openbanking.AcceptedError, and for an installment.ErrIncompleteResponse of a
+// call that creates or changes something.
+//
+// It is false for nil, for a call that only reads, for a refusal (a 4xx but 408)
+// if no earlier attempt left the outcome open, for arguments that a method
+// refuses by itself, and whenever [NotSent] is true. For a request of your own
+// sent with [Client.Do] the method decides: GET, HEAD and OPTIONS only read, any
+// other method changes something, a POST that you know to read included.
+//
+// An error keeps the answer when it is wrapped or joined with others; one that is
+// true is enough then. A method that makes several requests returns the error of
+// one of them, and the answer is about that one. The SDK knows of its own
+// attempts only: if a retry layer of yours repeats requests, a refusal does not
+// close the ones before it. An error of AdoptExisting of package webhook/relay
+// gives false; its text says what to do.
+func MayHaveBeenDone(err error) bool { return notsent.IsOpen(err) }

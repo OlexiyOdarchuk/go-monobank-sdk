@@ -278,6 +278,7 @@ func TestEveryWrite_answers(t *testing.T) {
 					said += strings.Count(err.Error(), note)
 				}
 				assert.False(t, monobank.NotSent(err), "%s, %s", name, kind)
+				assert.Equal(t, said > 0, monobank.MayHaveBeenDone(err), "%s, %s: %v", name, kind, err)
 			}
 			switch tc.want {
 			case ok:

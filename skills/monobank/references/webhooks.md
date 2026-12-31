@@ -26,7 +26,8 @@ attempt: go to rule 4.
    `created` can still be paid. The docs do not say this about `failure`, so call
    `acquiring.Client.RemoveInvoice` for it too if the buyer has its page, then check the
    status again.
-2. A lost response (no answer, 408, 5xx) means unknown, not failed. The exception is
+2. A lost response (no answer, 408, 5xx) means unknown, not failed:
+   `monobank.MayHaveBeenDone` is true for its error. The exception is
    an error for which `monobank.NotSent` is true: the request certainly did not reach the
    bank, and the attempt is closed. Give every attempt
    a new `Reference`, stored with the order before sending. Look at all rows with that

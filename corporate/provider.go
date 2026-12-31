@@ -12,6 +12,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
@@ -220,5 +221,5 @@ func requireRename(seen *undocopt.Answer, out *ProviderInfo, may string) error {
 }
 
 func renameUnknown(err error, may string) error {
-	return fmt.Errorf("%w; %s, look at RenameRequest of GetSettings", err, may)
+	return notsent.Openf("%w; %s, look at RenameRequest of GetSettings", err, may)
 }

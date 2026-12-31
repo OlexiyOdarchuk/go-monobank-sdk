@@ -44,6 +44,7 @@ func TestLostAnswer_saysWhatIsOpen(t *testing.T) {
 			var failure *url.Error
 			require.ErrorAs(t, err, &failure)
 			assert.Equal(t, refused, monobank.NotSent(err))
+			assert.Equal(t, !refused && note != "may have", monobank.MayHaveBeenDone(err))
 			if refused || note == "may have" {
 				assert.NotContains(t, err.Error(), "may have")
 			} else {

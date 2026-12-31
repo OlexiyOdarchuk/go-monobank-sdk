@@ -178,6 +178,7 @@ func TestAnswers_thatSayNothing(t *testing.T) {
 				err := tc.call(t.Context(), answering(body))
 				require.Error(t, err, name)
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
+				assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 				if name == "null" {
 					require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
 				}
@@ -193,6 +194,7 @@ func TestAnswers_thatSayNothing(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse, "{}")
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "{}: %v", err)
+				assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 			}
 
 			err = tc.call(t.Context(), answering(" "))
@@ -201,6 +203,7 @@ func TestAnswers_thatSayNothing(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse, "an empty body")
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone))
+				assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 			}
 		})
 	}
@@ -245,6 +248,7 @@ func TestAnswers_needTheirFields(t *testing.T) {
 					err := tc.call(t.Context(), answering(with(t, tc.good, field, raw)))
 					require.Error(t, err, name)
 					assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
+					assert.Equal(t, tc.write, monobank.MayHaveBeenDone(err), "%v", err)
 				}
 			})
 		}
@@ -890,6 +894,7 @@ func TestReceipt_answerWithoutFile(t *testing.T) {
 	for _, body := range []string{`null`, ``, `<html>`, `{"errCode":"X"}`} {
 		_, err = answering(body).Receipt(t.Context(), "p2_x", "me@mail.com")
 		require.ErrorContains(t, err, "letter may have been sent", body)
+		assert.True(t, monobank.MayHaveBeenDone(err))
 		assert.NotContains(t, err.Error(), "me@mail.com")
 	}
 }

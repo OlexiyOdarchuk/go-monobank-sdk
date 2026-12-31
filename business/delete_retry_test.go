@@ -343,6 +343,7 @@ func TestDelete_repeatRefused(t *testing.T) {
 			require.ErrorAs(t, err, &api, "%s %v", tc.name, r)
 			assert.Equal(t, r.status, api.StatusCode)
 			assert.Equal(t, r.unknown, errors.Is(err, ErrOutcomeUnknown), "%s %v: %v", tc.name, r, err)
+			assert.Equal(t, r.unknown, monobank.MayHaveBeenDone(err), "%s %v: %v", tc.name, r, err)
 		}
 	}
 }

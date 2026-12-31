@@ -163,6 +163,7 @@ func TestAnswerWithoutAField(t *testing.T) {
 			got, err := tc.call.do(t.Context(), clientAnswering(t, tc.body))
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown, "a read")
+			assert.False(t, monobank.MayHaveBeenDone(err))
 			if tc.body == "null" && tc.call.name != "ImportStatus" {
 				assert.ErrorContains(t, err, "the answer is null")
 			} else {
@@ -268,6 +269,7 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 			})
 			got, err := tc.call.do(t.Context(), c)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.False(t, got)
 			assert.Equal(t, 1, calls, "sent once")
 			assert.Contains(t, err.Error(), "the outcome is unknown")
@@ -348,6 +350,7 @@ func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
 				}
 				err := do(t, tc.handler, wait, tc.opts...)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				assert.True(t, monobank.MayHaveBeenDone(err))
 				require.ErrorIs(t, err, tc.want)
 				assert.Contains(t, err.Error(), "read ImportStatus first")
 				assert.NotContains(t, err.Error(), "MARK")

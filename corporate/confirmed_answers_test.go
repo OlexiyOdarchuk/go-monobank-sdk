@@ -121,6 +121,7 @@ func TestWritesWithoutTheirResult(t *testing.T) {
 			for _, body := range tc.bad {
 				_, err := tc.call(answering(t, body))
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse, body)
+				assert.True(t, monobank.MayHaveBeenDone(err))
 				for _, want := range []string{tc.field, tc.where, "may have been"} {
 					assert.ErrorContains(t, err, want, body)
 				}
@@ -133,12 +134,14 @@ func TestWritesWithoutTheirResult(t *testing.T) {
 	}
 	_, err := revoke(answering(t, `{"requestId":5}`))
 	require.ErrorContains(t, err, "may have been done")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 }
 
 func TestRevokeGrant_ofAnotherRequest(t *testing.T) {
 	out, err := answering(t, `{"requestId":"MARK","expiresAt":"2027-01-31"}`).RevokeGrant(t.Context(), "rq-1")
 	require.ErrorContains(t, err, "another request")
 	require.ErrorContains(t, err, "may have been done")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 	require.ErrorContains(t, err, "Grants")
 	assert.NotContains(t, err.Error(), "MARK")
 	assert.NotContains(t, err.Error(), "rq-1")
@@ -160,6 +163,7 @@ func TestWritesWithoutAResult(t *testing.T) {
 		for _, body := range []string{`<html>MARK</html>`, `ok`, `{"a"`} {
 			err := call(answering(t, body))
 			require.ErrorContains(t, err, "may have been done", "%s %q", name, body)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.NotContains(t, err.Error(), "MARK")
 		}
 		noContent := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

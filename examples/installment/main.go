@@ -30,6 +30,7 @@ import (
 	"os"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
 
@@ -69,7 +70,7 @@ func main() {
 	// representation, no float64 precision loss. Build via NewMoney
 	// (hryvnia, kopecks) or MoneyFromMajor() for one-off literals.
 	totalSum := installment.NewMoney(2499, 99) // 2499.99 UAH
-	order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+	request := &installment.CreateOrderRequest{
 		StoreOrderID: storeOrderID,
 		ClientPhone:  phone,
 		TotalSum:     totalSum,
@@ -82,7 +83,12 @@ func main() {
 		Products: []installment.Product{
 			{Name: "Кит-набір для розробника", Count: 1, Sum: totalSum},
 		},
-	})
+	}
+	order, err := cli.CreateOrder(ctx, request)
+	if monobank.MayHaveBeenDone(err) {
+		// Заявка могла створитися. Повтор із тим самим StoreOrderID дає її order_id.
+		order, err = cli.CreateOrder(ctx, request)
+	}
 	if err != nil {
 		log.Fatalf("CreateOrder: %v", err)
 	}
@@ -98,6 +104,10 @@ func main() {
 	// 4. Якщо банк просить підтвердити — підтверджуємо (товар видано).
 	if state.IsWaitingForStoreConfirm() {
 		confirmed, err := cli.ConfirmOrder(ctx, order.OrderID)
+		if monobank.MayHaveBeenDone(err) {
+			// Не повторюємо наосліп: спершу читаємо стан.
+			confirmed, err = cli.OrderState(ctx, order.OrderID)
+		}
 		if err != nil {
 			log.Fatalf("ConfirmOrder: %v", err)
 		}

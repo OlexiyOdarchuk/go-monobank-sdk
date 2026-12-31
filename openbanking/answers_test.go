@@ -220,6 +220,7 @@ func requireAccepted(t *testing.T, err error, call, body string) {
 	assert.Equal(t, call, accepted.Call)
 	assert.Equal(t, body, string(accepted.Body))
 	assert.ErrorContains(t, err, "do not repeat")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 	var apiErr *monobank.APIError
 	assert.NotErrorAs(t, err, &apiErr)
 }
@@ -508,6 +509,7 @@ func TestAPIError_textIsTheFirstMessage(t *testing.T) {
 						want += "; the operation may have been done"
 					}
 					assert.True(t, strings.HasSuffix(err.Error(), want), err.Error())
+					assert.Equal(t, i > 0 && status == http.StatusInternalServerError, monobank.MayHaveBeenDone(err))
 					assert.NotContains(t, err.Error(), "tail")
 				}
 			}

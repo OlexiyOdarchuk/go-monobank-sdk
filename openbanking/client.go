@@ -126,6 +126,7 @@ import (
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
@@ -205,7 +206,9 @@ var (
 	// earlier attempt may have applied: it is not known whether the
 	// change was made. Read the state back before repeating or giving
 	// up on it. See [Client.CancelPayment] and [Client.RevokeConsent].
-	ErrOutcomeUnknown = errors.New("openbanking: an earlier attempt may have applied the request")
+	// [monobank.MayHaveBeenDone] is true for it, and for other errors that
+	// leave the outcome open.
+	ErrOutcomeUnknown = notsent.OpenSentinel("openbanking: an earlier attempt may have applied the request")
 )
 
 // Client talks to the monobank Open Banking API. It wraps

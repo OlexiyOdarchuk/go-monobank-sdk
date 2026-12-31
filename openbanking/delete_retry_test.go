@@ -149,6 +149,7 @@ func TestDelete_retried4xxStatusReadFailsIsUnknown(t *testing.T) {
 
 			err := tc.call(context.Background(), cli)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			var apiErr *monobank.APIError
 			require.True(t, errors.As(err, &apiErr))
 			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode, "the DELETE's answer comes first")
@@ -328,6 +329,7 @@ func TestDelete_repeatRefused(t *testing.T) {
 				}
 				assertStatusError(t, err, r.deletes[1])
 				assert.Equal(t, r.unknown, errors.Is(err, ErrOutcomeUnknown))
+				assert.Equal(t, r.unknown, monobank.MayHaveBeenDone(err))
 			})
 		}
 	}

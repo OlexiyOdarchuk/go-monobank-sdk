@@ -192,6 +192,7 @@ func TestWriteWithoutAResult_answer(t *testing.T) {
 					_, err := call.do(t.Context(), c)
 					require.Error(t, err, "%q", body)
 					assert.Equal(t, 1, countOf(err.Error(), note), err.Error())
+					assert.True(t, monobank.MayHaveBeenDone(err))
 					assert.NotContains(t, err.Error(), "MARK")
 					assert.Equal(t, 1, *sent, "sent once: %q", body)
 				}
@@ -243,6 +244,7 @@ func TestRegistry_idBesideAFieldOfAnotherType(t *testing.T) {
 			id, got, err := call.do(t, c)
 			require.ErrorContains(t, err, `field "state" is not text`, call.name)
 			assert.Equal(t, 1, countOf(err.Error(), "may have been done"), err.Error())
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.NotContains(t, err.Error(), "MARK")
 			assert.True(t, got, call.name)
 			assert.Equal(t, "id-1", id, call.name)
@@ -309,6 +311,7 @@ func TestWrite_idBeforeTheBreak(t *testing.T) {
 				id, got, err := call.do(t, c)
 				require.Error(t, err, "%s: %s", call.name, body)
 				assert.Equal(t, 1, countOf(err.Error(), "may have been done"), err.Error())
+				assert.True(t, monobank.MayHaveBeenDone(err))
 				assert.NotContains(t, err.Error(), "MARK")
 				assert.Equal(t, want != "", got, "%s: %s", call.name, body)
 				assert.Equal(t, want, id, "%s: %s", call.name, body)

@@ -126,6 +126,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 				}
 				if tc.unknown {
 					assert.ErrorIs(t, err, unknown)
+					assert.True(t, monobank.MayHaveBeenDone(err))
 				} else {
 					assert.NotErrorIs(t, err, unknown)
 				}
@@ -230,6 +231,7 @@ func TestDeletes_refusedConnectionAfterA502(t *testing.T) {
 			said += strings.Count(err.Error(), note)
 		}
 		assert.Equal(t, 1, said, "%s: %v", name, err)
+		assert.True(t, monobank.MayHaveBeenDone(err), name)
 	}
 }
 

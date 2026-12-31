@@ -146,6 +146,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 			bank.sent, bank.list = 0, []reply{{status, body, false}}
 			err = w.call()
 			assert.Equal(t, 1, bank.sent, "%s, %s", name, body)
+			assert.Equal(t, err != nil && saidOf(name, err) > 0, monobank.MayHaveBeenDone(err), "%s: %v", name, err)
 			var answer *monobank.APIError
 			var ofJar *jar.APIError
 			switch {
@@ -387,6 +388,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, 1, bank.sent, name)
 			require.Error(t, err, "%s: %s", name, body)
 			assert.Equal(t, 1, saidOf(name, err), "%s: %v", name, err)
+			assert.True(t, monobank.MayHaveBeenDone(err), "%s: %v", name, err)
 
 			return id, err
 		}
