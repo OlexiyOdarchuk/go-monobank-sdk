@@ -509,6 +509,11 @@ func TestDo_errCodeNamedByADecodeError(t *testing.T) {
 		A       int
 	}{})
 	require.ErrorContains(t, err, ", but errCode Q7")
+	err = do(`{"errorDescription":"no\nway","A":"bad"}`, &struct {
+		ErrorDescription string
+		A                int
+	}{})
+	require.ErrorContains(t, err, `, but errorDescription no\nway`)
 
 	var answer *APIError
 	require.ErrorAs(t, do(`{"errCode":0,"id":"a"}`, &struct{ ID string }{}), &answer)
@@ -524,6 +529,32 @@ func TestDo_errCodeInExpectedErrorStatus(t *testing.T) {
 			err = answerOf(http.StatusConflict, http.Header{}, body).Do(req, out, http.StatusConflict)
 			assert.Equal(t, refused, err != nil, "%s into %T: %v", body, out, err)
 		}
+	}
+}
+
+// Each of the three fields is looked for in the model by itself.
+func TestDo_failureBesideData(t *testing.T) {
+	type model struct {
+		ID, ErrCode string
+	}
+	for body, want := range map[string][2]string{
+		`{"id":"a","errCode":"X"}`:              {"", ""},
+		`{"id":"a","errorCode":"X"}`:            {"X", ""},
+		`{"id":"a","errorDescription":"why"}`:   {"", "why"},
+		`{"errCode":" ","errorDescription":7}`:  {"", "7"},
+		`{"errCode":" ","errorDescription":[]}`: {"", ""},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+		require.NoError(t, err)
+		err = answerOf(200, http.Header{}, body).Do(req, new(model))
+		if want == [2]string{} {
+			require.NoError(t, err, body)
+
+			continue
+		}
+		var answer *APIError
+		require.ErrorAs(t, err, &answer, body)
+		assert.Equal(t, want, [2]string{answer.ErrorCode, answer.ErrorDescription}, body)
 	}
 }
 

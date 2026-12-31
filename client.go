@@ -140,15 +140,16 @@ type APIError struct {
 	StatusCode          int
 	ExpectedStatusCodes []int
 	// ErrorDescription is what the bank says about the error, when the body
-	// could be parsed; otherwise empty.
+	// could be parsed; otherwise empty. A number in errorDescription is kept
+	// as the text it was written with.
 	ErrorDescription string
 	// ErrorCode is the machine-readable code from the same JSON body:
-	// the errorCode field, or errCode when errorCode is absent or gives
-	// no code. Of the APIs that answer with errorDescription only
+	// the errorCode field, or errCode when errorCode is absent, blank or
+	// gives no code. Of the APIs that answer with errorDescription only
 	// corp-api (package business) documents a code, errorCode, and its
 	// examples show strings; acquiring and a relay (package
 	// webhook/relay) send errCode. In either field a number is kept as
-	// the text it was written with, and an empty string or a value of any
+	// the text it was written with, and a blank string or a value of any
 	// other type gives no code. Neither affects ErrorDescription.
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
@@ -198,6 +199,9 @@ func (e *APIError) Error() string {
 	switch {
 	case code == "" && detail == "":
 		detail = "no readable message"
+		if said := lenient.ReadFailure(e.Body).String(); said != "" {
+			detail = "the answer has " + said
+		}
 	case detail == "":
 		detail = code
 	case code != "":
@@ -275,6 +279,15 @@ func (t *text) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// filled returns the text, "" if it is blank.
+func (t text) filled() string {
+	if strings.TrimSpace(string(t)) == "" {
+		return ""
+	}
+
+	return string(t)
+}
+
 // Is enables errors.Is(apiErr, monobank.ErrUnauthorized) and similar
 // checks for the common HTTP statuses. Other status codes map only
 // to [APIError] itself — use errors.As for full access.
@@ -305,20 +318,17 @@ type errorBody struct {
 // errText and message, and the code, errorCode or
 // else errCode, from a JSON body, and cuts the code to
 // [maxErrorCodeCharacters]. Both are "" if the body is not a complete
-// JSON object or a field is missing. A field of an unexpected type is ""
-// and does not affect the others: the codes are read by [lenient.Text], and
-// for the description encoding/json decodes the rest of the object after a
+// JSON object or a field is missing or blank. A field of an unexpected type is ""
+// and does not affect the others: the codes and errorDescription are read by
+// [lenient.Failure], and for the others encoding/json decodes the rest of the object after a
 // type mismatch, so that error is not a reason to drop the result.
 func parseErrorBody(body []byte) errorBody {
 	if len(body) == 0 {
 		return errorBody{}
 	}
 	var wire struct {
-		ErrorDescription text         `json:"errorDescription"`
-		ErrText          text         `json:"errText"`
-		Message          text         `json:"message"`
-		ErrorCode        lenient.Text `json:"errorCode"`
-		ErrCode          lenient.Text `json:"errCode"`
+		ErrText text `json:"errText"`
+		Message text `json:"message"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		// A body that is not valid JSON is rejected before anything is
@@ -330,9 +340,11 @@ func parseErrorBody(body []byte) errorBody {
 		}
 	}
 
+	said := lenient.ReadFailure(body)
+
 	return errorBody{
-		ErrorDescription: string(cmp.Or(wire.ErrorDescription, wire.ErrText, wire.Message)),
-		ErrorCode:        banktext.First(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
+		ErrorDescription: cmp.Or(said.ErrorDescription.Text, wire.ErrText.filled(), wire.Message.filled()),
+		ErrorCode:        banktext.First(said.Code(), maxErrorCodeCharacters),
 	}
 }
 
@@ -529,15 +541,17 @@ func (c Client) StatementPacing() time.Duration {
 //     except into a *[json.RawMessage], which gets it as it is. Data after
 //     the value is an error.
 //
-// A JSON object with a non-empty errCode and a 2xx is an [*APIError], unless
-// v can show the code: a struct with a field for the JSON name errCode, a
-// map, an interface, a type with an UnmarshalJSON of its own, a *[]byte or a
-// Writer. Of these, and of an expected status that is not a 2xx, it is an
-// error only with nothing else beside it: an errText, a trace id and keys
-// with no value but empty ones at any depth do not count. An errCode of 0 is
-// a code too. With v == nil it is one also if the answer to a read breaks off
-// after it came whole. The methods of the sub-packages take any errCode for
-// an error, except where it is data, as in acquiring's invoice. A Writer is
+// A JSON object with a 2xx in which errCode, errorCode or errorDescription says
+// something is an [*APIError], unless v can show that field: a struct with a
+// field for its JSON name, a map, an interface, a type with an UnmarshalJSON of
+// its own, a *[]byte or a Writer. null, a blank string, false, and a list or an
+// object of nothing but these say nothing; a number does, 0 too. If v can show
+// the field, and for an expected status that is not a 2xx, it is an error only
+// with nothing else beside it: the three fields, an errText, a trace id and
+// keys with no value but empty ones at any depth do not count. With v == nil it
+// is an error also if the answer to a read breaks off after it came whole. The
+// methods of the sub-packages take any of the three for an error, except an
+// errCode where it is data, as in acquiring's invoice. A Writer is
 // checked if it has Bytes() []byte, and what the call wrote is then taken
 // back with Len() int and Truncate(int); [bytes.Buffer] has all three.
 //
@@ -635,8 +649,8 @@ type progress struct {
 	errorMessage errmessage.Reader
 	// header gets the headers of an answer with an expected status, if the
 	// call asked for them.
-	header *http.Header
-	strict bool // see [errcode.Strict]
+	header  *http.Header
+	errcode errcode.Mark
 	// undo takes back what an attempt wrote to the caller's writer.
 	undo func()
 	// pending says that the last attempt may have been carried out, earlier that
@@ -738,7 +752,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
-	p.strict = errcode.IsStrict(req.Context())
+	p.errcode = errcode.Of(req.Context())
 	watched := undocopt.From(req.Context())
 	if p.seen = watched; watched == nil && c.undocumented != nil {
 		p.seen = new(undocopt.Answer)
@@ -1151,7 +1165,8 @@ type answerError struct {
 	// cut says that the body broke off and that the next attempt can start
 	// anew. A body over the limit is not cut: the next one would be as long.
 	cut bool
-	// refusal is a whole body with an errCode that is an error.
+	// refusal is a whole body with an errCode, an errorCode or an
+	// errorDescription that is an error.
 	refusal []byte
 }
 
@@ -1186,7 +1201,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			// come could have held an error.
 			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
-		if errcode.Refusal(b, success) != "" {
+		if p.errcode.Refused(b, nil, success) {
 			return &answerError{refusal: b}
 		}
 		return nil
@@ -1195,7 +1210,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if err != nil && !(write && jsonfield.Whole(b)) {
 			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
-		if errcode.Refusal(b, p.strict && success) != "" {
+		if p.errcode.Refused(b, v, success) {
 			return &answerError{refusal: b}
 		}
 		*out = b
@@ -1216,7 +1231,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if got, ok := v.(interface{ Bytes() []byte }); ok {
 			if b := got.Bytes(); had <= len(b) {
 				b = b[had:]
-				if errcode.Refusal(b, p.strict && success) != "" {
+				if p.errcode.Refused(b, v, success) {
 					b = bytes.Clone(b)
 					if back != nil {
 						back.Truncate(had)
@@ -1239,11 +1254,17 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
 		// 0 and an empty chunked body thus end up here alike.
 		const doing = "decode response"
+		_, unneeded := v.(*errcode.Unneeded)
+		// A result that keeps what came of an answer that is no JSON as a whole.
+		part, _ := v.(interface{ ReadPart(body []byte) })
 		var value json.RawMessage
 		var in io.Reader = body
 		if write {
 			// What came before a break counts only if it is whole.
 			b, err := io.ReadAll(body)
+			if part != nil && !json.Valid(b) {
+				part.ReadPart(b)
+			}
 			if err != nil && !jsonfield.Whole(b) {
 				return &answerError{doing: doing, cause: transportError(err, req.URL), cut: body.cut()}
 			}
@@ -1252,6 +1273,10 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		dec := json.NewDecoder(in)
 		if err := dec.Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
+				if unneeded {
+					return nil
+				}
+
 				return &answerError{doing: doing, cause: ErrEmptyResponse}
 			}
 			again := body.cut()
@@ -1267,11 +1292,11 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 
 			return &answerError{doing: doing, cause: transportError(jsonfield.NotJSON(err), req.URL), cut: again}
 		}
-		if errcode.Refusal(value, success && (p.strict || !errcode.Shown(v))) != "" {
+		if p.errcode.Refused(value, v, success) {
 			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
-			if _, raw := v.(*json.RawMessage); !raw {
+			if _, raw := v.(*json.RawMessage); !raw && !unneeded {
 				p.decoded(v, value, errNullAnswer)
 
 				return &answerError{doing: doing, cause: errNullAnswer}

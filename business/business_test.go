@@ -209,12 +209,12 @@ func TestPayslipPDF_returnsRawBytes(t *testing.T) {
 }
 
 // Regression: PayslipPDF passes a *[]byte to Client.Do, which must
-// route through the raw-bytes branch, NOT json.Decode. A body that
-// is not even valid JSON should come back verbatim — proving the
+// route through the raw-bytes branch, NOT json.Decode. A PDF, which is
+// not valid JSON, should come back verbatim — proving the
 // SDK does not accidentally try to parse a PDF as JSON.
 func TestPayslipPDF_doesNotJSONDecode(t *testing.T) {
 	// Body is intentionally not valid JSON.
-	raw := []byte{0x00, 0xFF, '%', 'P', 'D', 'F', 0x01, 0x02, 0x03, '}'}
+	raw := []byte{'%', 'P', 'D', 'F', '-', 0x00, 0xFF, 0x01, 0x02, 0x03, '}'}
 	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write(raw)

@@ -49,9 +49,14 @@ func (s *scripted) Do(r *http.Request) (*http.Response, error) {
 		h.Set("Retry-After", step.retryAfter)
 	}
 
+	body := `{}`
+	if step.status >= http.StatusBadRequest {
+		body = `{"errorDescription":"later"}`
+	}
+
 	return &http.Response{
 		StatusCode: step.status, Header: h, ContentLength: -1,
-		Body: io.NopCloser(strings.NewReader(`{"errorDescription":"later"}`)), Request: r,
+		Body: io.NopCloser(strings.NewReader(body)), Request: r,
 	}, nil
 }
 

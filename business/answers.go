@@ -15,6 +15,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -91,7 +92,8 @@ func (b *balanceValue) UnmarshalJSON(data []byte) error {
 
 type accountAnswer struct {
 	Account
-	Balance balanceValue `json:"balance"` // hides Account.Balance
+	// It hides the field of Account.
+	Balance balanceValue `json:"balance"`
 }
 
 // account returns the account or the name of the field it lacks.
@@ -99,6 +101,8 @@ func (a accountAnswer) account() (out Account, missing string) {
 	switch {
 	case blank(a.IBAN):
 		return Account{}, "iban"
+	case a.Currency == 0:
+		return Account{}, "currency"
 	case !a.Balance.set:
 		return Account{}, "balance"
 	}
@@ -106,6 +110,54 @@ func (a accountAnswer) account() (out Account, missing string) {
 	out.Balance = a.Balance.value
 
 	return out, ""
+}
+
+// The timestamps of a salary registry are for information, so one of another
+// type than the spec's string does not cost the rest of the answer: a number is
+// kept as text, anything else is left out.
+
+type registryCreatedAnswer struct {
+	SalaryRegistryCreated
+	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryCreated
+}
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *registryCreatedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
+func (a registryCreatedAnswer) result() *SalaryRegistryCreated {
+	out := a.SalaryRegistryCreated
+	out.CreateTimestamp = string(a.CreateTimestamp)
+
+	return &out
+}
+
+type batchAcceptedAnswer struct {
+	SalaryRegistryBatchAccepted
+	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryBatchAccepted
+}
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *batchAcceptedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
+func (a batchAcceptedAnswer) result() *SalaryRegistryBatchAccepted {
+	out := a.SalaryRegistryBatchAccepted
+	out.CreateTimestamp = string(a.CreateTimestamp)
+
+	return &out
+}
+
+type registryStatusAnswer struct {
+	SalaryRegistryStatus
+	UpdatedAt lenient.Text `json:"updatedAt"` // hides that of SalaryRegistryStatus
+}
+
+func (a registryStatusAnswer) result() *SalaryRegistryStatus {
+	out := a.SalaryRegistryStatus
+	out.UpdatedAt = string(a.UpdatedAt)
+
+	return &out
 }
 
 type balancePointAnswer struct {
@@ -205,7 +257,7 @@ func (c *Client) writePayslips(req *http.Request) (*undocopt.Answer, []byte, err
 		switch {
 		case !body.received:
 			return nil, nil, err
-		case errors.As(err, &refused): // a 200 with an errCode
+		case errors.As(err, &refused): // a 200 with an error code
 			return nil, nil, payslipOutcomeError{refused}
 		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
 			return nil, nil, payslipOutcomeError{err}
@@ -387,13 +439,22 @@ func noIDOfWrite(seen *undocopt.Answer) error {
 		seen.Missing("id", noFieldError("id")))
 }
 
-// do is [monobank.Client.Do] of this package: an errCode in the answer is an
-// error whatever stands beside it, see package errcode.
+// do is [monobank.Client.Do] of this package: an errCode, an errorCode or an
+// errorDescription in the answer is an error whatever stands beside it, see
+// package errcode.
+//
+// v is nil for a write that needs nothing from its answer. An empty body or any
+// whole JSON value is a success then, and anything else, such as a page of a
+// proxy, an error that says that the operation may have been done (decision of
+// 2026-12-31, as in monobank-rs).
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
 	if err := reqtext.URL(req.URL, "business", ErrInvalidRequest); err != nil {
 		return err
 	}
 	*req = *req.WithContext(errcode.Strict(req.Context()))
+	if v != nil {
+		return c.c.Do(req, v, statuses...)
+	}
 
-	return c.c.Do(req, v, statuses...)
+	return c.c.Do(req, new(errcode.Unneeded), statuses...)
 }

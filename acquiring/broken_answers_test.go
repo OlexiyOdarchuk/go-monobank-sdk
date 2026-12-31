@@ -338,3 +338,29 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 		})
 	}
 }
+
+// What came of a write's answer before the break may say why it was refused.
+func TestWrite_cutAfterAFailure(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"errCode":7,"x":`:                 "the answer has errCode 7",
+		`{"errorCode":"Q7","x":`:            "the answer has errorCode Q7",
+		`{"errorDescription":"no way","x":`: "the answer has errorDescription no way",
+		`{"errorDescription":7,"x":`:        "the answer has errorDescription 7",
+		`{"errorCode":["s3cret"],"x":`:      "the answer has errorCode;",
+		`{"errorCode":false,"x":`:           "",
+		`{"x":1,"y":`:                       "",
+	} {
+		c := acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+			cut := io.MultiReader(strings.NewReader(body), iotest.ErrReader(io.ErrUnexpectedEOF))
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(cut)}, nil
+		})))
+		err := c.RemoveInvoice(t.Context(), "i")
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF, body)
+		if want == "" {
+			assert.NotContains(t, err.Error(), "the answer has", body)
+		} else {
+			assert.ErrorContains(t, err, want, body)
+		}
+	}
+}

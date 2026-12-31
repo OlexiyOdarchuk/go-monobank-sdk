@@ -250,6 +250,7 @@ func TestAsAPIError_sharedErrorCode(t *testing.T) {
 		{`{"errCode":"NOT_FOUND","errText":"t"}`, "NOT_FOUND", "t"},
 		{`{"errText":"t"}`, "", "t"},
 		{`{"errorCode":"OTHER"}`, "", ""},
+		{`{"errCode":" ","errText":"t"}`, "", "t"},
 		{`<html>`, "", ""},
 	} {
 		for _, shared := range []string{"", "NOT_FOUND", "OTHER"} {

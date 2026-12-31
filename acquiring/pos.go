@@ -112,8 +112,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // when it was not received.
 //
 // A 200 with no body at all is a success with an empty response. An answer
-// without a status, or with an errCode, gives an error that says the refund may
-// have been done, together with what could be read.
+// without a status, or with an errCode, an errorCode or an errorDescription,
+// gives an error that says the refund may have been done, together with what could be read.
 //
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns

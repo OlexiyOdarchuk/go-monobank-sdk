@@ -108,7 +108,7 @@ func operation(id string) string {
 	return "the operation" + id + " may have been done"
 }
 
-// noteRefusal gives the error of a 200 with an errCode the note of this package
+// noteRefusal gives the error of a 200 that says of an error the note of this package
 // in place of the client's own. Any other error stays as it is.
 func noteRefusal(err error, note string) error {
 	var refused *monobank.APIError
@@ -119,8 +119,8 @@ func noteRefusal(err error, note string) error {
 	return err
 }
 
-// beside returns the answer of a 200 with an errCode, nil for any other err: a
-// write may have made something, and its id stands beside the errCode.
+// beside returns the answer of a 200 that says of an error, nil for any other err: a
+// write may have made something, and its id stands beside that.
 func beside(err error) object {
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
@@ -201,7 +201,7 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 // which err names: it explains why. Such an answer gets here only where the
 // code is data beside the state, see [errcode.Data].
 func report[T any](a answer, out *T, err error) {
-	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ErrCode(a.body) != "") {
+	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ReadFailure(a.body) != (lenient.Failure{})) {
 		return
 	}
 	if out == nil {
@@ -213,9 +213,10 @@ func report[T any](a answer, out *T, err error) {
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
 // same. id is the id of the operation, "" if the request has none. The write is
-// done if the body is empty or one JSON value without an errCode. Anything else
-// may not be from the bank at all, such as a page of a proxy, or may have had an
-// errCode in the part that was cut off: see [jsonfield.Whole].
+// done if the body is empty or one JSON value without an errCode, an errorCode or
+// an errorDescription. Anything else may not be from the bank at all, such as a
+// page of a proxy, or may have had one of these in the part that was cut off:
+// see [jsonfield.Whole].
 func (c *Client) sendWrite(req *http.Request, id string) error {
 	a, err := c.send(req, http.StatusNoContent)
 	if err != nil {
@@ -234,8 +235,8 @@ func (c *Client) sendWrite(req *http.Request, id string) error {
 		why = undecodable(err)
 	}
 	// What could be read may tell why.
-	if code := firstFields(a.body).errCode(); code != "" {
-		why = both(incomplete("the answer has errCode "+code), why)
+	if said := firstFields(a.body).failure().String(); said != "" {
+		why = both(incomplete("the answer has "+said), why)
 	}
 
 	return mayBeDone(id, why)
@@ -516,20 +517,25 @@ func (o object) lacks(name string) error {
 	return o.withCode(incomplete("the answer has no "+name).at(name, true))
 }
 
-// withCode adds the bank's errCode to err, if there is one: it tells why.
+// withCode adds what the bank says of an error to err, if it does: it tells why.
 func (o object) withCode(err error) error {
-	code := o.errCode()
-	if code == "" {
+	said := o.failure().String()
+	if said == "" {
 		return err
 	}
 
-	return (&answerError{text: err.Error() + ", but errCode " + code, causes: []error{err}}).at(fieldOf(err))
+	return (&answerError{text: err.Error() + ", but " + said, causes: []error{err}}).at(fieldOf(err))
 }
 
-// errCode returns the bank's errCode in a form for the text of an error, ""
-// if there is none.
-func (o object) errCode() string {
-	return banktext.Escape(banktext.Code(strings.TrimSpace(o.text("errCode"))))
+// failure returns what the fields that came say of an error.
+func (o object) failure() (f lenient.Failure) {
+	for name, field := range map[string]*lenient.Field{
+		"errCode": &f.ErrCode, "errorCode": &f.ErrorCode, "errorDescription": &f.ErrorDescription,
+	} {
+		_ = field.UnmarshalJSON(o.field(name)) // it never fails
+	}
+
+	return f
 }
 
 // needAny returns an error if none of names has a value that can be read.

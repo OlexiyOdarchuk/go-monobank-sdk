@@ -78,7 +78,8 @@ type QRCartIdentifierResponse struct {
 //     largest int32 ([ErrInvalidProductCount]), or a Sum below 0.01
 //     UAH ([ErrBelowMinimum]).
 //
-// An answer with an errCode is an error. If it has the id too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription is an error.
+// If it has the id too, the result comes
 // with the error: something may have been created.
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)

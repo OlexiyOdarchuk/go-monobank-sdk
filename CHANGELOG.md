@@ -627,6 +627,17 @@
 
 ### Changed
 
+- **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
+  - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
+  - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;
+  - тіло, що не є одним цілим JSON (наприклад, сторінка HTML), у відповіді на запис без результату:
+    `CreateContact`, `DeleteContact`, `DeleteContactsBatch`, `FinalizeSalaryRegistry`,
+    `SaveWebhook`, `DeletePayslips`, `DeleteImport`. Помилка каже, що операцію могло бути виконано.
+    Порожнє тіло й будь-який цілий JSON без `errCode`, `errorCode` та `errorDescription` — успіх.
+- **Увага: `business.Client.ContactsAll` і `SearchContactsAll` закінчує помилка, що відповідає
+  `monobank.ErrEmptyResponse`, після десяти сторінок поспіль без нового контакту, коли банк обіцяє
+  ще, і після порожньої сторінки з `hasMore: true` (#663).** Не видаляйте контакти всередині циклу:
+  спершу зберіть їхні ID.
 - **Увага: `otelmonobank` не ставить успішному span-у статус `Ok`, а вид span-а тепер `Client`
   (#671).** Статус лишається незаданим (`Unset`), як специфікація OpenTelemetry радить бібліотекам;
   `Error` — як і раніше, для збою звʼязку і HTTP-статусу від 400. Відмова банку з `errCode` у
@@ -844,27 +855,29 @@
   `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
   теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
   могли надіслати.
-- **Увага: 200 чи 201 з `errCode` — помилка кожного виклику, навіть якщо у відповіді є все інше
-  (#633).** Раніше такий код губився, а виклик був успішним. Це `*monobank.APIError` зі статусом
-  відповіді й кодом (`acquiring.Code` теж його дає, а `monobank.ErrEmptyResponse` у ній уже немає), в
-  `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
-  запису результат після такої відповіді лишається невідомим. Порожній чи `null` `errCode` — не
-  помилка, а `0` — це код. Перевірка токена рахунку в relay діє за тим самим правилом.
-  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з `errCode` поруч
-  — ще й `*monobank.APIError`.
+- **Увага: відповідь 2xx з `errCode`, `errorCode` або `errorDescription` — помилка кожного виклику
+  кожного пакета, навіть якщо у відповіді є все інше (#633, #663).** Це `*monobank.APIError` зі
+  статусом відповіді й цим кодом чи текстом (`errCode` дає і `acquiring.Code`), в `jar` —
+  `*jar.APIError`, в `installment` — `ErrIncompleteResponse` з назвою поля та його значенням у
+  тексті. Для списання, повернення чи іншого запису результат після такої відповіді лишається
+  невідомим. Не помилка — `null`, порожній рядок, `false`, а також список чи обʼєкт, де
+  немає нічого іншого. Решта значень — помилка, число теж, зокрема `0`; для значення, що не є ні
+  рядком, ні числом, текст помилки називає лише поле. Перевірка токена рахунку в relay діє за тим самим правилом.
+  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з одним із цих
+  полів поруч — ще й `*monobank.APIError`.
   - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
-    `acquiring`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
+    `acquiring`, і лише для `errCode`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
     `errText`, номер трасування, `null`, порожній рядок, а також список чи обʼєкт, де немає нічого
     іншого, даними не вважаються. `PollInvoice` після 200 з кодом `TMR` опитує далі.
-  - **Разом із помилкою може прийти результат, не `nil`:** якщо поруч з `errCode` є ID створеного,
+  - **Разом із помилкою може прийти результат, не `nil`:** якщо поруч є ID створеного,
     його не втрачено. Так роблять `PreparePayment`, `CreateSalaryRegistry` і
     `SubmitSalaryRegistryBatch` у `business`; `Auth`, `AuthWithOptions` і `SignatureCreate` у
     `corporate`; `CreateOrder` і `CreateQRCartWithResponse` в `installment`; `CreatePayment` і
     `CancelPayment` у `personal`; створення в `openbanking`; записи в `acquiring`, зокрема
     `MonoPayKeyImport`. Після інших помилок результат такий, як раніше.
-  - Власний запит через `Client.Do` дає таку помилку, якщо модель не може показати код. Може її
-    структура з полем, що має JSON-імʼя `errCode`, `map`, `any`, тип із власним `UnmarshalJSON`,
-    `*json.RawMessage`, `*[]byte` і `io.Writer`: для них помилка — лише `errCode` без даних поруч.
+  - Власний запит через `Client.Do` дає таку помилку, якщо модель не може показати це поле. Може
+    структура з полем, що має таке JSON-імʼя, `map`, `any`, тип із власним `UnmarshalJSON`,
+    `*json.RawMessage`, `*[]byte` і `io.Writer`: для них помилка — лише відповідь без даних поруч.
 - `acquiring.PaymentDirectResponse.ErrCode` — код невдалої оплати у відповіді `PaymentDirect` і
   `WalletPayment`. У специфікації цих відповідей його немає (#633).
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
@@ -2727,6 +2740,22 @@
 
 ### Fixed
 
+- **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
+  `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
+  має не той тип або відповідь обірвалася після ID. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
+  дають: число лишається текстом, решта типів — порожньо.
+- `openbanking.Client.RequestTestCertificate` не вважає успіхом помилку власного транспорту чи
+  лімітера застосунку, яка відповідає `monobank.ErrEmptyResponse` (#663).
+- `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
+  сторінками, розрізаними на його секунді: із сумою і статусом, які мав спершу. Операцію, про яку
+  не можна сказати напевно, що це та сама, обхід віддає ще раз, а не губить (#663).
+- Помилки, журнал і трейси `SubmitSalaryRegistryBatch` називають шлях
+  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663). Так само свої шляхи мають
+  `SearchContacts` (`/ext/v1/salary-contacts/search`) і `DeleteContactsBatch` (`…/batch`), а не
+  `/ext/v1/salary-contacts/{id}`.
+- `monobank.APIError`: порожній рядок в `errorCode` чи `errorDescription` не заступає заповнене
+  поле, яке йде за ним: `errCode`, `errText` або `message`. Число в `errorDescription` лишається
+  текстом, яким його записано (#663).
 - **`laravelmonobank` відповідає 502 на кожну відповідь банку, яку SDK не зміг використати (#671):**
   порожню, `null`, не JSON, обірвану, без обовʼязкового поля, з полем іншого типу, завелику чи
   виписку, яку не можна прочитати до кінця. Раніше такі давали 500.
@@ -3056,14 +3085,14 @@
 
 - **`jar.Client.ByLongID` і `ByShortID` не повертають банку за відповідь 200, у якій
   `errCode` не рядок (#216).** Раніше таке тіло декодувалось як банка.
-  Число тепер є кодом (див. #486 у «Changed»), а булеве значення,
-  обʼєкт чи масив дають помилку `jar: errCode is neither a string nor a number: …` з
+  Число тепер є кодом (див. #486 у «Changed»), а `true` та
+  обʼєкт чи масив зі значенням усередині дають помилку `jar: errCode is neither a string nor a number: …` з
   `*jar.APIError` (статус 200, порожній `ErrCode`: код невідомий, сире тіло в `Body`,
   значення поля в тексті помилки немає). Це не `jar.ErrRateLimited` і не
   `jar.ErrNotFound`, навіть коли повторений ключ починався з `TMR`. Для відповідей
   4xx/5xx `ErrCode` за такого значення теж порожній; `429` і далі
-  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`:
-  це «коду немає». Тіло без `errCode` декодується, як і раніше.
+  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`,
+  `false`, `{}` та `[]`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
 - **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
   як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
   структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а

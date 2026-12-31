@@ -19,7 +19,7 @@
 // delivery whose signature they verified. The clients of all packages make
 // them of the answer to the last attempt of a call, after the call's hooks. A
 // report changes neither the result of the call nor its error. An answer that
-// the call cannot use and that has the bank's errCode is not reported: the
+// the call cannot use and that has an errCode, an errorCode or an errorDescription is not reported: the
 // code says why. Public jars have no published spec, so package jar reports no
 // status and no error body.
 //

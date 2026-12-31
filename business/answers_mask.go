@@ -27,6 +27,9 @@ func (statementRow) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
 func (statementKey) LogValue() slog.Value          { return maskValue() }
 func (statementKey) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
 
+func (registryStatusAnswer) LogValue() slog.Value          { return maskValue() }
+func (registryStatusAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
+
 func (contactsAnswer) LogValue() slog.Value          { return maskValue() }
 func (contactsAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
 
