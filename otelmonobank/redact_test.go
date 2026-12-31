@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -63,6 +64,9 @@ func attr(s *recordedSpan, key string) string {
 
 	return ""
 }
+
+// placeholder is a segment of a route template that stands for a value.
+var placeholder = regexp.MustCompile(`\{[a-z]+\}`)
 
 func assertNoIdentifiers(t *testing.T, s *recordedSpan) {
 	t.Helper()
@@ -193,9 +197,10 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 			spans := tr.recorded()
 			require.Len(t, spans, 1)
 			wants := strings.Split(tc.want, "|")
-			target := attr(spans[0], "http.target")
+			target := attr(spans[0], "url.template")
 			assert.Contains(t, wants, target)
-			assert.Equal(t, srv.URL+target, attr(spans[0], "http.url"))
+			assert.Equal(t, srv.URL+placeholder.ReplaceAllString(target, "REDACTED"), attr(spans[0], "url.full"))
+			assert.True(t, strings.HasSuffix(spans[0].name, " "+target), spans[0].name)
 			assertNoIdentifiers(t, spans[0])
 		})
 	}
@@ -216,7 +221,7 @@ func TestWithTracer_unknownPathKeepsOnlyWords(t *testing.T) {
 
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "/api/v3/new-thing/{id}/items/{id}", attr(spans[0], "http.target"))
+	assert.Equal(t, "/api/v3/new-thing/{id}/items/{id}", attr(spans[0], "url.template"))
 	assertNoIdentifiers(t, spans[0])
 }
 
@@ -253,7 +258,7 @@ func TestWithTracer_errorTextOmitsPathAndQuery(t *testing.T) {
 			require.Len(t, spans, 1)
 			require.Error(t, spans[0].err)
 			assert.Contains(t, spans[0].err.Error(), "127.0.0.1")
-			assert.Equal(t, "/personal/statement/{account}/{from}", attr(spans[0], "http.target"))
+			assert.Equal(t, "/personal/statement/{account}/{from}", attr(spans[0], "url.template"))
 			assertNoIdentifiers(t, spans[0])
 		})
 	}
@@ -293,7 +298,7 @@ func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
 			spans := tr.recorded()
 			require.Len(t, spans, 1)
 			require.Error(t, spans[0].err)
-			assert.Equal(t, tc.want, attr(spans[0], "http.target"))
+			assert.Equal(t, tc.want, attr(spans[0], "url.template"))
 			assertNoIdentifiers(t, spans[0])
 			assert.Contains(t, spans[0].err.Error(), tc.wantInErr)
 		})
@@ -316,5 +321,5 @@ func TestWithTracer_routeBehindABasePath(t *testing.T) {
 	require.Error(t, err)
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "/mono/personal/statement/{account}/{from}/{to}", attr(spans[0], "http.target"))
+	assert.Equal(t, "/mono/personal/statement/{account}/{from}/{to}", attr(spans[0], "url.template"))
 }

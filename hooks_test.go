@@ -273,3 +273,27 @@ func TestWithResponseHook_noErrorStaysNil(t *testing.T) {
 	require.NoError(t, c.Do(req, nil))
 	assert.NoError(t, hookErr)
 }
+
+// otelmonobank reads the number of a repeat from the context of the attempt,
+// by a key it spells for itself. A call that a hook makes with that context is
+// not a repeat.
+func TestRequestHook_resendCount(t *testing.T) {
+	key := struct{ MonobankResendCount struct{} }{}
+	var outer, inner []any
+	busy := WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("boom")
+	}))
+	other := New(busy, WithRetry(2, time.Millisecond, time.Millisecond),
+		WithRequestHook(func(r *http.Request) { inner = append(inner, r.Context().Value(key)) }))
+	c := New(busy, WithRetry(3, time.Millisecond, time.Millisecond), WithRequestHook(func(r *http.Request) {
+		outer = append(outer, r.Context().Value(key))
+		if len(outer) == 2 {
+			nested, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, "/y", http.NoBody)
+			_ = other.Do(nested, nil)
+		}
+	}))
+	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
+	require.Error(t, c.Do(req, nil))
+	assert.Equal(t, []any{nil, 1, 2}, outer)
+	assert.Equal(t, []any{0, 1}, inner)
+}

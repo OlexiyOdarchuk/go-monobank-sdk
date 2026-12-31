@@ -1807,9 +1807,12 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 ```
 
 Кожен HTTP-виклик (включно з ретраями) стає окремим span-ом із атрибутами
-`http.method`, `http.url`, `http.target`, `http.status_code`. Вид span-а — `Client`; статус — `Error` для збою
+`http.request.method`, `http.response.status_code`, `server.address`, `server.port`, `url.template`,
+`url.full`, `error.type`, `http.request.resend_count` за специфікацією OpenTelemetry. Span має назву
+`GET /personal/statement/{account}/{from}/{to}`: замість значень у шляху — шаблон маршруту (в `url.full` —
+`REDACTED`), query немає. Вид span-а — `Client`; статус — `Error` для збою
 зв'язку і HTTP-статусу від 400, інакше не заданий (також для відмови банку з `errCode` у відповіді
-200: її повертає сам виклик). Винесено в окремий sub-module, щоб OTel не тягнувся у проєкти, які
+200: її повертає сам виклик; і для запиту, скасованого через контекст). Винесено в окремий sub-module, щоб OTel не тягнувся у проєкти, які
 його не використовують.
 
 ### Звіти про незадокументовану поведінку

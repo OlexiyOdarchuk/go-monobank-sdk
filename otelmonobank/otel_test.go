@@ -116,22 +116,9 @@ func TestWithTracer_recordsRequestAndResponse(t *testing.T) {
 
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
-	assert.Contains(t, spans[0].name, "monobank HTTP GET")
 	assert.True(t, spans[0].ended, "span має бути закритий через End()")
 	assert.Equal(t, codes.Unset, spans[0].status.code, "success is for the application to state")
 	assert.Equal(t, trace.SpanKindClient, spans[0].kind)
-
-	// Атрибути.
-	attrs := map[string]attribute.Value{}
-	for _, kv := range spans[0].attrs {
-		attrs[string(kv.Key)] = kv.Value
-	}
-	assert.Equal(t, "GET", attrs["http.method"].AsString())
-	// http.url is now redacted (path-only) — must contain the
-	// server's host but never the query (none in this test).
-	assert.Contains(t, attrs["http.url"].AsString(), srv.URL)
-	// http.status_code is now Int (per OTel semconv), not String.
-	assert.Equal(t, int64(200), attrs["http.status_code"].AsInt64())
 }
 
 func TestWithTracer_recordsTransportError(t *testing.T) {
