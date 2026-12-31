@@ -33,12 +33,13 @@ var eventModels = sync.OnceValue(func() *undoc.Registry {
 
 // undocumented is what the package knows of its answers. An enum has every
 // value the package has a constant for.
+// [RenameCause] is not one of them: it can be a comment, which the spec leaves
+// free.
 var undocumented = sync.OnceValue(func() *undocopt.Package {
 	r := undoc.NewRegistry()
 	undocopt.BankModels(r)
 	undoc.Enum(r, ProlongWaitDecision)
 	undoc.Enum(r, RenameWaitSign, RenameReview, RenameSignRejected, RenameApproved, RenameDeclined, RenameCanceled, RenameExpired, RenameFailed)
-	undoc.Enum(r, RenameCauseNoFopCard, RenameCauseNotDirector, RenameCauseInternal)
 	undoc.Enum(r, PermissionRequestReview, PermissionRequestApproved, PermissionRequestPartial, PermissionRequestDeclined)
 	undoc.Enum(r, RegistrationDraft, RegistrationWaitSigner, RegistrationWaitSignAs, RegistrationWaitSign, RegistrationNew,
 		RegistrationApproved, RegistrationDeclined, RegistrationSignRejected, RegistrationSignExpired, RegistrationCanceled, RegistrationFailed)

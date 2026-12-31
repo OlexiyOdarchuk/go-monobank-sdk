@@ -41,9 +41,10 @@ import (
 //     [RenameExpired] or [RenameFailed], in any letter case. The error names it,
 //     and [RenameRequestView.Cause] of the result may say why.
 //
-// After a nil error the request is normally in [RenameWaitSign] or
-// [RenameReview]. A status that the SDK does not know is no error and may be a
-// refusal. Another field of an unexpected JSON type reads as absent.
+// Read [RenameRequestView.Status] after a nil error too: it is normally
+// [RenameWaitSign] or [RenameReview], but [RenameApproved] and a status that the
+// SDK does not know are no errors either, and the latter may be a refusal.
+// Another field of an unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
 	if err := checkCompanyName(name); err != nil {

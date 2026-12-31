@@ -12,9 +12,14 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
+// operatorsComment is a type with constants that must not be an enum: by the
+// spec the field may also hold free text.
+const operatorsComment = "corporate.RenameCause"
+
 // Models checks what the package in the current directory says of its
 // answers, which are decoded into the types answers. Every constant of its
-// enums is known, every enum is in an answer, an unknown value is reported
+// enums is known, every string type of its own but [operatorsComment] is an
+// enum, every enum is in an answer, an unknown value is reported
 // for each place an enum has in a body, and the report server knows all the
 // names and the endpoints of the requests.
 func Models(t *testing.T, pkgPath string, pkg *undocopt.Package, answers ...reflect.Type) {
@@ -24,7 +29,9 @@ func Models(t *testing.T, pkgPath string, pkg *undocopt.Package, answers ...refl
 		t.Errorf("constants the enums lack: %v, error %v", missing, err)
 	}
 	for _, problem := range pkg.Models.Undescribed(answers...) {
-		t.Error(problem)
+		if !strings.HasSuffix(problem, ": the enum "+operatorsComment) {
+			t.Error(problem)
+		}
 	}
 	vocab := undoc.SharedVocab()
 	models := slices.Clone(answers)

@@ -1600,6 +1600,7 @@ used, the package passes it over itself. No report changes the result of a call,
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
 `internal/undoc` compares them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
+`corporate.RenameCause` is no enum there: the spec allows the operator's comment in it.
 
 A key that the model lacks (`newfields.go`) breaks nothing, so it is looked for only when the
 application asked for the reports, by `OnReport` or `Autoreport`. A look walks the whole body
