@@ -1756,6 +1756,10 @@ req := signer.Request(t, "POST", "/webhook", body) // X-Sign set
 h.ServeHTTP(rec, req)                              // signature verifies against the real key
 ```
 
+`monobanktest.NewPersonalWebhookSigner(t)` signs the webhooks of the personal and
+corporate APIs the same way (`X-Sign` and `X-Key-Id`). Its key is served by
+`srv.WithPersonalWebhookKey(signer)`, or pass the `signer` itself as the handler's `Keys`.
+
 ### `otelmonobank` — OpenTelemetry
 
 ```go
