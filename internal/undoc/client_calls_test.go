@@ -320,6 +320,13 @@ type outcome struct {
 // callAll calls each method of the clients once.
 func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[string]outcome {
 	t.Helper()
+
+	return callAllBut(t, csr, reporting, nil, answer)
+}
+
+// callAllBut is callAll without the methods in skip.
+func callAllBut(t *testing.T, csr string, reporting bool, skip map[string]bool, answer answerFunc) map[string]outcome {
+	t.Helper()
 	installed := undocopt.Of
 	defer func() { undocopt.Of = installed }()
 	if !reporting {
@@ -350,6 +357,9 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 					continue
 				}
 				name := strings.TrimPrefix(v.Type().String(), "*") + "." + v.Type().Method(i).Name
+				if skip[name] {
+					continue
+				}
 				undoc.ResetForTests()
 				var got outcome
 				stop, ok := undoc.Capture(func(r *undoc.Report) { got.reports = append(got.reports, r) })
@@ -654,6 +664,8 @@ func TestClientCalls_MissingField(t *testing.T) {
 	whole := callAll(t, csr, true, func(_ int, body string, status int) (int, string) {
 		return status, enumValue.ReplaceAllString(body, "$1")
 	})
+	// done are the methods whose answer has no n-th field any more: it would be whole again.
+	done := map[string]bool{}
 	for n, more := 1, true; more; n++ {
 		more = false
 		answer := func(_ int, body string, status int) (int, string) {
@@ -664,7 +676,7 @@ func TestClientCalls_MissingField(t *testing.T) {
 
 			return status, without
 		}
-		reporting, plain := callAll(t, csr, true, answer), callAll(t, csr, false, answer)
+		reporting, plain := callAllBut(t, csr, true, done, answer), callAllBut(t, csr, false, done, answer)
 		for name, got := range reporting {
 			want := plain[name]
 			assert.Equal(t, want.trace, got.trace, name)
@@ -675,6 +687,8 @@ func TestClientCalls_MissingField(t *testing.T) {
 				_, path = withoutKey(body, n)
 			}
 			if path == "" {
+				done[name] = true
+
 				continue
 			}
 			more = true

@@ -882,7 +882,8 @@ func TestPublish_ProxyOfTheEnvironment(t *testing.T) {
 	}
 	proxy := newReportServer(t, nil)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestPublish_ProxyOfTheEnvironment$")
-	cmd.Env = append(os.Environ(), child+"=1", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	// With -race a process sleeps a second before it ends.
+	cmd.Env = append(os.Environ(), child+"=1", "GORACE=atexit_sleep_ms=0", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	require.Len(t, proxy.requests(), 1)

@@ -459,6 +459,9 @@ var marshalsNoRequest = map[string]string{
 // TestEveryRequestIsEncodedByReqtext looks for an encoding/json encoder in the
 // packages of the clients.
 func TestEveryRequestIsEncodedByReqtext(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads the sources")
+	}
 	found := map[string]bool{}
 	for _, dir := range []string{"acquiring", "bank", "business", "corporate", "installment", "jar", "openbanking", "personal"} {
 		require.NoError(t, filepath.WalkDir(filepath.Join("..", "..", dir), func(path string, d fs.DirEntry, err error) error {

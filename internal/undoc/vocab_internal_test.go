@@ -19,6 +19,9 @@ import (
 // A report leaves out a query parameter that queryNames does not have, and
 // nothing else would show that, so the list is checked against the sources.
 func TestQueryNamesMatchTheClients(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads the sources")
+	}
 	got := queryNamesInSources(t, filepath.Join("..", ".."))
 	assert.Equal(t, got, queryNames)
 }
