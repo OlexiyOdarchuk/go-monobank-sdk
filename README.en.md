@@ -1331,7 +1331,8 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   bank sends it to the token's webhook. The spec does not say whether that
   request is signed; without a valid signature the answer is 401, as for
   everything else. An error of the function → 500 and another delivery.
-- `Options.OnUnparsed` receives a signed event that `Parse` refuses, or one
+- `Options.OnUnparsed` receives a signed event that `Parse` refuses (one with
+  a key repeated in its object at any depth too), or one
   without `id`, `time`, `amount` or `currencyCode` (with `Accounts`, also
   without an account) (`*webhook.Unparsed`): the raw `Body` and the
   `Reason`, which names the field path and the JSON types, never a value
@@ -1577,7 +1578,8 @@ case acquiring.HealthActive:       // ok
   fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook. It takes
   only POST. States of one invoice run one at a time within the
   process, in no guaranteed order: compare `modifiedDate` yourself.
-- `OnUnparsed` receives a signed state the SDK cannot read, or one without
+- `OnUnparsed` receives a signed state the SDK cannot read (one with a key
+  repeated in its object at any depth too), or one without
   `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
   Without that function: 400, and `ErrWebhookUnparsed` in `OnError`; set at
   least one of the two.

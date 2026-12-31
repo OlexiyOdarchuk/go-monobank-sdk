@@ -33,15 +33,22 @@ func TestASignedBusinessBodyThatIsNotJSONReachesOnUnparsed(t *testing.T) {
 }
 
 // Laravel's parser refuses a repeated key too; the handler decides on it.
-func TestASignedBusinessBodyWithARepeatedKeyReachesTheHandler(t *testing.T) {
+func TestASignedBusinessBodyWithARepeatedKeyReachesOnUnparsed(t *testing.T) {
 	var r runs
-	client := businessApp(t, &r)
+	var got []string
+	client := businessApp(t, &r, func(cfg *laravelmonobank.Config) {
+		cfg.BusinessWebhook.OnUnparsed = func(_ context.Context, u *business.UnparsedWebhook) error {
+			got = append(got, string(u.Body))
+
+			return nil
+		}
+	})
 	body := strings.Replace(businessBody, `{"version":1,`, `{"version":1,"version":1,`, 1)
 	signer := monobanktest.NewBusinessWebhookSigner(t, businessSigningSecret, businessAccessToken)
 
 	client.Do(signer.Request(t, businessPath, "payment.incoming", []byte(body))).AssertStatus(http.StatusOK)
-	if got := r.count.Load(); got != 1 {
-		t.Errorf("OnEvent ran %d times, want 1", got)
+	if len(got) != 1 || got[0] != body || r.count.Load() != 0 {
+		t.Errorf("OnUnparsed got %q and OnEvent ran %d times, want the signed body once and 0", got, r.count.Load())
 	}
 }
 

@@ -106,11 +106,11 @@ func TestWebhookHandler_unparsed(t *testing.T) {
 		`{"invoiceId":7,"status":"success","amount":4200,"ccy":980}`:                   "invoiceId: expected a string, got a number",
 		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":1,"cancelList":{}}`:   "cancelList: expected an array, got an object",
 		`{"subscriptionId":"s2_AbrCdXyZ13","status":"active","amount":4200,"ccy":980}`: "invoiceId: missing",
-		// Of a key that comes twice the last value counts.
-		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"invoiceId":""}`: "invoiceId: missing",
-		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"INVOICEID":""}`: "invoiceId: missing",
-		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"amount":null}`:  "amount: missing",
-		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"CCY":null}`:     "ccy: missing",
+		// A key that comes twice, also in another letter case.
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"invoiceId":""}`: "invoiceId: repeated",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"INVOICEID":""}`: "invoiceId: repeated",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"amount":null}`:  "amount: repeated",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"CCY":null}`:     "ccy: repeated",
 		`[]`:    "body: expected an object, got an array",
 		`{oops`: "the body is not JSON",
 		``:      "the body is not JSON",
