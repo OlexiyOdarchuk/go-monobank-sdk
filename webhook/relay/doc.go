@@ -207,6 +207,8 @@
 //     a smaller value, it is relayed, once, and OnEvent does not run
 //     again. The last 10 000 such events are remembered, in memory only,
 //     so not after a restart nor in another process.
+//   - Connect applications to one relay directly, not through a chain of
+//     relays.
 //
 // # Filters
 //

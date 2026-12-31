@@ -41,9 +41,10 @@ const (
 	// heldCapacity is how many events not passed on because of their
 	// counter are remembered.
 	heldCapacity = 10_000
-	// recordTimeout bounds a call of Record, as the handler bounds those of
-	// its deduper.
-	recordTimeout = dedupclaim.Timeout
+	// addTimeout is the least time that Record.Add has, also when the store
+	// calls before it have used up their limit: without the record a queued
+	// event would be relayed again after a restart.
+	addTimeout = time.Second
 )
 
 // Configuration errors of [New].
@@ -137,8 +138,10 @@ type Options struct {
 	// be the store of the handler's DedupContext: the keys differ. Keep
 	// the keys at least webhook.Options.MaxEventAge (24 h).
 	//
-	// Has and Add each get a context that ends after 2 s. When Has fails,
-	// also because of that, Forward returns the error and the handler
+	// For one event, Has and Add share a limit of 2 s, after which their
+	// context ends; the check of the handler's deduper counts toward it too.
+	// Add has at least 1 s, also when the limit is over. When Has fails,
+	// also because of the limit, Forward returns the error and the handler
 	// answers 503, a temporary failure, so the bank delivers the event
 	// again. The same holds when 3 s have passed since the event arrived and
 	// a concurrent delivery of it still holds the key, as one can for as
@@ -528,10 +531,13 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 
 		return nil
 	}
+	// The handler's limit, which its deduper's check has used too, or a new
+	// one. Only the calls of Record count, not the waits above.
+	ctx = dedupclaim.Share(ctx)
 	if r.record != nil {
-		hctx, cancel := context.WithTimeout(ctx, recordTimeout)
+		hctx, done := dedupclaim.Begin(ctx, 0)
 		seen, err := r.record.Has(hctx, key)
-		cancel()
+		done()
 		if err != nil {
 			// A store that cannot answer now is a temporary failure: the
 			// handler answers 503, not 500.
@@ -574,9 +580,9 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	r.memory.Add(key)
 	r.held.Remove(key)
 	if r.record != nil {
-		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		actx, done := dedupclaim.Begin(context.WithoutCancel(ctx), addTimeout)
 		err := r.record.Add(actx, key)
-		cancel()
+		done()
 		if err != nil {
 			r.reportError(fmt.Errorf("relay: record a queued event: %w", err))
 		}

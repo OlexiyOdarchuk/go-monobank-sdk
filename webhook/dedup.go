@@ -51,7 +51,8 @@ type Deduper interface {
 // [Options.DedupContext]; the handler uses it in the same order as
 // Deduper: Has before OnEvent, Add only after OnEvent succeeded.
 //
-// Each call gets 2 s; return ctx.Err() when they run out: the handler cannot
+// Each call gets 2 s, or less as the Record of a relay, where the calls for
+// one event share them; return ctx.Err() when they run out: the handler cannot
 // stop a call that ignores its context.
 //
 // See [Options.DedupContext] for how the handler answers
@@ -95,9 +96,9 @@ const (
 // replica that stopped inside OnEvent does not hold the id forever. Make the
 // lease longer than [Options.EventTimeout] plus 4 s (34 s with the default),
 // since Claim itself may take 2 s, OnEvent then runs that long and Complete
-// gets 2 s; with [Options.Relay], whose waits come before OnEvent, plus 9 s
-// (39 s). It should also be shorter than Mono's first redelivery, 60 s later:
-// a delivery that finds the claim expired runs OnEvent again. Complete marks
+// gets 2 s; with [Options.Relay], whose waits and Record come before
+// OnEvent, plus 8 s (38 s). It should also be shorter than Mono's first
+// redelivery, 60 s later: a delivery that finds the claim expired runs OnEvent again. Complete marks
 // the id done for as long as redeliveries are possible; Release drops the
 // claim so that the next delivery runs OnEvent.
 //
@@ -155,9 +156,9 @@ type ClaimDeduper interface {
 // then, if the token was made before the store was asked: the handler answers
 // 503 and calls Release with that token, which frees the id if it was taken.
 // The error of this Release is not reported. The Release gets 2 s too and the
-// 503 comes after it, up to 7 s after the delivery arrived, 11 s with
-// [Options.Relay]. A claim that the store takes only after the Release stays
-// until the lease ends, as does one without a token.
+// 503 comes after it, up to 7 s after the delivery arrived. A claim that
+// the store takes only after the Release stays until the lease ends, as does
+// one without a token.
 //
 // The token has to be the one this call made, never one read from the store:
 // with that one the handler would release another claim.

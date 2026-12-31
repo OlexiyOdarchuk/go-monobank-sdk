@@ -158,16 +158,17 @@ type Options struct {
 	// 60 s later is acknowledged without running OnEvent again. Keep
 	// EventTimeout below those 60 s. With DedupClaim or DedupToken the lease
 	// of a claim has to fit under them too ([ClaimDeduper]), so keep
-	// EventTimeout under 56 s, and under 51 s with Relay. The timeout only
+	// EventTimeout under 56 s, and under 52 s with Relay. The timeout only
 	// ends the context: an OnEvent that ignores ctx runs on.
 	//
 	// The time before OnEvent is not part of it: up to 3 s after the
 	// delivery arrived for the wait for the bank's key and for a concurrent
-	// duplicate (see Dedup), then 2 s for the deduper's check (Has or
-	// Claim), and with Relay up to 2 s more for each of the two calls of
-	// its record store. When one of the first two or the record's check
-	// takes longer, the answer is 503. The deduper's record gets 2 s after
-	// OnEvent.
+	// duplicate (see Dedup), then 2 s for the calls of your stores: the
+	// deduper's check (Has or Claim) and, with Relay, the calls of its record
+	// store share them. When a wait or a check takes longer, the answer is
+	// 503. Only recording an event that the relay has queued has at least 1 s,
+	// also when the 2 s are over. The deduper's record gets 2 s of its own
+	// after OnEvent.
 	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
@@ -343,7 +344,8 @@ type Options struct {
 	// fails after OnEvent succeeded, the handler still responds 200
 	// and reports the error. Has and Add each run on a context that the
 	// request ending does not cancel, bounded by 2 s: a Has that takes
-	// longer has failed.
+	// longer has failed. The relay's Record has what Has left of its 2 s, see
+	// EventTimeout.
 	//
 	// After a failed Add the handler remembers the key in memory (the
 	// last 1024 such keys), so later deliveries of it to this handler,
@@ -1096,11 +1098,14 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 
 		return
 	}
-	token, state := h.claim(r.Context(), w, dedup, id)
+	// The claim and the relay's calls of its Record share one time limit. The
+	// function and the calls after it get r, which does not have it.
+	limited := r.WithContext(dedupclaim.Share(r.Context()))
+	token, state := h.claim(limited.Context(), w, dedup, id)
 	switch state {
 	case ClaimAcquired:
 	case ClaimDone:
-		h.repeated(w, r, event, body, arrived)
+		h.repeated(w, limited, event, body, arrived)
 
 		return
 	default:
@@ -1118,7 +1123,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 	// After the claim, so a delivery already processed is not passed on;
 	// a failure releases the claim (above), so the bank's redelivery is
 	// processed.
-	if !h.relay(w, r, event, body, arrived, false) {
+	if !h.relay(w, limited, event, body, arrived, false) {
 		return
 	}
 	// Made here, so the function has all of EventTimeout.
