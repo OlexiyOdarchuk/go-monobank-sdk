@@ -99,6 +99,9 @@ func unusable(err error) bool {
 // status of success. The text of an error quotes nothing of the answer, and the
 // error says that the answer is what could not be used.
 func TestClientCalls_SpoiledAnswers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compares a table, one call after another")
+	}
 	csr := certificateRequest(t)
 	failed := map[string]bool{}
 	for round := range uint64(40) {

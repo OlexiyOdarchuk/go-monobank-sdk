@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
 
@@ -184,12 +185,14 @@ func TestIncompleteAnswerSaysToReadTheState(t *testing.T) {
 				if want[c.name] == "" {
 					if err != nil {
 						assert.NotContains(t, err.Error(), "the bank may have")
+						assert.Equal(t, strings.Contains(err.Error(), "may have been done"), monobank.MayHaveBeenDone(err), "%v", err)
 					}
 
 					return
 				}
 				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 				assert.ErrorContains(t, err, want[c.name])
+				assert.True(t, monobank.MayHaveBeenDone(err))
 			})
 		}
 		if want[c.name] == "" {
@@ -198,6 +201,7 @@ func TestIncompleteAnswerSaysToReadTheState(t *testing.T) {
 		// A refusal is a known outcome.
 		_, err := c.call(clientReturning(t, http.StatusBadRequest, `{"message":"no"}`))
 		require.EqualError(t, err, "installment: 400: no")
+		assert.False(t, monobank.MayHaveBeenDone(err))
 	}
 }
 

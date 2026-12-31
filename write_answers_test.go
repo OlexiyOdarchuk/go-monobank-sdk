@@ -187,6 +187,9 @@ func clientCalls(t *testing.T, bank *replies, pick func(full string) bool) map[s
 // unless the bank did it or refused it. The rules are those agreed in #587 and
 // #633.
 func TestEveryWrite_answers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compares a table, one call after another")
+	}
 	bank := &replies{}
 	calls := writeCalls(t, bank)
 	require.Greater(t, len(calls), 45)
@@ -278,6 +281,7 @@ func TestEveryWrite_answers(t *testing.T) {
 					said += strings.Count(err.Error(), note)
 				}
 				assert.False(t, monobank.NotSent(err), "%s, %s", name, kind)
+				assert.Equal(t, said > 0, monobank.MayHaveBeenDone(err), "%s, %s: %v", name, kind, err)
 			}
 			switch tc.want {
 			case ok:

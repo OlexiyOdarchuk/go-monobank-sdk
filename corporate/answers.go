@@ -13,6 +13,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -32,7 +33,7 @@ var listIndex = regexp.MustCompile(`\[\d+\]`)
 // mayExist wraps the reason why the answer to a create request, accepted
 // with 200, does not give what was asked for.
 func mayExist(what string, err error) error {
-	return fmt.Errorf("corporate: %s may have been created: %w", what, err)
+	return notsent.Openf("corporate: %s may have been created: %w", what, err)
 }
 
 // create sends req, which makes what, and decodes the answer into out. seen

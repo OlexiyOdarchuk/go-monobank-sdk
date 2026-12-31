@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,9 @@ func TestNotSent_packages(t *testing.T) {
 				err := call(tc.ctx, tc.base, tc.h)
 				require.Error(t, err, tc.why)
 				assert.Equal(t, tc.want, monobank.NotSent(err), "%s: %v", tc.why, err)
+				// The jar lookups only read.
+				open := !tc.want && tc.why != "refusal" && !strings.HasPrefix(name, "jar")
+				assert.Equal(t, open, monobank.MayHaveBeenDone(err), "%s: %v", tc.why, err)
 			}
 
 			// No client of the caller's is asked once the context has ended.
@@ -92,6 +96,7 @@ func TestNotSent_packages(t *testing.T) {
 			})})
 			require.ErrorIs(t, err, context.Canceled)
 			assert.True(t, monobank.NotSent(err))
+			assert.False(t, monobank.MayHaveBeenDone(err))
 
 			// The context ends while the answer is awaited.
 			ctx, cancel := context.WithCancel(ctx)
@@ -105,6 +110,7 @@ func TestNotSent_packages(t *testing.T) {
 			err = call(ctx, waiting.URL, &http.Client{})
 			require.ErrorIs(t, err, context.Canceled)
 			assert.False(t, monobank.NotSent(err))
+			assert.Equal(t, !strings.HasPrefix(name, "jar"), monobank.MayHaveBeenDone(err), "%v", err)
 		})
 	}
 }

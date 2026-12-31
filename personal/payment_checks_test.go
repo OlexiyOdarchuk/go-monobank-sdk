@@ -146,6 +146,7 @@ func TestCreatePayment_withoutPaymentID(t *testing.T) {
 		s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(`{` + id + `"status":"awaiting_confirmation"}`))
 		got, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
 		require.ErrorContains(t, err, "outcome is unknown", id)
+		assert.True(t, monobank.MayHaveBeenDone(err))
 		require.ErrorIs(t, err, monobank.ErrEmptyResponse, id)
 		require.NotNil(t, got, id)
 		assert.Equal(t, personal.PaymentAwaitingConfirmation, got.Status)
@@ -153,6 +154,7 @@ func TestCreatePayment_withoutPaymentID(t *testing.T) {
 	s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(`null`))
 	_, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
 	require.ErrorContains(t, err, "outcome is unknown")
+	assert.True(t, monobank.MayHaveBeenDone(err))
 }
 
 // Status and cancel need the id and the status. What could be read comes
@@ -179,6 +181,7 @@ func TestPayment_incompleteStatus(t *testing.T) {
 			got, err := c.PaymentStatus(t.Context(), "001")
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.NotContains(t, err.Error(), cancelled)
+			assert.False(t, monobank.MayHaveBeenDone(err))
 			if tc.body == "null" {
 				assert.ErrorContains(t, err, "the answer is null")
 			} else {
@@ -191,6 +194,7 @@ func TestPayment_incompleteStatus(t *testing.T) {
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.ErrorContains(t, err, "no "+tc.missing)
 			assert.ErrorContains(t, err, cancelled)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			require.NotNil(t, got)
 			assert.Equal(t, tc.want, *got)
 		})
@@ -208,6 +212,7 @@ func TestCancelPayment_unreadableAnswer(t *testing.T) {
 			}))
 			got, err := personal.New("test-token", s.Option()).CancelPayment(t.Context(), "001")
 			require.ErrorContains(t, err, cancelled)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.Nil(t, got)
 			if body == "" {
 				assert.ErrorIs(t, err, monobank.ErrEmptyResponse)
@@ -218,6 +223,7 @@ func TestCancelPayment_unreadableAnswer(t *testing.T) {
 	_, err := personal.New("test-token", s.Option()).CancelPayment(t.Context(), "001")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), cancelled)
+	assert.False(t, monobank.MayHaveBeenDone(err))
 }
 
 // States and receiver kinds the spec does not list still decode.

@@ -40,6 +40,9 @@ var notSent = []string{"monobanktest", "internal/inprogress/inprogresstest"}
 //     not followed, so such a site fails;
 //   - a vendor directory in the working tree is read like the SDK's code.
 func TestEveryRequestHasUserAgent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads the sources")
+	}
 	packages := map[string][]*ast.File{}
 	fset := token.NewFileSet()
 	require.NoError(t, filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {

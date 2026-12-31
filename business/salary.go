@@ -52,7 +52,7 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // [NewIdempotencyKey] makes one) that lets you safely retry the call on
 // network failures: a repeat with the same key will not create a
 // duplicate. An error that says that an earlier attempt may have done the
-// operation is to be repeated only with that key. The SDK refuses a key that is not a UUID with
+// operation ([monobank.MayHaveBeenDone]) is to be repeated only with that key. The SDK refuses a key that is not a UUID with
 // [ErrInvalidRequest] before any request is made, in canonical form
 // (36 characters, hex digits in either case, dashes after the 8th, 13th,
 // 18th and 23rd). An empty key is [ErrIdempotencyKeyRequired]. The error

@@ -273,11 +273,17 @@ func inHiddenRanges(r rune) bool {
 // after 0xDC00).
 func jsonEscape(r rune) string {
 	if r < 0x10000 {
-		return fmt.Sprintf(`\u%04x`, r)
+		return hexEscape(r)
 	}
 	v := r - 0x10000
 
-	return fmt.Sprintf(`\u%04x\u%04x`, 0xd800+(v>>10), 0xdc00+(v&0x3ff))
+	return hexEscape(0xd800+(v>>10)) + hexEscape(0xdc00+(v&0x3ff))
+}
+
+func hexEscape(unit rune) string {
+	const digits = "0123456789abcdef"
+
+	return string([]byte{'\\', 'u', digits[unit>>12&15], digits[unit>>8&15], digits[unit>>4&15], digits[unit&15]})
 }
 
 // Each range of the set, at both ends and just outside them: the characters
@@ -327,6 +333,9 @@ func quoteNameByEncodingJSON(name string) string {
 // characters quoteName escapes are exactly the ones of banktext's set, and
 // the two cannot drift apart. Each result reads back as the character.
 func TestQuoteNameEveryScalarValue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a pure function; the goroutines only split the work")
+	}
 	// In parts, side by side: one walk took a third of the package's time.
 	const part = (utf8.MaxRune + 1) / 16
 	var escaped atomic.Int64
@@ -435,6 +444,9 @@ func checkQuoteName(t testing.TB, name string) {
 // A fixed list that covers each kind of character, joined in many ways, so
 // that "go test" checks the property without the fuzzer.
 func TestQuoteNameReadsBackAsTheCutName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a pure function; the goroutines only split the work")
+	}
 	pieces := []string{
 		"", "a", "Ж", "🐞", "\ufffd", "\xff", "\xc2", "\x85", `"`, `\`, "<", "&", "\u0000", "\u0001", "\u001f", "\u007f", "\u0080",
 		"\u0085", "\u009f", "\u00a0", "\u00ad", "\u2028", "\u2029", "\u200b", "\u202e", "\u2066", "\ufeff", "\ufe0f",

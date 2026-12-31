@@ -76,6 +76,9 @@ func TestBlankErrLines(t *testing.T) {
 // named err that nothing checks. An Example function without an `// Output:`
 // comment is compiled and never run, so it is read here and nowhere else.
 func TestSnippetsDoNotDiscardErrors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads the sources")
+	}
 	var blocks, examples, fences int
 	fset := token.NewFileSet()
 	require.NoError(t, filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {

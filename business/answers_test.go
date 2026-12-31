@@ -163,6 +163,7 @@ func TestAnswerWithoutAField(t *testing.T) {
 			got, err := tc.call.do(t.Context(), clientAnswering(t, tc.body))
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown, "a read")
+			assert.False(t, monobank.MayHaveBeenDone(err))
 			if tc.body == "null" && tc.call.name != "ImportStatus" {
 				assert.ErrorContains(t, err, "the answer is null")
 			} else {
@@ -268,6 +269,7 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 			})
 			got, err := tc.call.do(t.Context(), c)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			assert.False(t, got)
 			assert.Equal(t, 1, calls, "sent once")
 			assert.Contains(t, err.Error(), "the outcome is unknown")
@@ -295,6 +297,7 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 // A 200 says that the bank took the request, also when its body cannot be
 // read to the end.
 func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
+	t.Parallel()
 	broken := map[string]struct {
 		handler http.HandlerFunc
 		opts    []monobank.Option
@@ -342,12 +345,14 @@ func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
 		}
 		for name, tc := range broken {
 			t.Run(call.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				wait := time.Minute
 				if errors.Is(tc.want, context.DeadlineExceeded) {
 					wait = 300 * time.Millisecond
 				}
 				err := do(t, tc.handler, wait, tc.opts...)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				assert.True(t, monobank.MayHaveBeenDone(err))
 				require.ErrorIs(t, err, tc.want)
 				assert.Contains(t, err.Error(), "read ImportStatus first")
 				assert.NotContains(t, err.Error(), "MARK")
@@ -355,6 +360,7 @@ func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
 		}
 		// Without a 200 the error stays as it is.
 		t.Run(call.name+"/no answer", func(t *testing.T) {
+			t.Parallel()
 			err := do(t, noAnswer, 300*time.Millisecond)
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown)

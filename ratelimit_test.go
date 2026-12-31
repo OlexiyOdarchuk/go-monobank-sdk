@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -189,21 +190,27 @@ func TestKeyedLimiter_LazyCreation(t *testing.T) {
 }
 
 func TestKeyedLimiter_EvictsIdle(t *testing.T) {
-	// every is short so the buckets refill: only full buckets go.
-	klim := NewKeyedLimiter(10*time.Millisecond, 1, 50*time.Millisecond)
-	defer klim.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		// every is short so the buckets refill: only full buckets go.
+		klim := NewKeyedLimiter(10*time.Millisecond, 1, 50*time.Millisecond)
+		defer klim.Stop()
 
-	require.NoError(t, klim.WaitKey(context.Background(), "x"))
-	require.NoError(t, klim.WaitKey(context.Background(), "y"))
-	require.Len(t, klim.limiters, 2)
+		require.NoError(t, klim.WaitKey(t.Context(), "x"))
+		require.NoError(t, klim.WaitKey(t.Context(), "y"))
+		buckets := func() int {
+			klim.mu.Lock()
+			defer klim.mu.Unlock()
 
-	// sweeper runs every idleTTL/2 (capped at 1s); wait long enough for
-	// at least one tick AFTER all entries cross the TTL threshold.
-	require.Eventually(t, func() bool {
-		klim.mu.Lock()
-		defer klim.mu.Unlock()
-		return len(klim.limiters) == 0
-	}, 3*time.Second, 50*time.Millisecond, "idle buckets should be evicted")
+			return len(klim.limiters)
+		}
+		require.Equal(t, 2, buckets())
+
+		// The sweeper runs every idleTTL/2, but at most once a second. By its
+		// first tick both are idle for longer than idleTTL.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Zero(t, buckets(), "idle buckets should be evicted")
+	})
 }
 
 func TestKeyedLimiter_StopIdempotent(t *testing.T) {

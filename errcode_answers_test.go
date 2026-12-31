@@ -80,6 +80,9 @@ var notAnObject = map[string]bool{
 // A whole answer with an errCode is an error, whatever stands beside it, unless
 // the code is data of that answer. The rule is the one of #633.
 func TestEveryCall_errCodeInSuccess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compares a table, one call after another")
+	}
 	// GrantsIter paces its requests: 10 a minute.
 	synctest.Test(t, checkErrCodeInSuccess)
 }
@@ -121,7 +124,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 	}
 	require.Greater(t, len(reads), 60)
 
-	var checkField func(name string, w writeCall, status, wantNotes int, field string)
+	var checkField func(name string, w writeCall, status, wantNotes int, field, good string)
 	check := func(name string, w writeCall, write bool) {
 		wantNotes := 0
 		if write {
@@ -134,11 +137,17 @@ func checkErrCodeInSuccess(t *testing.T) {
 		if status == http.StatusNoContent {
 			return // it has no body
 		}
+		good := completeAnswer
+		if own, ok := ofItsOwn[name]; ok {
+			// A field that is read must not come twice.
+			key, _, _ := strings.Cut(own, ":")
+			good = regexp.MustCompile(key+`:"[^"]*",`).ReplaceAllString(good, "") + "," + own
+		}
 		for _, field := range errorFields {
-			checkField(name, w, status, wantNotes, field)
+			checkField(name, w, status, wantNotes, field, good)
 		}
 	}
-	checkField = func(name string, w writeCall, status, wantNotes int, field string) {
+	checkField = func(name string, w writeCall, status, wantNotes int, field, good string) {
 		data := field == "errCode" && errCodeIsData[name]
 		// The bodies are written with errCode for each of the fields.
 		ask := func(body string) (err error, code string) { //nolint:revive // the code is a detail of the error
@@ -146,6 +155,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 			bank.sent, bank.list = 0, []reply{{status, body, false}}
 			err = w.call()
 			assert.Equal(t, 1, bank.sent, "%s, %s", name, body)
+			assert.Equal(t, err != nil && saidOf(name, err) > 0, monobank.MayHaveBeenDone(err), "%s: %v", name, err)
 			var answer *monobank.APIError
 			var ofJar *jar.APIError
 			switch {
@@ -192,12 +202,6 @@ func checkErrCodeInSuccess(t *testing.T) {
 			if err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`); !data {
 				require.Error(t, err, name)
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
-			}
-			good := completeAnswer
-			if own, ok := ofItsOwn[name]; ok {
-				// A field that is read must not come twice.
-				key, _, _ := strings.Cut(own, ":")
-				good = regexp.MustCompile(key+`:"[^"]*",`).ReplaceAllString(good, "") + "," + own
 			}
 			if !notAnObject[name] {
 				err, _ = ask("{" + good + "}")
@@ -387,6 +391,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, 1, bank.sent, name)
 			require.Error(t, err, "%s: %s", name, body)
 			assert.Equal(t, 1, saidOf(name, err), "%s: %v", name, err)
+			assert.True(t, monobank.MayHaveBeenDone(err), "%s: %v", name, err)
 
 			return id, err
 		}

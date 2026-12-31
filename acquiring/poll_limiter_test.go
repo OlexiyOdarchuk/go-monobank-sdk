@@ -39,6 +39,7 @@ func (l *failingLimiter) Wait(context.Context) error {
 var errPastDeadline = errors.New("rate: Wait(n=1) would exceed context deadline")
 
 func TestPollInvoice_limiterRefusalKeepsLastStatus(t *testing.T) {
+	t.Parallel()
 	srv := monobanktest.NewServer(t)
 	srv.Handle(http.MethodGet, "/api/merchant/invoice/status",
 		monobanktest.JSON(`{"invoiceId":"p2_x","status":"processing","amount":4200,"ccy":980}`))

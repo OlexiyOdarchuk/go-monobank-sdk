@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,17 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slo
 	return a
 }}
 
+// markerForms are the markers as they are, escaped for a URL and in hex.
+var markerForms = sync.OnceValue(func() [][4]string {
+	var out [][4]string
+	for _, m := range markers {
+		inHex := hex.EncodeToString([]byte(m))
+		out = append(out, [4]string{m, url.QueryEscape(m), inHex, strings.ToUpper(inHex)})
+	}
+
+	return out
+})
+
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
 	unescaped, err := url.QueryUnescape(text)
@@ -153,11 +165,10 @@ func assertNoMarker(t *testing.T, where, text string) {
 		unescaped = text
 	}
 	// Plain loops: this runs some hundred thousand times.
-	for _, m := range markers {
-		hexMarker := hex.EncodeToString([]byte(m))
-		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) ||
-			strings.Contains(text, hexMarker) || strings.Contains(text, strings.ToUpper(hexMarker)) {
-			t.Errorf("%s holds %q: %s", where, m, text)
+	for _, m := range markerForms() {
+		if strings.Contains(text, m[0]) || strings.Contains(unescaped, m[0]) || strings.Contains(text, m[1]) ||
+			strings.Contains(text, m[2]) || strings.Contains(text, m[3]) {
+			t.Errorf("%s holds %q: %s", where, m[0], text)
 		}
 	}
 	// Each digit run of an amount, even in part, and parts of the others.

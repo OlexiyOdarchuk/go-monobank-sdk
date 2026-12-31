@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -355,8 +356,9 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 // is not known whether the change was made. [Client.UploadPayslips] and
 // [Client.SendPayslipsToMobile] also wrap it when the bank answered 200
 // with a body that cannot be read. Read the state back before repeating or
-// giving up on it.
-var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
+// giving up on it. [monobank.MayHaveBeenDone] is true for it, and for other
+// errors that leave the outcome open.
+var ErrOutcomeUnknown = notsent.OpenSentinel("business: an earlier attempt may have applied the request")
 
 // doDelete sends a DELETE of a single target, which is gone once any
 // attempt succeeds, so a 404 on a repeated attempt is success.

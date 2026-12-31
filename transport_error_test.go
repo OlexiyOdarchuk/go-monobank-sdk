@@ -103,7 +103,7 @@ func TestRedirect_locationThatCannotBeParsed(t *testing.T) {
 // The text of a failure of the transport is about as long as that of an
 // answer, and what it is can still be asked.
 func TestTransportError_textIsCut(t *testing.T) {
-	late := longTimeout(strings.Repeat("ї", 100_000))
+	late := longTimeout(strings.Repeat("ї", 10_000))
 	cert := &tls.CertificateVerificationError{Err: late}
 	for name, call := range apis {
 		for _, failure := range []error{late, cert} {

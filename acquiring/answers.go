@@ -20,6 +20,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -133,15 +134,16 @@ func beside(err error) object {
 	return o
 }
 
+// withNote adds note, which says that a write may have taken effect.
 func withNote(err error, note string) error {
 	if err == nil {
 		return nil
 	}
 
-	return &answerError{
+	return notsent.OpenError(&answerError{
 		text:   "acquiring: " + strings.TrimPrefix(err.Error(), "acquiring: ") + "; " + note,
 		causes: []error{err},
-	}
+	})
 }
 
 // errAnotherObject marks the error of an answer about something else than what

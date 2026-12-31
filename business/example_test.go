@@ -2,11 +2,13 @@ package business_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
@@ -32,19 +34,34 @@ func ExampleClient_PreparePayment() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	out, err := cli.PreparePayment(context.Background(), key,
-		&business.PaymentRequest{
-			SenderIBAN: "UA293220010000026000000000001",
-			Receiver: business.PaymentReceiver{
-				IBAN:   "UA293220010000026002700000001",
-				EDRPOU: "12345678",
-				Name:   `ТОВ "Контрагент"`,
-			},
-			Destination:       "оплата за послуги згідно рах. №42",
-			Amount:            100_000, // 1000.00 UAH in kopecks
-			Currency:          "980",
-			ExternalReference: "invoice-2026-001",
-		})
+	payment := &business.PaymentRequest{
+		SenderIBAN: "UA293220010000026000000000001",
+		Receiver: business.PaymentReceiver{
+			IBAN:   "UA293220010000026002700000001",
+			EDRPOU: "12345678",
+			Name:   `ТОВ "Контрагент"`,
+		},
+		Destination:       "оплата за послуги згідно рах. №42",
+		Amount:            100_000, // 1000.00 UAH in kopecks
+		Currency:          "980",
+		ExternalReference: "invoice-2026-001",
+	}
+	out, err := cli.PreparePayment(context.Background(), key, payment)
+	if monobank.MayHaveBeenDone(err) {
+		// Look for the payment first. If it was not found, repeat with the
+		// same key: that makes no second payment.
+		found, lookErr := cli.PaymentStateByReference(context.Background(), payment.ExternalReference)
+		if lookErr == nil {
+			fmt.Println("the payment exists:", found.ID, found.State)
+
+			return
+		}
+		// The first error stays: a refusal of the repeat does not close it.
+		first := err
+		if out, err = cli.PreparePayment(context.Background(), key, payment); err != nil {
+			err = errors.Join(first, err)
+		}
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -79,6 +79,9 @@ var noRequests = map[string]string{
 // request in one function, or a path chosen by an argument, that none of
 // the calls takes: give calls the arguments.
 func TestEveryRequestIsInTheTable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("calls every method once and reads the sources")
+	}
 	csr := certificateRequest(t)
 	var log requestLog
 	synctest.Test(t, func(t *testing.T) { log = callEverything(t, csr) })

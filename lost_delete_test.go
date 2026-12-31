@@ -28,6 +28,7 @@ import (
 // request that got no answer (#587, decision of 2026-12-31): that attempt may
 // have been carried out.
 func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
+	t.Parallel()
 	const (
 		id   = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 		lost = 0  // the server got the request and dropped the connection
@@ -77,6 +78,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 			"such a one after a lost one": {[]int{lost, cut}, 2, m.status == 204, false},
 		} {
 			t.Run(name+"/"+why, func(t *testing.T) {
+				t.Parallel()             // most of the time is the timeouts
 				var deletes atomic.Int32 // a handler can outlive its dropped connection
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					_, _ = io.Copy(io.Discard, r.Body)
@@ -107,7 +109,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 				}))
 				h := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
 				if tc.answers[0] == hang {
-					h.Timeout = 200 * time.Millisecond
+					h.Timeout = 500 * time.Millisecond
 				}
 				err := m.call(t.Context(), monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(h), monobank.WithRetry(3, 1, 1))
 				h.CloseIdleConnections()
@@ -126,6 +128,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 				}
 				if tc.unknown {
 					assert.ErrorIs(t, err, unknown)
+					assert.True(t, monobank.MayHaveBeenDone(err))
 				} else {
 					assert.NotErrorIs(t, err, unknown)
 				}
@@ -230,6 +233,7 @@ func TestDeletes_refusedConnectionAfterA502(t *testing.T) {
 			said += strings.Count(err.Error(), note)
 		}
 		assert.Equal(t, 1, said, "%s: %v", name, err)
+		assert.True(t, monobank.MayHaveBeenDone(err), name)
 	}
 }
 

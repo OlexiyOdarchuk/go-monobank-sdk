@@ -379,6 +379,7 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 			got, err := c.CreatePayment(t.Context(), paymentRequest())
 			assert.Nil(t, got)
 			require.ErrorContains(t, err, unknown)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			if tc.want != nil {
 				assert.ErrorIs(t, err, tc.want)
 			}
@@ -390,6 +391,7 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 	_, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), unknown)
+	assert.False(t, monobank.MayHaveBeenDone(err))
 }
 
 // The wire strings are copied from the spec's enums.

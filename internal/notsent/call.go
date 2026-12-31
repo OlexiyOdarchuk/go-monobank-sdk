@@ -10,8 +10,12 @@ import (
 )
 
 // Call collects, over the attempts of one call, whether any of them may have
-// reached the server. It is for one goroutine.
-type Call struct{ sent bool }
+// reached the server, and whether the call may have been done. It is for one
+// goroutine.
+type Call struct {
+	sent bool
+	open bool // see [Call.LeaveOpen]
+}
 
 // Attempted records an attempt that was given to the transport. unconnected is
 // what [Connection.None] said of it.
@@ -38,27 +42,27 @@ func (c *Call) Do(h *http.Client, req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// End returns err, the error the call ends with, so that [IsNotSent] answers
-// for this call. An error that an authorizer, a limiter or a transport took
+// End returns err, the error the call ends with, so that [IsNotSent] and
+// [IsOpen] answer for this call. An error that an authorizer, a limiter or a transport took
 // from a call of its own may have an answer inside, which is about that call.
 func (c *Call) End(err error) error {
-	if err == nil || c.sent && !IsNotSent(err) {
+	if err == nil || c.sent && !IsNotSent(err) && IsOpen(err) == c.open {
 		return err
 	}
 	// The error of a transport stays a *url.Error, which a caller may expect
 	// at the top.
 	if u, ok := err.(*url.Error); ok && u != nil { //nolint:errorlint // only the top-level one
 		marked := *u
-		marked.Err = mark(u.Err, c.sent)
+		marked.Err = c.mark(u.Err)
 
 		return &marked
 	}
 
-	return mark(err, c.sent)
+	return c.mark(err)
 }
 
-func mark(err error, sent bool) error {
-	o := outcome{error: err, sent: sent}
+func (c *Call) mark(err error) error {
+	o := outcome{error: err, call: *c}
 	if n, ok := err.(net.Error); ok { //nolint:errorlint // what a type assertion saw before, it still does
 		return &netOutcome{outcome: o, net: n}
 	}
@@ -66,15 +70,22 @@ func mark(err error, sent bool) error {
 	return &o
 }
 
-// outcome is an error with the answer to whether its call was sent.
+// answered is an error that has the answers for its call.
+type answered interface {
+	reachedAny() bool
+	leftOpen() bool
+}
+
+// outcome is an error with what is known of its call.
 type outcome struct {
 	error
 
-	sent bool
+	call Call
 }
 
 func (o *outcome) Unwrap() error    { return o.error }
-func (o *outcome) reachedAny() bool { return o.sent }
+func (o *outcome) reachedAny() bool { return o.call.sent }
+func (o *outcome) leftOpen() bool   { return o.call.open }
 
 // netOutcome is the outcome of a [net.Error]: a [*url.Error] asks the error
 // in it, and none further inside, whether it is a timeout.
@@ -92,7 +103,7 @@ func (o *netOutcome) Temporary() bool { return o.net.Temporary() } //nolint:stat
 // other error may be of a request that was sent.
 func IsNotSent(err error) bool {
 	for ; err != nil; err = errors.Unwrap(err) {
-		if o, ok := err.(interface{ reachedAny() bool }); ok { //nolint:errorlint // each level is looked at
+		if o, ok := err.(answered); ok { //nolint:errorlint // each level is looked at
 			return !o.reachedAny()
 		}
 	}

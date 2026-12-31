@@ -82,6 +82,7 @@ func TestResponseWithoutIDIsAnError(t *testing.T) {
 				} else {
 					assert.EqualError(t, err, "business: the response has no id; "+
 						"the operation may have been done: repeat it only with the same Idempotency-Key")
+					assert.True(t, monobank.MayHaveBeenDone(err))
 				}
 				assert.False(t, got, "no result comes with the error")
 				var apiErr *monobank.APIError
