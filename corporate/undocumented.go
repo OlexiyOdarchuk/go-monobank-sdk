@@ -1,7 +1,6 @@
 package corporate
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -88,24 +88,24 @@ func (*lenientTime) ReadsAs() reflect.Type { return reflect.TypeFor[time.Time]()
 
 // look looks at a verified body for undocumented API behaviour. The
 // application gets every body as it came, so nothing else here reads a
-// statement event with the SDK's types. A body without a type has no model.
+// statement event with the SDK's types. A body without one type has no model.
 func (h *BankRequestHandler) look(r *http.Request, body []byte) *undoc.Sighting {
 	if undoc.Stopped() {
 		return nil
 	}
-	var event struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(body, &event) != nil {
+	// The key as it is written, and once: encoding/json takes "Type" too.
+	root, _ := eventjson.Read(body)
+	kind, ok := eventjson.Once(root, "type").(string)
+	if !ok {
 		return nil
 	}
 	d := undoc.Delivery{
 		Where: undoc.WebhookStatement, Via: undocopt.Via(h.opts.Keys), Models: eventModels(),
 		Header: r.Header, Model: reflect.TypeFor[webhook.Response](), Body: body,
 	}
-	if event.Type == statementItemType {
+	if kind == statementItemType {
 		return d.Raw()
 	}
 
-	return d.UnknownType(event.Type, undoc.PassedRawToOnRequest)
+	return d.UnknownType(kind, undoc.PassedRawToOnRequest)
 }

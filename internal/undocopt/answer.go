@@ -67,7 +67,7 @@ func (a *Answer) Set(r Response) { *a = Answer{Response: r} }
 // A body that breaks off is no behaviour of the API and is passed over. Do not
 // call it for an empty one.
 func (a *Answer) Decoded(v any, body []byte, err error) {
-	if brokeOff(err) {
+	if brokeOff(err) && !json.Valid(body) {
 		return
 	}
 	a.model, a.body = reflect.TypeOf(v), body

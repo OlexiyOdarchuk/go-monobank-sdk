@@ -2,6 +2,7 @@ package undoc_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -408,10 +410,11 @@ func capture(t *testing.T) *[]*undoc.Report {
 func TestClientCalls_LastAttempt(t *testing.T) {
 	const unknown = `{"clientId":"a","accounts":[{"id":"b","type":"zz","currencyCode":980}]}`
 	for name, tc := range map[string]struct {
-		bodies []string // "" is a 500, which the spec does not list
+		bodies []string // "" is a 500, which is tried again
 		want   []string
 	}{
-		"fails to the end":   {[]string{"", "", ""}, []string{`"kind":"unexpected-status"`, `"attempt":3`}},
+		"fails to the end":   {[]string{"", "", ""}, nil},
+		"then a new status":  {[]string{"", "", "418"}, []string{`"kind":"unexpected-status"`, `"attempt":3`}},
 		"then a new value":   {[]string{"", unknown}, []string{`"kind":"unknown-value"`, `"attempt":2`}},
 		"then a good answer": {[]string{"", "", `{"clientId":"a"}`}, nil},
 	} {
@@ -422,11 +425,15 @@ func TestClientCalls_LastAttempt(t *testing.T) {
 				c := personal.New("t", monobank.WithLogger(slog.New(slog.DiscardHandler)),
 					monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
 						body := tc.bodies[sent]
-						if sent++; body == "" {
+						sent++
+						switch body {
+						case "":
 							return http.StatusInternalServerError, `{"x":1}`
+						case "418":
+							return http.StatusTeapot, `{"x":1}`
+						default:
+							return http.StatusOK, body
 						}
-
-						return http.StatusOK, body
 					})}),
 					monobank.WithResponseHook(func(*http.Response, error) {
 						answered++
@@ -475,4 +482,80 @@ func TestClientCalls_AtOnce(t *testing.T) {
 		"unexpected-status POST /personal/payment/status": true,
 	}, kinds)
 	assert.Len(t, *got, 2)
+}
+
+// FuzzClientCall gives the calls of a client any answer. They end as without
+// reports, and what is said of the answer has only the words of the SDK.
+func FuzzClientCall(f *testing.F) {
+	calls := []func(context.Context, *personal.Client) (any, error){
+		func(ctx context.Context, c *personal.Client) (any, error) { return c.ClientInfo(ctx) },
+		func(ctx context.Context, c *personal.Client) (any, error) { return c.PaymentStatus(ctx, callID) },
+		func(ctx context.Context, c *personal.Client) (any, error) {
+			return c.Transactions(ctx, callID, time.Unix(1, 0), time.Unix(2, 0))
+		},
+	}
+	for i, body := range []string{clientInfoJSON, paymentJSON, statementJSON} {
+		f.Add(uint8(i), uint16(http.StatusOK), enumValue.ReplaceAllString(body, "newKind"))
+		f.Add(uint8(i), uint16(http.StatusTeapot), body)
+		f.Add(uint8(i), uint16(http.StatusOK), body[1:])
+	}
+	f.Add(uint8(0), uint16(http.StatusOK), `{"clientId":7,"x":"IvanPetrenko"}`)
+
+	vocab, words := undoc.SharedVocab(), undoc.Vocabulary()
+	f.Fuzz(func(t *testing.T, call uint8, status uint16, body string) {
+		reports := capture(t)
+		status = 200 + status%400
+		do := func(reporting bool) (any, string) {
+			installed := undocopt.Of
+			defer func() { undocopt.Of = installed }()
+			if !reporting {
+				undocopt.Of = func(any) *func() *undocopt.Package { return new(func() *undocopt.Package) }
+			}
+			c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(slog.DiscardHandler)),
+				monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
+					return int(status), body
+				})}))
+			got, err := calls[int(call)%len(calls)](t.Context(), c)
+
+			return got, fmt.Sprint(err)
+		}
+		want, wantErr := do(false)
+		if len(*reports) > 0 {
+			t.Fatal("a client without reports made one")
+		}
+		got, gotErr := do(true)
+		if !reflect.DeepEqual(got, want) || gotErr != wantErr {
+			t.Fatalf("with reports %v, %s; without %v, %s", got, gotErr, want, wantErr)
+		}
+		if len(*reports) > 1 {
+			t.Fatalf("%d reports", len(*reports))
+		}
+		for _, r := range *reports {
+			var parts map[string]json.RawMessage
+			if err := json.Unmarshal(r.JSON(), &parts); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"sdk", "platform", "date"} {
+				delete(parts, name)
+			}
+			rest, _ := json.Marshal(parts)
+			if bad := strangers(t, rest, func(s string, _ bool) bool {
+				_, isType := undoc.ParseTypes(s)
+
+				return isType || slices.Contains(words, s) || vocab.HasWhere(s) || pathInVocab(s, vocab)
+			}); len(bad) > 0 {
+				t.Fatalf("the report has %q: %s", bad, rest)
+			}
+		}
+	})
+}
+
+func pathInVocab(path string, vocab undoc.Vocab) bool {
+	for name := range strings.SplitSeq(strings.ReplaceAll(path, "[]", ""), ".") {
+		if name != "" && name != "?" && !vocab.HasName(name) {
+			return false
+		}
+	}
+
+	return true
 }

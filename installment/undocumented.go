@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
@@ -46,7 +47,8 @@ func (c *Client) changed() (opts undoc.Options) {
 	if c.allowInsecureBaseURL {
 		opts |= undoc.OptInsecureBaseURL
 	}
-	if err != nil || c.h == nil || c.h.Transport != def.h.Transport || c.h.Timeout != def.h.Timeout || c.h.Jar != def.h.Jar {
+	if err != nil || c.h == nil || c.h.Transport != def.h.Transport || transport.Replaced() ||
+		c.h.Timeout != def.h.Timeout || c.h.Jar != def.h.Jar {
 		opts |= undoc.OptHTTPClient
 	}
 

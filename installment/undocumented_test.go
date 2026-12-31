@@ -89,6 +89,12 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 		d := h.delivered(cbRequest(context.Background(), "", ""), nil)
 		assert.Equal(t, undoc.Via{Options: tt.want, KeysFromBank: true}, d.Via, name)
 	}
+
+	was := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = was })
+	http.DefaultTransport = was.(*http.Transport).Clone()
+	h := &CallbackHandler{opts: CallbackHandlerOptions{Client: cbClient(t)}}
+	assert.Equal(t, undoc.OptHTTPClient, h.delivered(cbRequest(context.Background(), "", ""), nil).Via.Options)
 }
 
 func TestCallbackModels_Described(t *testing.T) {

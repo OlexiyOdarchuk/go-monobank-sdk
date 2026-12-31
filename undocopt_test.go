@@ -42,4 +42,10 @@ func TestUndocopt_Changed(t *testing.T) {
 		assert.Equal(t, tt.want, undocopt.Changed(&c, "https://api.monobank.ua"), name)
 	}
 	assert.Equal(t, undoc.OptBaseURL|undoc.OptHTTPClient, undocopt.Changed(&Client{}, "https://api.monobank.ua"))
+
+	was := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = was })
+	http.DefaultTransport = anyRoundTripper{}
+	c := New()
+	assert.Equal(t, undoc.OptHTTPClient, undocopt.Changed(&c, "https://api.monobank.ua"))
 }
