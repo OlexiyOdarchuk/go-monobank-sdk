@@ -43,6 +43,7 @@ internal/repeated      a 4xx on a repeated delete: gone, or unknown         root
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
+internal/relaycode     the error codes of relay/1, which reports pass over  -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
 internal/reqtext       JSON of a request; refuses text that is not UTF-8     -
@@ -1717,6 +1718,10 @@ JSON type that came, and a statement row that was left out as an answer that doe
 A missing field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
 sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
 answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
+An error status whose body has one of the codes of `relay/1` as its `errCode` (`internal/relaycode`; a
+test in `webhook/relay` compares the list with the code and its documentation) is passed over when the
+application set the base URL of the client: it comes from a relay, which documents it (decision of
+2026-12-31).
 Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be
 used, the package passes it over itself. No report changes the result of a call, its error, its
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in

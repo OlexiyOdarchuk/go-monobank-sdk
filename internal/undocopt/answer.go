@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relaycode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
@@ -225,14 +226,17 @@ func (a *Answer) Done() {
 func (a *Answer) Drop() { a.good = false }
 
 // Refused reports an answer with a status the call did not expect, when the
-// API does not document it. known says that body is an error of the API.
+// API does not document it. known says that body is an error of the API. An
+// error of a webhook relay is documented, so it is passed over when the
+// application gave the client its base URL.
 func (a *Answer) Refused(body []byte, known bool) {
 	a.body = body
 	a.look(func(pkg *Package) {
 		if pkg.KnownError != nil {
 			known = pkg.KnownError(body)
 		}
-		if e := undoc.EndpointOf(pkg.Client, a.Method, a.Path); e.Unexpected(a.Status, known, body) {
+		if e := undoc.EndpointOf(pkg.Client, a.Method, a.Path); e.Unexpected(a.Status, known, body) &&
+			!(relaycode.Error(body) && a.Parts(pkg).Options&undoc.OptBaseURL != 0) {
 			a.answer(pkg, undoc.ReturnedAPIError).Status(e, known)
 		}
 	})
