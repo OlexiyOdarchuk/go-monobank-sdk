@@ -130,6 +130,16 @@ func (s *Set) add(key string) {
 	s.pushFront(e)
 }
 
+// Remove takes key out of the set. Claims stay.
+func (s *Set) Remove(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.index[key]; ok {
+		s.unlink(e)
+		delete(s.index, key)
+	}
+}
+
 func (s *Set) forgetLast() {
 	e := s.tail
 	s.unlink(e)

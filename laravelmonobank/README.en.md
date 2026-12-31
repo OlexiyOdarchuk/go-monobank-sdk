@@ -163,8 +163,9 @@ time, so read the state with `OrderState` before acting. The spec does not say w
 the bank sends a callback again after an error: poll `OrderState` for an order whose
 callback did not arrive or failed.
 
-In an acquiring event, match `invoiceId` against the invoices the application created,
-and check that the amount and currency are the ones of that invoice.
+In an acquiring event, compare `invoiceId` with the one your `CreateInvoice` returned,
+and check that the amount and currency are the ones of that invoice. An equal `reference`
+is not enough.
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
 and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 100,000 keys

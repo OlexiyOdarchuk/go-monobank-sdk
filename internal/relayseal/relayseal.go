@@ -11,7 +11,9 @@
 package relayseal
 
 // Seal is the parameter of webhook.Relay's Sealed method.
-type Seal struct{}
+//
+// The blank field keeps a plain struct{}{} of another module from being one.
+type Seal struct{ _ [0]int }
 
 // BodyChecker is a relay whose options depend on the largest body the
 // webhook handler lets through. It is apart from webhook.Relay, whose

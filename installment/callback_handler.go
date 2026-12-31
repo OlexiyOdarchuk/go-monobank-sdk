@@ -250,11 +250,14 @@ type CallbackHandlerOptions struct {
 // частинами: mount it at the URL you give as result_callback
 // ([CreateOrderRequest.ResultCallback], [CreateQRCartRequest.ResultCallback]).
 //
-// For a POST it reads the body, checks the signature header with
+// For a POST it checks that the signature header has the form of a
+// signature, reads the body, checks the signature with
 // [Client.VerifyCallback], parses the body with [ParseCallback] and
 // passes it to [CallbackHandlerOptions.OnEvent]:
 //
-//   - no signature header, or a bad signature → 401;
+//   - no signature header, or one that is not base64 of 32 bytes → 401
+//     before the body is read, which closes the connection;
+//   - a bad signature → 401;
 //   - body over the limit → 413, at once when Content-Length says so;
 //   - body that did not arrive whole within
 //     [CallbackHandlerOptions.BodyTimeout] → 408;
@@ -422,6 +425,22 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
+	// What no secret could have made is refused before the body is read.
+	sign := r.Header.Get(HeaderSignature)
+	if sign == "" {
+		h.reportError(fmt.Errorf("installment: rejected callback: %w: the %s header is missing",
+			ErrCallbackBadLength, HeaderSignature))
+		http.Error(w, "missing signature", http.StatusUnauthorized)
+
+		return
+	}
+	if serr := checkSignatureForm(sign); serr != nil {
+		h.reportError(fmt.Errorf("installment: rejected callback: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+
+		return
+	}
+
 	body, err := reader.Read(h.maxBody)
 	if err != nil {
 		h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
@@ -434,14 +453,6 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
-	sign := r.Header.Get(HeaderSignature)
-	if sign == "" {
-		h.reportError(fmt.Errorf("installment: rejected callback: %w: the %s header is missing",
-			ErrCallbackBadLength, HeaderSignature))
-		http.Error(w, "missing signature", http.StatusUnauthorized)
-
-		return
-	}
 	if verr := h.opts.Client.VerifyCallback(body, sign); verr != nil {
 		h.reportError(fmt.Errorf("installment: rejected callback: %w", verr))
 		http.Error(w, "bad signature", http.StatusUnauthorized)

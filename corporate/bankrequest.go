@@ -363,10 +363,12 @@ var (
 // or X-Sign, and this handler answers a request without X-Sign with 401.
 // Serve the callback with [SignatureCallbackHandler] on a path of its own.
 //
-// For a POST it reads the body, checks it with [VerifyBankSignature]
-// and passes it to [BankRequestOptions.OnRequest]:
+// For a POST it checks the form of the headers, reads the body, checks it
+// with [VerifyBankSignature] and passes it to [BankRequestOptions.OnRequest]:
 //
-//   - no X-Sign or X-Key-Id, or a bad signature → 401;
+//   - no X-Sign or X-Key-Id, or an X-Sign that is not base64 of 64 bytes →
+//     401 before the body is read, which closes the connection;
+//   - a bad signature → 401;
 //   - the key cannot be loaded → 503;
 //   - X-Key-Id differs from the cached key and the key cannot be
 //     fetched again yet → 503, so the bank retries later;
@@ -391,9 +393,14 @@ var (
 // gives the event up; the spec says the corporate webhook is not switched
 // off, so read what was missed from the statement.
 //
-// A POST with an empty body gets 200 without a signature check and
+// A POST with an empty body gets 200 whatever its headers are and
 // without OnRequest: the spec says the bank sends such a request when
-// the webhook is set, and does not say it is signed. Other methods get
+// the webhook is set, and does not say it is signed. If the headers are
+// missing or malformed, the handler waits for a body without a
+// Content-Length, to tell an empty one from another: up to 1 s, or less under a
+// shorter [BankRequestOptions.BodyTimeout] or server ReadTimeout. Behind a
+// ResponseWriter without SetReadDeadline and Unwrap only the server's
+// ReadTimeout limits this wait. Other methods get
 // 405 with Allow.
 //
 // [NewBankRequestHandler] does no network I/O; call
@@ -686,13 +693,25 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 		return
 	}
 
-	body, ok := h.readBody(w, reader)
-	if !ok {
+	// A request that no key can verify is refused for its headers, before
+	// its body is read and a key is fetched.
+	herr := checkBankHeaders(r.Header)
+	if herr != nil && !reader.Empty() {
+		h.reportError(fmt.Errorf("corporate: rejected bank request: %w", herr))
+		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+
 		return
 	}
+	var body []byte
+	if herr == nil {
+		var ok bool
+		if body, ok = h.readBody(w, reader); !ok {
+			return
+		}
+	}
 	if len(body) == 0 {
-		// The test request sent when the webhook is set. Nothing in it
-		// is trusted or delivered.
+		// The test request sent when the webhook is set, whatever its
+		// headers are. Nothing in it is trusted or delivered.
 		w.WriteHeader(http.StatusOK)
 
 		return
@@ -860,24 +879,26 @@ func (h *BankRequestHandler) readBody(w http.ResponseWriter, reader *bodyread.Bo
 	return nil, false
 }
 
+// checkBankHeaders refuses headers that no key can verify: no X-Sign or
+// X-Key-Id, or an X-Sign that is not a signature.
+func checkBankHeaders(header http.Header) error {
+	sign := header.Get("X-Sign")
+	if sign == "" {
+		return ErrBankSignatureMissing
+	}
+	if header.Get("X-Key-Id") == "" {
+		return fmt.Errorf("%w: X-Key-Id is missing", ErrBankKeyIDMismatch)
+	}
+	_, err := decodeBankSignature(sign)
+
+	return err
+}
+
 // verify checks the signature of body with the bank key, fetching the
 // key again when X-Key-Id names another one. On failure it returns the
 // status to answer with and the error to report.
 func (h *BankRequestHandler) verify(r *http.Request, mark uint64, arrived time.Time, body []byte) (int, error) {
-	// An unsigned request can never verify; refuse it before it can
-	// cause a key fetch.
 	sign, keyID := r.Header.Get("X-Sign"), r.Header.Get("X-Key-Id")
-	if sign == "" {
-		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", ErrBankSignatureMissing)
-	}
-	if keyID == "" {
-		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w: X-Key-Id is missing", ErrBankKeyIDMismatch)
-	}
-	// The same for one that no key can verify.
-	if _, err := decodeBankSignature(sign); err != nil {
-		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", err)
-	}
-
 	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("corporate: load ServerKey: %w", err)

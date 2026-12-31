@@ -76,7 +76,7 @@ type WebhookHandlerOptions struct {
 	// each one for its whole expires_in, also after a newer one was issued.
 	// With [TokenHandler] serving that endpoint, set its method
 	// [TokenHandler.Tokens] here. The function is called for every delivery
-	// that carries a bearer token; keep your own one fast.
+	// that carries a bearer token and well-formed X-Bank-* headers; keep your own one fast.
 	//
 	// Its context is the request's, limited to 3 s. An error, or a list
 	// without a non-empty token, is answered 503 and the bank delivers the
@@ -260,16 +260,19 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 //   - the method is POST → 405;
 //   - one Authorization header with a bearer token → 401;
+//   - one well-formed X-Bank-Signature-Version → 401;
+//   - the other X-Bank-* headers are there once and well formed, unless the
+//     version is one this SDK does not know → 401;
 //   - Tokens returned at least one token → 503;
 //   - the bearer token is one of them → 401;
-//   - X-Bank-Signature-Version is one this SDK knows → 503, or 401 when it
-//     is missing or malformed;
-//   - the other X-Bank-* headers are there once and well formed → 401;
+//   - the signature version is one this SDK knows → 503;
 //   - the body is within MaxBodyBytes → 413, and arrived whole → 408;
 //   - the signature matches one of SigningSecrets → 401;
 //   - X-Bank-Timestamp is within 300 s of this server's clock → 503. The
 //     specification recommends this window. Keep the clock synchronised:
 //     while it is off, no event gets through.
+//
+// An answer given before the body is read closes the connection.
 //
 // A verified event is then given to OnEvent, or to OnUnparsed when the SDK
 // cannot read it, unless the deduper knows it: 200 when it was processed now
@@ -575,7 +578,8 @@ func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webh
 }
 
 // accept verifies a delivery and reads it, as an event or as an
-// UnparsedWebhook. The cheap checks come before the body is buffered. The
+// UnparsedWebhook. The form of the headers comes first: it needs neither the
+// application's Tokens nor the body, which is buffered last. The
 // time comes after the signature: its 503 asks the bank to repeat, which
 // only makes sense for a genuine delivery.
 func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (
@@ -584,6 +588,12 @@ func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (
 	bearer, err := webhookBearer(r.Header)
 	if err != nil {
 		return nil, nil, nil, webhookRefused(err)
+	}
+	headers, headersErr := parseWebhookHeaders(r.Header)
+	// The 503 for an unknown version asks the bank to repeat the delivery, so
+	// it waits for the token.
+	if headersErr != nil && !errors.Is(headersErr, ErrWebhookVersion) {
+		return nil, nil, nil, webhookRefused(headersErr)
 	}
 	inForce, problem := rc.tokensInForce(r.Context())
 	if problem != nil {
@@ -595,9 +605,8 @@ func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (
 	if text := webhookContentTypeProblem(r.Header); text != "" {
 		rc.report(errors.New("business: unusual webhook delivery, not refused for it: " + text))
 	}
-	headers, err := parseWebhookHeaders(r.Header)
-	if err != nil {
-		return nil, nil, nil, webhookRefused(err)
+	if headersErr != nil {
+		return nil, nil, nil, webhookRefused(headersErr)
 	}
 	body, problem = rc.readWebhookBody(reader)
 	if problem != nil {
