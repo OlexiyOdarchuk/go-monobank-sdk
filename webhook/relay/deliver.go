@@ -27,6 +27,9 @@ const (
 	// maxQueued is how many deliveries wait for one target; past it the
 	// oldest is dropped.
 	maxQueued = 1024
+	// lostToRemove is how many events a target registered over HTTP has to
+	// lose, besides failing for APIOptions.FailureTTL, to be removed.
+	lostToRemove = 3
 	// answerLimit is how much of a target's answer is read and dropped.
 	answerLimit = 4 << 10
 )
@@ -104,9 +107,12 @@ type target struct {
 	refused      map[string]int
 	refusedSince time.Time
 	// lastSuccess is when a delivery last succeeded, and failingSince when
-	// the first one after it failed; zero for never.
+	// the first one after it failed; zero for never. lost counts the events
+	// given up since then, each once, whatever its attempts. It is in memory
+	// only: the state file does not have it.
 	lastSuccess  time.Time
 	failingSince time.Time
+	lost         int
 	// running is whether the target's worker goroutine is alive.
 	running bool
 	// wake tells the worker that something changed: a new job, an
@@ -403,8 +409,12 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	// An attempt that Shutdown cancelled says nothing about the target.
 	says := o.kind == delivered || r.ctx.Err() == nil
 	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
-	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())
 	again := o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil
+	// Nobody asks for the count once Shutdown has cancelled the attempts.
+	if !again && o.kind != delivered {
+		t.lost++
+	}
+	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())
 	switch {
 	case o.kind == delivered:
 		t.delivered++
@@ -441,7 +451,7 @@ func (t *target) noteHealth(ok bool, now time.Time) bool {
 	was := t.failingSince.IsZero()
 	switch {
 	case ok:
-		t.lastSuccess, t.failingSince = now, time.Time{}
+		t.lastSuccess, t.failingSince, t.lost = now, time.Time{}, 0
 	case was:
 		t.failingSince = now
 	}
@@ -449,10 +459,11 @@ func (t *target) noteHealth(ok bool, now time.Time) bool {
 	return t.failingSince.IsZero() != was
 }
 
-// failingLongerThan reports whether every attempt of the last d failed.
-// t.mu is held.
+// failingLongerThan reports whether every attempt of the last d failed, and
+// lostToRemove events were given up meanwhile: a target that gets few events
+// is not judged by one or two of them. t.mu is held.
 func (t *target) failingLongerThan(d time.Duration, now time.Time) bool {
-	return !t.failingSince.IsZero() && now.Sub(t.failingSince) > d
+	return !t.failingSince.IsZero() && now.Sub(t.failingSince) > d && t.lost >= lostToRemove
 }
 
 func (t *target) failedFor(d time.Duration, now time.Time) bool {

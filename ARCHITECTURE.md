@@ -1083,8 +1083,7 @@ bank delivers the event again. `Forward` marks those two errors with `relayseal.
 which the handler finds with `errors.As`; the type is internal, so the public API did not
 grow for it, and the store's error and the context error stay reachable through
 `errors.Is`. A signed body `Parse` refuses is given to `Forward` too
-and then to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
-account rule) until 3 s after the delivery arrived at most, checks its own record of
+and then to `OnUnparsed`. `Forward` never waits for a target: it asks the account rule (below), checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
 monobank support (December 2026) said a transaction id is unique across the client's
 accounts, so the id alone identifies a transaction, and the account stays in the key
@@ -1102,6 +1101,19 @@ again. Only the lock of the event's record key is held then, which nothing but a
 event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
 it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
 after a failed `OnEvent`, is not queued again.
+
+The account rule (`accounts.go`) keeps the owner's ids from client-info, and the last 1024
+ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held
+for a look or a change only. An account in either set is answered at once, whatever the
+context or the time and also while a read is in progress. For another account the event
+waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
+read starts with less than 500 ms of that left, because it would most likely fail and would
+use up the one read a minute. What a read lists is added to the known ids: an id never
+changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
+one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
+one of an account known to be someone else's is silent. While the relay is stopping, the
+former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
+owner's clientId from the same place, under the same limit.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -1167,7 +1179,9 @@ them: IPv4 outside
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
-on every connection. The table of answers and error codes is in the package
+on every connection. It checks all addresses of the host before it dials any, then tries
+them in the resolver's order, the next one when one fails or has not answered for 300 ms
+(`targetDialer.race`); the first connection wins, and the whole takes 5 s at most. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
 string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
 characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
@@ -1232,7 +1246,12 @@ key's scope and the target's filter; that is asked again before each attempt, so
 after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
-`AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
+`AllowPrivateTargets` relaxes. Such a target is removed when it has had no success for
+`FailureTTL` and at least three events were given up for it since it began to fail
+(`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
+The count is in memory only; the state file has the time. An event counts when it is given
+up, not at a failed attempt, so a short outage after a quiet day does not remove a target
+whose retries would succeed. Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
@@ -1341,7 +1360,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at eight `go` statements.
+The SDK starts goroutines in four packages, at nine `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1367,6 +1386,9 @@ The SDK starts goroutines in four packages, at eight `go` statements.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
   target. Each makes one POST with a 5 s timeout and exits after recording delivery,
   requeueing the job or reporting a drop.
+- `targetDialer.race`, while a target registered over HTTP or adopted is being connected to,
+  starts one goroutine per address tried. It returns only when all have ended: the first
+  connection made cancels the others, and one made all the same is closed.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
