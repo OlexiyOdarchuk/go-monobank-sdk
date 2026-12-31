@@ -1,6 +1,8 @@
 package undoc
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -79,7 +81,7 @@ func (rep *Report) Reason() string {
 		if rep.value == unknownSeg || rep.value == "" {
 			b.WriteString("a value")
 		} else {
-			b.WriteString(`"` + rep.value + `"`)
+			b.WriteString(rep.quoted())
 		}
 		b.WriteString(", which the SDK does not know")
 	case Unparsed:
@@ -119,6 +121,10 @@ func (rep *Report) Reason() string {
 
 	return b.String()
 }
+
+// quoted is the value in quotes. Only letters, digits and underscores get
+// here, or "?", so they are the same as JSON's.
+func (rep *Report) quoted() string { return fmt.Sprintf("%q", rep.value) }
 
 // IssueURL is a link that opens the issue form with the report's fields
 // filled in: the title, the SDK, the platform, the kind, the where, the
@@ -169,7 +175,11 @@ func (rep *Report) linkShape(respDepth, reqDepth int) string {
 	}
 	b.WriteString(`  "response": ` + string(marshal(w.Response)) + ",\n")
 	b.WriteString(`  "expected": ` + string(marshal(w.Expected)) + ",\n")
-	b.WriteString(`  "got": ` + string(marshal(linkGot{Type: w.Got.Type, Value: rep.value})) + "\n}")
+	got := linkGot{Type: w.Got.Type}
+	if rep.value != "" {
+		got.Value = json.RawMessage(rep.quoted())
+	}
+	b.WriteString(`  "got": ` + string(marshal(got)) + "\n}")
 
 	return b.String()
 }

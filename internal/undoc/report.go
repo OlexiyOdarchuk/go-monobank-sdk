@@ -554,8 +554,8 @@ type wireGot struct {
 // linkGot is the got part of the local link: the value itself, when it
 // is a plain word, in place of its class and length.
 type linkGot struct {
-	Type  string `json:"type,omitempty"`
-	Value string `json:"value,omitempty"`
+	Type  string          `json:"type,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
 }
 
 func (rep *Report) wire(respDepth, reqDepth int) wireReport {
