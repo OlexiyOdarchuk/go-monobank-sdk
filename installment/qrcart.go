@@ -2,9 +2,9 @@ package installment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -78,18 +78,24 @@ type QRCartIdentifierResponse struct {
 //     largest int32 ([ErrInvalidProductCount]), or a Sum below 0.01
 //     UAH ([ErrBelowMinimum]).
 //
+// An answer with an errCode is an error. If it has the id too, the result comes
+// with the error: something may have been created.
+//
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
 	if err := checkQRCart(in); err != nil {
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
-	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
+		if hasErrCode(err) && !isBlank(out.ID) {
+			return &out, mayBeDone(err)
+		}
+
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.ID) {
-		return nil, mayBeDone(incomplete(ctx, "no id"))
+		return nil, mayBeDone(fmt.Errorf("%w: no id", ErrIncompleteResponse))
 	}
 
 	return &out, nil

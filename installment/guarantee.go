@@ -3,8 +3,6 @@ package installment
 import (
 	"context"
 	"net/http"
-
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 )
 
 // GuaranteeLetterPDF returns the guarantee letter for an order, as the
@@ -66,7 +64,6 @@ func (c *Client) GuaranteeLetterData(ctx context.Context, in *OrderDataRequest) 
 		return nil, err
 	}
 	var out OrderData
-	ctx = errcode.WithoutRequiredField(ctx)
 	if err := c.doJSON(ctx, "/api/order/data/for/guarantee/letter", letterBody(in), asLetter(&out), http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -87,7 +84,6 @@ func (c *Client) GuaranteeLetterDataV2(ctx context.Context, in *OrderDataRequest
 		return nil, err
 	}
 	var out OrderData
-	ctx = errcode.WithoutRequiredField(ctx)
 	if err := c.doJSON(ctx, "/api/v2/order/data/for/guarantee/letter", letterBody(in), asLetter(&out), http.StatusOK); err != nil {
 		return nil, err
 	}

@@ -49,6 +49,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -166,7 +167,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out bank.ClientInfo
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	// Here and not in bank.ClientInfo: the corporate API leaves clientId
@@ -245,7 +246,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 	}
 	req = req.WithContext(limitkey.With(ctx, "/personal/statement"))
 	var out statement.Page
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 
@@ -484,5 +485,13 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
+	return c.do(req, nil, http.StatusOK, http.StatusNoContent)
+}
+
+// do is [monobank.Client.Do] of this package: an errCode in the answer is an
+// error whatever stands beside it, see package errcode.
+func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	*req = *req.WithContext(errcode.Strict(req.Context()))
+
+	return c.c.Do(req, v, statuses...)
 }
