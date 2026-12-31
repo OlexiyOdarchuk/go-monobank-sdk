@@ -353,7 +353,7 @@ const unplacedEvery = time.Minute
 // built if so.
 func due(key answerKey, now time.Time) bool {
 	b, ok := recall(key)
-	if !ok && !room(now) || ok && within(b.built, now) {
+	if !ok && !room(now) || ok && within(b.built, now, unplacedEvery) {
 		return false
 	}
 	remember(key, behaviour{built: now})
@@ -370,17 +370,13 @@ func room(now time.Time) bool {
 	if len(st.behaviours) < maxSeen {
 		return true
 	}
-	if within(st.crowded, now) {
+	if within(st.crowded, now, unplacedEvery) {
 		return false
 	}
 	st.crowded = now
 
 	return true
 }
-
-// within reports whether now is less than [unplacedEvery] after last. A
-// clock that went back opens the limit again.
-func within(last, now time.Time) bool { return now.Sub(last) < unplacedEvery && !now.Before(last) }
 
 // built counts the reports built here, for the tests.
 var built atomic.Int64

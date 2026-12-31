@@ -73,7 +73,7 @@ func lookDue(key lookKey, now time.Time, take bool) bool {
 	mu.Lock()
 	defer mu.Unlock()
 	last, ok := st.looks[key]
-	if capturing == nil && ok && now.Sub(last) < looksEvery && !now.Before(last) {
+	if capturing == nil && ok && within(last, now, looksEvery) {
 		return false
 	}
 	if take {

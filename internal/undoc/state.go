@@ -87,7 +87,17 @@ func (w *window) take(now time.Time, limit int) bool {
 }
 
 func (w *window) over(now time.Time) bool {
-	return now.Sub(w.start) >= time.Hour || now.Before(w.start)
+	return !within(w.start, now, time.Hour)
+}
+
+// within reports whether a limit taken at last, which lasts for every, still
+// holds at now. Parallel calls read the clock before they wait for mu, so a now
+// that is less than a minute earlier counts as the same moment. An earlier one
+// is a clock that went back, which opens the limit.
+func within(last, now time.Time, every time.Duration) bool {
+	after := now.Sub(last)
+
+	return after > -time.Minute && after < every
 }
 
 // Configure replaces the settings. A nil s restores the defaults. The

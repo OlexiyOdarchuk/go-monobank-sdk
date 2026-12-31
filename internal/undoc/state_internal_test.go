@@ -112,3 +112,51 @@ func TestPending(t *testing.T) {
 	check("v", both, work{})
 	check("another value", both, work{warn: true})
 }
+
+// Parallel calls read the clock before they wait for the lock, so an earlier
+// time may come second. It opens no limit and does not move it; a clock that
+// went back does open it.
+func TestLimits_AnEarlierTime(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	key := answerKey{1}
+	look := lookKey{where: "a"}
+	for name, limit := range map[string]struct {
+		every time.Duration
+		// open takes the limit at a time and reports whether it was open.
+		open func(at time.Time) bool
+	}{
+		"new fields": {looksEvery, func(at time.Time) bool { return lookDue(look, at, true) }},
+		"unplaced":   {unplacedEvery, func(at time.Time) bool { return due(key, at) }},
+		"crowded":    {unplacedEvery, room},
+		"window":     {time.Hour, func(at time.Time) bool { return st.window.take(at, 1) }},
+	} {
+		for earlier, opens := range map[time.Duration]bool{
+			0: false, 1: false, time.Minute - 1: false, time.Minute: true, time.Hour: true,
+		} {
+			ResetForTests()
+			t.Cleanup(ResetForTests)
+			Configure(&Settings{OnReport: func(*Report) {}})
+			if name == "crowded" {
+				st.behaviours = map[answerKey]behaviour{}
+				for i := range maxSeen {
+					st.behaviours[answerKey{byte(i), byte(i >> 8)}] = behaviour{}
+				}
+			}
+			if !limit.open(now) {
+				t.Fatalf("%s: closed at first", name)
+			}
+			if got := limit.open(now.Add(-earlier)); got != opens {
+				t.Errorf("%s: open %s earlier: %t", name, earlier, got)
+			}
+			if opens {
+				continue
+			}
+			if limit.open(now.Add(limit.every - 1)) {
+				t.Errorf("%s: %s earlier moved the limit back", name, earlier)
+			}
+			if !limit.open(now.Add(limit.every)) {
+				t.Errorf("%s: closed after its time", name)
+			}
+		}
+	}
+}
