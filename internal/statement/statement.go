@@ -6,6 +6,7 @@ package statement
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,11 +36,53 @@ const futureSlack = int64(time.Hour / time.Second)
 // past that hour leaves nothing to ask for and is
 // [bank.ErrInvalidTimeRange] too.
 //
+// A from that [CheckFrom] refuses is [bank.ErrInvalidTimeRange]: the walk down
+// to it would end with an error after hundreds of requests.
+//
 // It returns cont=false when yield stopped the iteration, and the
-// first error of a fetch, wrapped with the window it failed in.
+// first error of a fetch, wrapped with the window it failed in. A stand-in for
+// a row that cannot be read (see [Page.All]) is not passed to yield. The walk
+// goes on, and the error for all of them comes at its end, joined with that of
+// a fetch if there is one.
 func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
 	yield func(bank.Transaction) bool) (cont bool, err error) {
 
+	var refused refusal
+	cont, err = walk(ctx, from, to, now, fetch, func(tx bank.Transaction) bool {
+		if row, ok := standsFor(&tx); ok {
+			refused = append(refused, row)
+
+			return true
+		}
+
+		return yield(tx)
+	})
+	switch {
+	case !cont || len(refused) == 0:
+		return cont, err
+	case err == nil:
+		return true, refused
+	}
+
+	return true, errors.Join(refused, err)
+}
+
+// CheckFrom refuses a from that is not later than 1970-01-01 UTC, in the whole
+// seconds that are sent: it is the zero time or a Unix time that was not set.
+func CheckFrom(from time.Time) error {
+	if from.Unix() <= 0 {
+		return fmt.Errorf("%w: from (%s) is not after 1970-01-01 UTC, so it looks unset; no account has rows that old", bank.ErrInvalidTimeRange, from.UTC().Format(time.DateOnly))
+	}
+
+	return nil
+}
+
+func walk(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
+	yield func(bank.Transaction) bool) (cont bool, err error) {
+
+	if err := CheckFrom(from); err != nil {
+		return true, err
+	}
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
 		return true, fmt.Errorf("%w: to (%d) is before from (%d)", bank.ErrInvalidTimeRange, hi, lo)

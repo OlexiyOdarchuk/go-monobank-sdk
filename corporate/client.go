@@ -85,7 +85,13 @@
 //
 // An answer without an id, a link or a status that the call is made for is an
 // error wrapping monobank.ErrEmptyResponse. After a create call it says that
-// the request may have been created.
+// the request may have been created, and after [Client.RevokeGrant],
+// [Client.Rename] and [Client.RenameCancel] that the operation may have been
+// done and where to look. An answer with an errCode, an errorCode or an
+// errorDescription that is not blank is a [monobank.APIError], whatever its
+// status.
+// In an answer that tells the access, a status or what a change did, a repeated
+// key of a field that is read is an error.
 //
 // Text that is not UTF-8 in a request, for example in windows-1251, is an error
 // that names the field, and nothing is sent. It matches the error of the call for
@@ -107,7 +113,8 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
-// ErrEmptyAuthMaker is returned from [New] when authMaker is nil.
+// ErrEmptyAuthMaker is returned from [New] when authMaker is nil, a nil
+// [*auth.CorpAuthMaker] included.
 var ErrEmptyAuthMaker = errors.New("corporate: authMaker is nil")
 
 // ErrNilRequest is returned from endpoints that take a body when nil
@@ -178,7 +185,7 @@ func (c *Client) clock() time.Time {
 //		return err
 //	}
 func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, error) {
-	if authMaker == nil {
+	if maker, ok := authMaker.(*auth.CorpAuthMaker); authMaker == nil || ok && maker == nil {
 		return nil, ErrEmptyAuthMaker
 	}
 	c := &Client{
@@ -194,6 +201,13 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 // Close releases the client's background resources (see
 // [monobank.Client.Close]).
 func (c *Client) Close() error { return c.c.Close() }
+
+// doneBy sends a write from whose answer nothing is needed. An empty body or
+// any whole JSON value is a success, and anything else, such as a page of a
+// proxy, an error that says that the operation may have been done.
+func (c *Client) doneBy(req *http.Request, a auth.Authorizer) error {
+	return c.do(req, a, new(errcode.Unneeded), http.StatusOK, http.StatusNoContent)
+}
 
 // do dispatches req through a copy of the base client that signs with
 // the given per-request authorizer. The base client calls it on every

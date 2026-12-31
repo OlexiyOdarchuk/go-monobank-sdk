@@ -9,6 +9,11 @@
 
 ### Added
 
+- `corporate.Settings.HasPermission` — чи було у відповіді `GetSettings` поле `permission`: так
+  відсутнє чи `null` відрізняється від «дозволів немає». `Settings` без назв полів у коді перестане
+  компілюватися (#666).
+- `bank.ErrStatementRowsUnreadable` — помилка виписки, частину рядків якої не вдалося прочитати
+  (#666), див. «Fixed».
 - **`monobanktest.NewPersonalWebhookSigner` (#670)** підписує вебхуки персонального й корпоративного
   API, як банк (`X-Sign`, `X-Key-Id`), для тестів `webhook.NewHandler` і
   `corporate.NewBankRequestHandler`. Публічний ключ віддає `Server.WithPersonalWebhookKey` або сам
@@ -627,6 +632,34 @@
 
 ### Changed
 
+- **Увага: `corporate` і `personal` перевіряють відповіді зі статусом 200 суворіше (#666).**
+  - `CheckAuth` і `CheckAuthStatus`: доступ підтверджує лише порожній об'єкт JSON або об'єкт з
+    `validUntil` чи `prolongStatus`. Відповідь зі статусом без жодного описаного поля — помилка,
+    як і будь-яке інше тіло. Обидва методи оцінюють відповідь однаково: якщо поля статусу не вдалося
+    прочитати або `prolongStatus` прийшов без `validUntil`, це `ErrAccessStatusUnreadable`. Кому досить
+    знати, що банк відповів 200, перевіряє її через `errors.Is`.
+  - `RevokeGrant` без `requestId`, `Rename` і `RenameCancel` без `renameRequest` — помилка
+    (`monobank.ErrEmptyResponse`), яка каже, що дію могло бути виконано, і де це перевірити:
+    `Grants` чи `GetSettings`. Помилка `nil` від `Rename` і `RenameCancel` означає лише, що банк
+    прийняв виклик: дивіться `RenameRequest.Status`. Така сама помилка, разом із результатом, у
+    `Rename`, коли `renameRequest` має іншу назву, ніж у запиті: це може бути давніша заявка.
+  - `SignatureStatus`, `PaymentStatus`, `CancelPayment` і `RevokeGrant`: відповідь з іншим ID, ніж у
+    запиті, — помилка без результату.
+  - Повторений ключ поля, яке читається, — помилка в `CheckAuth`, `CheckAuthStatus`,
+    `SignatureStatus`, `RegistrationStatus`, `RegistrationCancel`, `RevokeGrant`, `Rename`,
+    `RenameCancel`, `UpdateCompany`, `PaymentStatus` і `CancelPayment`.
+  - `SetWebHook`, `SetWebHookWithFilter`, `DeleteWebHook` і `SignatureCancel`: успіх — порожнє
+    тіло або цілий JSON без помилки в ньому. Інше тіло, наприклад сторінка проксі, — помилка, яка
+    каже, що операцію могло бути виконано.
+
+  Якщо ваші тести підставляють такі відповіді, доповніть їх.
+- **Увага: виписка в `personal` і `corporate` та `bank.DrainWindow` не приймають `from`, не
+  пізніший за 1970-01-01 UTC (#666).** Це нульовий `time.Time` або незаданий Unix-час; помилка —
+  `bank.ErrInvalidTimeRange`, запит не надсилається. Щоб прочитати всю історію, передайте дату,
+  раніше за яку рахунку не було.
+- **Увага: `corporate.New` не приймає `*auth.CorpAuthMaker`, що дорівнює `nil`
+  (`ErrEmptyAuthMaker`), а `UpdateCompany` — символи в `Permissions`, які не є латинськими літерами
+  (`ErrInvalidCompanyUpdate`) (#666).**
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
   - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;
@@ -926,8 +959,7 @@
   чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
   повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
   помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
-  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
-  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  якщо в ній є `requestId`.
   `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
 - **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
   і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
@@ -2658,9 +2690,7 @@
 - **`corporate.Client.CheckAuthStatus`** — `CheckAuth`, що повертає
   тіло відповіді 200: до коли діє доступ (`ValidUntil`) і чи клієнту
   запропоновано його продовжити (`ProlongStatus`,
-  `ProlongWaitDecision`). Якщо тіло 200 не вдалося розібрати, метод
-  повертає нульовий статус разом із помилкою
-  `corporate.ErrAccessStatusUnreadable`: доступ однаково надано.
+  `ProlongWaitDecision`).
 - **`corporate.AuthReasonOf` і тип `AuthReason`** — причина 401 для
   `X-Request-Id` (`AuthReasonPending`, `AuthReasonRejected`,
   `AuthReasonExpired`, `AuthReasonAccessPeriodExpired`,
@@ -2740,6 +2770,13 @@
 
 ### Fixed
 
+- **`corporate`, `personal` і `bank`: необов'язкове поле іншого типу JSON не губить усю відповідь
+  (#666).** Текст і прапорці читаються як відсутні, код валюти — і числом, і текстом. Це
+  стосується виписки, даних клієнта, банок, курсів, часу ключа банку, налаштувань компанії, стану
+  підпису та `expiresAt` у `RevokeGrant`. **Увага:** рядок виписки, у якому не читається сума,
+  баланс, комісія, кешбек чи код валюти, не повертається, а решта рядків приходить разом із
+  помилкою `bank.ErrStatementRowsUnreadable`; `TransactionsRange` та ітератор віддають її останньою.
+  Вебхуки читаються так само суворо, як і раніше.
 - **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
   має не той тип або відповідь обірвалася після ID. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не

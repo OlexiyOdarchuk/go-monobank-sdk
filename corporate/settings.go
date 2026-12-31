@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -37,12 +38,16 @@ var ErrInsecureWebHook = errors.New("corporate: webhook address must be https fo
 // configured URL (nil when none is set).
 type Settings struct {
 	// ID is the id of the company's key, the value of X-Key-Id.
-	ID         string  `json:"id,omitempty"`
-	Pubkey     string  `json:"pubkey"`
-	Name       string  `json:"name"`
-	Permission string  `json:"permission"`
-	Logo       string  `json:"logo"`
-	Webhook    *string `json:"webhook"`
+	ID         string `json:"id,omitempty"`
+	Pubkey     string `json:"pubkey"`
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+	// HasPermission reports that the answer had permission, so that a missing or
+	// null one is not taken for a company without permissions. [Client.GetSettings]
+	// sets it, and it is not part of the JSON.
+	HasPermission bool    `json:"-"`
+	Logo          string  `json:"logo"`
+	Webhook       *string `json:"webhook"`
 
 	// Status is absent for a key with no associated application.
 	Status        RegistrationState `json:"status,omitempty"`
@@ -75,6 +80,16 @@ func (s Settings) Format(f fmt.State, verb rune) {
 	redact.Format(f, verb, s.LogValue())
 }
 
+// settingsAnswer is the answer of [Client.GetSettings]. It logs as [Settings].
+type settingsAnswer struct {
+	Settings
+	Permission *string `json:"permission"` // hides Settings.Permission
+}
+
+func (a settingsAnswer) LogValue() slog.Value { return a.Settings.LogValue() }
+
+func (a settingsAnswer) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // GetSettings returns the profile of the company registered with the
 // bank. Useful for diagnostics (which permissions are approved, whether
 // the webhook is configured, and how the latest request to change the
@@ -83,7 +98,8 @@ func (s Settings) Format(f fmt.State, verb rune) {
 //
 // This is a company-level call: it has no X-Request-Id, and X-Sign
 // covers X-Time and the path. An answer without id, which the spec
-// requires, is an error wrapping monobank.ErrEmptyResponse.
+// requires, is an error wrapping monobank.ErrEmptyResponse. Another field of an
+// unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	ctx, seen := undocopt.Watch(ctx)
@@ -92,9 +108,13 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Settings
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	var answer settingsAnswer
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&answer, "id"), http.StatusOK); err != nil {
 		return nil, err
+	}
+	out := answer.Settings
+	if answer.Permission != nil {
+		out.Permission, out.HasPermission = *answer.Permission, true
 	}
 	if err := requireField(seen, "id", out.ID); err != nil {
 		return nil, err
@@ -132,6 +152,10 @@ type webhookRequest struct {
 // body, with a timeout of 5 s. The call fails if that request cannot be
 // completed (a connection error or a timeout), so the endpoint must
 // already be reachable when you call this.
+//
+// Nothing in the answer is needed: an empty body or any JSON value without an
+// error is a success. Another body, such as an HTML page, is an error that says
+// that the operation may have been done.
 //
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
@@ -173,5 +197,6 @@ func (c *Client) postWebHook(ctx context.Context, uri string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), nil, http.StatusOK, http.StatusNoContent)
+
+	return c.doneBy(req, c.authMaker.New(""))
 }

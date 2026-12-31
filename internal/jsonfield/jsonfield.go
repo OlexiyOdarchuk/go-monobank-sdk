@@ -53,9 +53,15 @@ func Unusable(err error) error { return &decodeError{msg: err.Error(), err: err}
 // last without the value; so can the error of a type that decodes itself, if
 // its own text does not repeat the value.
 //
+// An error with a method Explained is left as it is: the type of the whole of
+// data used this package itself.
+//
 // The path has the names of t only: where the data has another key, inside of a
 // type that decodes itself, the path ends before it.
 func Explain(err error, data []byte, t reflect.Type) error {
+	if _, ok := err.(interface{ Explained() }); ok { //nolint:errorlint // of the outermost type only
+		return err
+	}
 	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return NotJSON(err)
 	}
