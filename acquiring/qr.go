@@ -52,7 +52,10 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 			return nil, err
 		}
 		// Left empty, any of these would say that no amount is set.
-		if err := unreadable(bad, fieldInvoiceID, fieldAmount, fieldCurrency); err != nil {
+		if err := unreadable(bad, fieldInvoiceID, fieldAmount); err != nil {
+			return nil, err
+		}
+		if err := o.optionalCurrency(); err != nil {
 			return nil, err
 		}
 

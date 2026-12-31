@@ -39,7 +39,7 @@ func TestWebhookHandler_happyPath(t *testing.T) {
 	})
 
 	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, ModifiedDate: "2099-01-01T00:00:00Z",
+		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980, ModifiedDate: "2099-01-01T00:00:00Z",
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, signer.Request(t, http.MethodPost, "/webhook", body))
@@ -65,7 +65,7 @@ func TestWebhookHandler_expiredDelivered(t *testing.T) {
 	})
 
 	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceExpired, ModifiedDate: "2099-01-01T00:00:00Z",
+		InvoiceID: "p2_x", Status: acquiring.InvoiceExpired, Currency: 980, ModifiedDate: "2099-01-01T00:00:00Z",
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, signer.Request(t, http.MethodPost, "/webhook", body))
@@ -112,7 +112,7 @@ func TestWebhookHandler_dedup(t *testing.T) {
 	})
 
 	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, ModifiedDate: "2099-01-01T00:00:00Z",
+		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980, ModifiedDate: "2099-01-01T00:00:00Z",
 	})
 	// Дві однакові доставки (invoiceId + modifiedDate) -> OnEvent раз.
 	for range 2 {
@@ -124,7 +124,7 @@ func TestWebhookHandler_dedup(t *testing.T) {
 
 	// Інший modifiedDate = новий стан -> OnEvent ще раз.
 	body2 := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, ModifiedDate: "2099-01-01T00:05:00Z",
+		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980, ModifiedDate: "2099-01-01T00:05:00Z",
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, signer.Request(t, http.MethodPost, "/webhook", body2))
@@ -145,7 +145,7 @@ func TestWebhookHandler_onEventErrorNoDedup(t *testing.T) {
 		},
 	})
 	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, ModifiedDate: "2099-01-01T00:00:00Z",
+		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980, ModifiedDate: "2099-01-01T00:00:00Z",
 	})
 
 	rec := httptest.NewRecorder()
@@ -169,7 +169,7 @@ func TestWebhookHandler_staleIgnored(t *testing.T) {
 		},
 	})
 	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,
+		InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980,
 		ModifiedDate: "2000-01-01T00:00:00Z", // давно
 	})
 	rec := httptest.NewRecorder()
