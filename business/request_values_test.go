@@ -196,6 +196,22 @@ func TestRequestValues_inn(t *testing.T) {
 	}, "must be 10 digits")
 }
 
+// A person may have no tax number: the error says what to give instead, but in
+// the search, where the recipient is looked up as it was uploaded.
+func TestRequestValues_innErrorNamesTheDocument(t *testing.T) {
+	const hint = "documentType and documentNumber"
+	calls := append(rowWith("inn", func(r *SalaryRecipient, v string) { r.INN = v }),
+		contactWith("inn", func(c *CreateContactRequest, v string) { c.INN = v }))
+	for _, call := range calls {
+		err := call.do(t, New("tok"), "АБ123456")
+		require.ErrorIs(t, err, ErrInvalidRequest)
+		assert.Contains(t, err.Error(), hint, call.name)
+	}
+	_, err := New("tok").SearchSalaryRegistryRecipients(t.Context(), &SearchSalaryRegistryRecipientRequest{RegistryReference: "r", INN: "1"})
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	assert.NotContains(t, err.Error(), hint)
+}
+
 // The spec gives the receiver's code and name no form, so only the two
 // swapped are refused. A passport number may be all letters (ICAO Doc 9303),
 // and «365» and «1+1» are real names.

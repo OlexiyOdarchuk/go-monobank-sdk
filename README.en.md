@@ -481,6 +481,8 @@ non-empty `RegistryID` of `SearchSalaryRegistryRecipients`: any other value is
 refused locally (`ErrInvalidRequest`) and no request is sent. So are an account that
 has not the form of an IBAN (29 characters for `UA`), a tax number that is not 10
 digits, control characters, and a receiver's code and name that are swapped.
+`AdditionalInfo` is an exception: its pattern in the spec allows control characters
+other than a line break, so they are sent as they are.
 
 ### Payment webhooks
 

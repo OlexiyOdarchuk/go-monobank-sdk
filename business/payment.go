@@ -50,7 +50,9 @@ import (
 // check digits are left to the bank. A tax number (INN) is 10 digits. A control
 // character is refused in the texts of [Client.PreparePayment], of the contact
 // and salary calls and of [Client.UploadPayslips]; the purpose of a payment and
-// the attributes of a payslip may have line breaks and tabs. The spec says
+// the attributes of a payslip may have line breaks and tabs. AdditionalInfo of a
+// payment is an exception: the spec's pattern .{6,130} takes every character but
+// a line break, so other control characters are sent as they are. The spec says
 // nothing of control characters in a name, a code or a reference: that rule is
 // the SDK's. A reference that only looks something up or finalizes a registry
 // is not checked for them.

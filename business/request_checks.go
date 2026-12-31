@@ -101,14 +101,17 @@ func checkPeriod(fromField, from, toField, to string) error {
 	return nil
 }
 
+// documentInstead is the innHint of the calls that name a new person.
+const documentInstead = "; for a person without one give documentType and documentNumber instead"
+
 // checkPerson checks that a person is given by a tax number or by a
 // document, and not by both. The spec asks for it in two calls: a recipient
 // of [Client.SubmitSalaryRegistryBatch] with both is stored with an error and
 // not paid, and [Client.SearchSalaryRegistryRecipients] answers 400 to both,
 // to neither and to half a document. An empty string counts as not given.
 // row is the start of the field name for a row of a list, and empty
-// otherwise.
-func checkPerson(row, inn string, docType DocumentType, number, series string) error {
+// otherwise. innHint ends the error of a tax number that is not one.
+func checkPerson(row, inn string, docType DocumentType, number, series, innHint string) error {
 	hasDocument := docType != "" || number != "" || series != ""
 	switch {
 	case inn != "" && hasDocument:
@@ -117,7 +120,7 @@ func checkPerson(row, inn string, docType DocumentType, number, series string) e
 		return fmt.Errorf("%w: %sinn or documentType and documentNumber is required", ErrInvalidRequest, row)
 	}
 
-	return checkPersonValues(row, inn, docType, number, series)
+	return checkPersonValues(row, inn, docType, number, series, innHint)
 }
 
 // checkPersonValues is the check for [Client.CreateContact] and
@@ -125,7 +128,7 @@ func checkPerson(row, inn string, docType DocumentType, number, series string) e
 // neither. It refuses only what names nobody: a blank value, a tax number that
 // is not 10 digits, a control character, and a document without its type or
 // number when there is no tax number.
-func checkPersonValues(row, inn string, docType DocumentType, number, series string) error {
+func checkPersonValues(row, inn string, docType DocumentType, number, series, innHint string) error {
 	documentOnly := inn == "" && (docType != "" || number != "" || series != "")
 	for _, f := range []struct {
 		name, value string
@@ -146,7 +149,7 @@ func checkPersonValues(row, inn string, docType DocumentType, number, series str
 		}
 	}
 	if inn != "" && (len(inn) != innLength || !onlyDigits(inn)) {
-		return fmt.Errorf("%w: %sinn must be %d digits", ErrInvalidRequest, row, innLength)
+		return fmt.Errorf("%w: %sinn must be %d digits%s", ErrInvalidRequest, row, innLength, innHint)
 	}
 
 	return checkNoControl(row+"documentSeries", series)
@@ -194,7 +197,7 @@ func checkRecipients(recipients SalaryRecipients, batch bool) error {
 		if err := checkNoControl(prefix+"additionalPurpose", r.AdditionalPurpose); err != nil {
 			return err
 		}
-		if err := check(prefix, r.INN, r.DocumentType, r.DocumentNumber, r.DocumentSeries); err != nil {
+		if err := check(prefix, r.INN, r.DocumentType, r.DocumentNumber, r.DocumentSeries, documentInstead); err != nil {
 			return err
 		}
 	}

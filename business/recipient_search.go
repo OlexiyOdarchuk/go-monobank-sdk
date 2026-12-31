@@ -213,7 +213,7 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	} else if blank(in.RegistryReference) {
 		return nil, fmt.Errorf("%w: registryId or registryReference is required", ErrInvalidRequest)
 	}
-	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries, ""); err != nil {
 		return nil, err
 	}
 	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)

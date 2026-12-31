@@ -316,3 +316,29 @@ func TestWrite_idBeforeTheBreak(t *testing.T) {
 		}
 	}
 }
+
+// The SDK repeats a call whose answer broke off. An id that came in an earlier
+// attempt is that of the same operation, since the key is the same, and is not
+// lost when the next answer breaks off before its own.
+func TestWrite_idOfAnEarlierAttempt(t *testing.T) {
+	for _, call := range idCalls() {
+		for second, want := range map[string]string{
+			`{"st`: "id-1", `{"id":"id-`: "id-1", `{"id":" ","state":`: "id-1", "": "id-1", `{"id":"id-2","x":`: "id-2",
+		} {
+			calls := 0
+			c := New("tok", monobank.WithRetry(2, 1, 1), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+				body := `{"id":"id-1","x":`
+				if calls++; calls == 2 {
+					body = second
+				}
+				in := io.MultiReader(strings.NewReader(body), brokenReader{io.ErrUnexpectedEOF})
+
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(in), Request: r}, nil
+			})))
+			id, _, err := call.do(t, c)
+			require.Error(t, err, "%s: %s", call.name, second)
+			assert.Equal(t, 2, calls, "%s: %s", call.name, second)
+			assert.Equal(t, want, id, "%s: %s", call.name, second)
+		}
+	}
+}

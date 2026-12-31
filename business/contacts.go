@@ -291,7 +291,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if in == nil {
 		return ErrNilRequest
 	}
-	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries, documentInstead); err != nil {
 		return err
 	}
 	for _, f := range []struct{ name, value string }{
