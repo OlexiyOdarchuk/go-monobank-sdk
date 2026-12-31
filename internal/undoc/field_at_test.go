@@ -109,3 +109,50 @@ func TestReadsLike(t *testing.T) {
 		}
 	}
 }
+
+// A hidden field is always shown as a string: the path ends at its name, and
+// the expected type is its own in the model.
+func TestHiddenField_Paths(t *testing.T) {
+	type inner struct {
+		Type string `json:"type"`
+	}
+	type model struct {
+		List []struct {
+			Gender       []inner `json:"gender"`
+			DocumentType inner   `json:"documentType"`
+		} `json:"list"`
+	}
+	for name, tt := range map[string]struct{ body, at, path, expected string }{
+		"a list, its row":      {`{"list":[{"gender":[{"type":"x"}]}]}`, "list[0].gender[0]", "list[].gender", "array"},
+		"a list, a field":      {`{"list":[{"gender":[{"type":5}]}]}`, "list[0].gender[0].type", "list[].gender", "array"},
+		"a list, no such row":  {`{"list":[{"gender":[]}]}`, "list[0].gender[7].type", "list[].gender", "array"},
+		"a list, by the body":  {`{"list":[{"gender":[{"type":5}]}]}`, "", "list[].gender", "array"},
+		"no list, by the body": {`{"list":[{"gender":5}]}`, "", "list[].gender", "array"},
+		"an object":            {`{"list":[{"documentType":{"type":"x"}}]}`, "list[0].documentType.type", "list[].documentType", "object"},
+		"an object, the row":   {`{"list":[{"documentType":{"type":5}}]}`, "list[0]", "list[].documentType", "object"},
+		"an object, any name":  {`{"list":[{"documentType":{}}]}`, "list[0].documentType.x", "list[].documentType", "object"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := payAnswer(tt.body)
+			seen := a.Seen()
+			seen.BodyType = reflect.TypeFor[model]()
+			a.Seen = func() undoc.SeenParts { return seen }
+
+			got := capture(t)
+			a.Unparsed(fieldError{path: tt.at})
+			require.Len(t, *got, 1)
+			assert.Contains(t, string((*got)[0].JSON()),
+				`"expected":{"path":"`+tt.path+`","type":"`+tt.expected+`"},"got":{"type":"string"}`)
+			if tt.at == "" || tt.at == "list[0]" {
+				return
+			}
+
+			var h answerer
+			a.Logger = slog.New(&h)
+			a.Missing(tt.at)
+			require.Len(t, h.warns, 1)
+			assert.Contains(t, h.warns[0], ", and "+tt.path+" was missing")
+			assert.Contains(t, h.warns[0], tt.expected)
+		})
+	}
+}

@@ -222,7 +222,8 @@ func (n *node) lookup(key string) (int, bool) {
 }
 
 // at is the field at path, as [Path.String] writes it, and its JSON type. It
-// stops before a name the schema does not have.
+// stops before a name the schema does not have, and at a hidden field, which is
+// always shown as a string.
 func (n *node) at(path string) (p Path, jt JSONType) {
 	for seg := range strings.SplitSeq(path, ".") {
 		name := strings.TrimRight(seg, elemSeg)
@@ -232,6 +233,9 @@ func (n *node) at(path string) (p Path, jt JSONType) {
 				break
 			}
 			p, n = p.with(n.fields[i].name), n.fields[i].node
+			if sensitiveKey(name) {
+				break
+			}
 		}
 		for range strings.Count(seg, elemSeg) {
 			if n.kind != listNode {
@@ -241,7 +245,7 @@ func (n *node) at(path string) (p Path, jt JSONType) {
 		}
 	}
 
-	return p.shown(), n.jt
+	return p, n.jt
 }
 
 var (
