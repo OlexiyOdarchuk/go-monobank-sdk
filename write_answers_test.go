@@ -224,8 +224,8 @@ func TestEveryWrite_answers(t *testing.T) {
 			empty = ok // the spec gives its 200 no body
 		}
 		page := unusable
-		if strings.HasPrefix(name, "acquiring.") {
-			page = noted // a page of a proxy proves nothing, #664
+		if strings.HasPrefix(name, "acquiring.") || strings.HasPrefix(name, "business.") && status == http.StatusOK {
+			page = noted // a page of a proxy proves nothing (decision of 2026-12-31 in #663 and #664)
 		}
 		for kind, tc := range map[string]struct {
 			list []reply
@@ -237,6 +237,8 @@ func TestEveryWrite_answers(t *testing.T) {
 			"blank id":         {[]reply{{0, `{"id":" "}`, false}}, okOrNoted},
 			"errCode":          {[]reply{{0, `{"errCode":"X","errText":"no"}`, false}}, errCode},
 			"errCode, cut":     {[]reply{{0, `{"errCode":7}`, true}}, errCode},
+			"errorCode":        {[]reply{{0, `{"errorCode":"X","id":"a"}`, false}}, errCode},
+			"errorDescription": {[]reply{{0, `{"errorDescription":"no","id":"a"}`, false}}, errCode},
 			"null errCode":     {[]reply{{0, `{"errCode":null}`, false}}, noErrCode},
 			"blank errCode":    {[]reply{{0, `{"errCode":" "}`, false}}, noErrCode},
 			"errCode in text":  {[]reply{{0, `"errCode"`, false}}, noErrCode},

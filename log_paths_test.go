@@ -83,7 +83,7 @@ func TestWithLogger_pathsHaveNoValues(t *testing.T) {
 		{"/ext/v1/payments/salary/registries/{id}/status", biz(func(c *business.Client) error { return fails(c.SalaryRegistryStatus(ctx, logUUID)) })},
 		{"/ext/v1/salary-contacts/{id}", biz(func(c *business.Client) error { return fails(c.ContactByID(ctx, logUUID)) })},
 		{"/ext/v1/salary-contacts/{id}", biz(func(c *business.Client) error { return c.DeleteContact(ctx, logUUID) })},
-		{"/ext/v1/salary-contacts", biz(func(c *business.Client) error { return fails(c.SearchContacts(ctx, logQuery, 1, 0)) })},
+		{"/ext/v1/salary-contacts/search", biz(func(c *business.Client) error { return fails(c.SearchContacts(ctx, logQuery, 1, 0)) })},
 		{"/ext/v2/accounts/{account}/balances", ob(func(c *openbanking.Client) error { return fails(c.Balances(ctx, logAccount, ao)) })},
 		{"/ext/v2/accounts/{account}/transactions", ob(func(c *openbanking.Client) error {
 			return fails(c.Transactions(ctx, logAccount, openbanking.TransactionsOptions{AccountOptions: ao, BookingStatus: "booked"}))

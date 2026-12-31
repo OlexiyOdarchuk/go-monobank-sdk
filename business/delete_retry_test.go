@@ -27,7 +27,7 @@ func newRetryingClient(t *testing.T, statuses ...int) (*Client, *atomic.Int32) {
 		n := int(calls.Add(1))
 		status := statuses[min(n, len(statuses))-1]
 		w.WriteHeader(status)
-		if status != http.StatusNoContent {
+		if status >= http.StatusBadRequest {
 			_, _ = w.Write([]byte(`{"errorDescription":"x"}`))
 		}
 	}))

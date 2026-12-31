@@ -44,7 +44,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
 internal/reqtext       JSON of a request; refuses text that is not UTF-8     -
-internal/errcode       which success is an error for its errCode      internal
+internal/errcode       which success is an error for what it says     internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
@@ -139,7 +139,7 @@ by 60 s and the connection by 10 s, in every package (`internal/transport`, deci
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
 the payment or salary registry it asks about, is the same error. So is one without a balance
-or an amount, without the `id` of the contact or operation asked for, or without the result, the
+or an amount, without the currency of an account, without the `id` of the contact or operation asked for, or without the result, the
 status or a count of a payslip call, because a zero there would look like data. After a payslip
 upload or send, which take no idempotency key, that error and one of a 200 whose
 body cannot be read to the end or decoded also match `business.ErrOutcomeUnknown`. An `installment` answer
@@ -232,22 +232,35 @@ The error of a call that changes something says once that the operation may have
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
 adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
-A whole success with a non-empty `errCode` is an error of every call, read or write, whatever
-stands beside it (#633, agreed with monobank-rs on 2026-12-31). `Client.Do` returns it as an
-`APIError` with the status of the answer, `installment` as `ErrIncompleteResponse` with the code in
-the text. `internal/errcode` has the rule and the marks of a call: each package sends its requests
-with `Strict`, and `Data` is for the four answers in which the code tells why a payment failed
-(`InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment` in `acquiring`). There it is an
-error only with nothing else beside it, which `lenient.Refusal` finds out: `errText`, a trace id,
-`null`, a blank string, and a list or an object with nothing but these in it do not count. The same
-holds for a caller's own `Client.Do` into something that can show the code (`errcode.Shown`); into a
-model that cannot, any `errCode` is an error, and a decoding error of one that can names the code.
-An error status that the caller expects is the caller's to read. `jar` has a rule of its own: any
-non-empty `errCode` in a 200 is an error.
+A whole success in which `errCode`, `errorCode` or `errorDescription` says something is an
+error of every call of every package, read or write, whatever stands beside it (#633 and #663, agreed
+with monobank-rs on 2026-12-31). No published spec has one of them in another successful answer.
+`Client.Do` returns it as an `APIError` with the status of the answer, `jar` as its own `APIError`,
+`installment` as `ErrIncompleteResponse` with the field in the text. `lenient.ReadFailure` reads the
+three fields alike: `null`, a blank string, `false`, and a list or an object of nothing but these say
+nothing; any other value does, 0 too. The text of the error has a string or a number as it is, and
+of a value of another type only the name of the field. `internal/errcode` has the rule
+and the marks of a call: each package sends its requests with `Strict`, and `Data` is for the four
+answers in which the `errCode` tells why a payment failed (`InvoiceStatus`, `SyncPayment`,
+`PaymentDirect` and `WalletPayment` in `acquiring`). There an `errCode` is an error only with nothing
+else beside it, which `lenient.Refusal` finds out: `errText`, a trace id, `null`, a blank string, and
+a list or an object with nothing but these in it do not count; the other two fields are always one.
+In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an error only with
+nothing beside it too; one that it cannot show always is, and a decoding error names the first field
+there is. An error status that the caller expects is the caller's to read.
 
-A write that finds the id of what it made beside the `errCode` returns the result with the error, so
+A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
+whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
+error that says that the operation may have been done (decision of 2026-12-31, agreed with
+monobank-rs). It is read into an `errcode.Unneeded`, by whose type the client knows an empty body to
+be enough: an error that only matches `ErrEmptyResponse` may come from the application's transport. `PayslipPDF` gives only a body that starts with `%PDF-`.
+
+A write that finds the id of what it made beside such a field returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
 in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
+`business.CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when a field beside the id
+does not decode, or when the answer broke off after the id (`ReadPart`, which the root client calls);
+their timestamps, and that of the status, are read leniently and never an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -415,8 +428,12 @@ wait between their own requests, because the bank allows one statement call a mi
 
 `business.StatementAll` pages the corp-api statement, which has no offset either, from the
 oldest operation to the newest. Each page continues from the second of the last row, and
-the rows of that second already given are skipped by a count of each (id, amount and the
-reverse flag, or the whole row when it has no id). The spec does not say whether the bounds
+the rows of that second already given are skipped by a count of each, as a whole. A hold can close
+between two pages, with another amount too, so what is left of them is then matched by the fields
+that stay (id, time, reverse flag, receipt, external reference, counterparty), only if the page has
+the whole second, exactly as many such rows, and no more rows with that id, time and flag than were
+given: a hold can get a receipt as it closes, and then a new row would pass for it. When that is not so, a row comes twice rather than
+not at all (decision of 2026-12-31). The spec does not say whether the bounds
 it is sent are included, so the walk asks for a second more on each side (not for one in the
 future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
 that is not oldest first, or a row outside the period, ends the walk with
@@ -427,7 +444,8 @@ older was hidden.
 
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
-three times in a row is `monobank.ErrEmptyResponse`.
+three times in a row is `monobank.ErrEmptyResponse`, and so are ten pages in a row without a new
+contact while more are promised, as in `acquiring`, and an empty page with `hasMore` true.
 
 `acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
 `totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`
@@ -514,22 +532,23 @@ one.
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
-  JSON value came before that. An `errCode` is an `APIError` from
-  the root client, but for the four answers that have it as data. A write without a body in
-  the spec needs nothing: an empty body or any whole JSON value without an `errCode` is a success, and anything else (an HTML
-  page, a body that broke off, which could have held a code) is an error that says the same
-  (decision of 2026-12-31, shared with monobank-rs). A bad row of `Statement`, `SubscriptionList`,
+  JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
+  is an `APIError` from the root client, but for the `errCode` of the four answers that have it as
+  data. A write without a body in the spec needs nothing: an empty body or any whole JSON value
+  without one of these is a success, and anything else (an HTML page, a body that broke off, which
+  could have held one) is an error that says the same (decision of 2026-12-31, shared with
+  monobank-rs). A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
   `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
   any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
-  body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
+  body's `errorCode` (corp-api) or, when that is blank or gives no code, `errCode` (acquiring, a relay),
   cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
-  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is a
-  text. `Error()` shows the status, the method, the route template, the code and the
+  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is not
+  blank (a number in the first is a text too). `Error()` shows the status, the method, the route template, the code and the
   description, and neither the body nor the values of the path; `fmt` with every verb, `slog`
   and `encoding/json` keep to the same (decision of 2026-12-30). `IsEdgeBlock` and
   `IsVPNBlocked` go by rules shared with monobank-rs, which the bank does not document. An
@@ -1500,8 +1519,8 @@ field that did not come, puts an `undocopt.Answer` into the call's context (`Wat
 use, so the report is about that one and not about an optional field that is odd too. A missing
 field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
 sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
-answer with an `errCode` is an error before it is decoded, so nothing is reported of its fields.
-Four calls of `acquiring` have the code as data beside the state; when such an answer cannot be
+answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
+Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be
 used, the package passes it over itself. No report changes the result of a call, its error, its
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
 `internal/undoc` compares them for every method. A test in the package checks that every enum and

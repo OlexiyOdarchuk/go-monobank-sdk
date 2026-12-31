@@ -419,6 +419,18 @@ func TestUnmarshal_errorOfALongValue(t *testing.T) {
 	assert.NotContains(t, err.Error(), "s3cret")
 }
 
+func TestTextBefore(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"id":"a","x":`: "a", `{"id":"a"`: "a", `{"id":"a"} text`: "a", `{"id":"a"}{"id":"b"}`: "a", `{"x":{"id":"b"},"ID":"a","y":tru`: "a",
+		`{"id":"a","id":"b","x"`: "b", `{"id":"a","id":nul`: "a", `{"id":"a","x" 5`: "a",
+		`{"id":"a`: "", `{"id":"a\`: "", `{"id":5,`: "", `{"x":{"id":"a"`: "", `{"x":1`: "", `[{"id":"a"}`: "", `"id"`: "", `<html>`: "", ``: "",
+	} {
+		if got := jsonfield.TextBefore([]byte(body), "id"); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+}
+
 // sums is a type that decodes itself through another one, which has a field
 // more, and whose own error quotes a field beside the one at fault.
 type sums struct {

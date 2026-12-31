@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
@@ -23,7 +24,14 @@ import (
 // yielded once, by its id. A page may equal the one before it, for the same
 // reason; the same page three times in a row means that the bank does not
 // follow the offset, and ends the iterator with an error wrapping
-// [monobank.ErrEmptyResponse], whatever hasMore says.
+// [monobank.ErrEmptyResponse], whatever hasMore says. The same error ends it
+// after ten pages in a row without a new contact while more are promised, and
+// after an empty page with hasMore true.
+//
+// Do not delete contacts inside the loop: the ones after them move up, and the
+// next page skips as many as were deleted. Collect the ids first and delete
+// after the loop, for example with [Client.DeleteContactsBatch]. Contacts that
+// someone else deletes during the walk make it skip others in the same way.
 //
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }
@@ -44,12 +52,17 @@ func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contac
 // there: the iterator yields the [ErrInvalidRequest] error and stops,
 // with no request made. A pageSize above 500 is sent as 500 on every page,
 // as in [Client.ContactsAll]; an empty query and a pageSize of 0 or less are
-// left out of the request.
+// left out of the request. The walk ends as there, and contacts are not to be
+// deleted inside the loop either.
 func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize int) iter.Seq2[Contact, error] {
 	return c.walkContacts(ctx, pageSize, func(limit, offset int) (*contactsAnswer, error) {
 		return c.searchContacts(ctx, query, limit, offset)
 	})
 }
+
+// maxStalePages is how many pages in a row may have no new contact while more
+// are promised; package acquiring has the same rule for its lists.
+const maxStalePages = 10
 
 // walkContacts reads the pages of a contact list with fetch.
 func (c *Client) walkContacts(ctx context.Context, pageSize int,
@@ -61,6 +74,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 		given := make(map[string]struct{}) // the ids yielded
 		var previous Contacts
 		repeats := 0 // pages in a row that equal the one before them
+		stale := 0   // pages in a row without a new contact
 		for offset := 0; ; offset += len(previous) {
 			if err := nilctx.Err(ctx); err != nil {
 				_ = yield(Contact{}, err)
@@ -72,6 +86,10 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				return
 			}
 			if len(page.Contacts) == 0 {
+				if page.HasMore != nil && *page.HasMore {
+					_ = yield(Contact{}, nofield.Error(fmt.Sprintf(
+						"business: contacts: an empty page at offset %d, but hasMore is true", offset)))
+				}
 				return
 			}
 			// One repeat can be right: the list moved by one contact, or
@@ -86,6 +104,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				_ = yield(Contact{}, noFieldError(fmt.Sprintf("new contacts at offset %d", offset)))
 				return
 			}
+			stale++
 			for _, contact := range page.Contacts {
 				if !blank(contact.ID) {
 					if _, dup := given[contact.ID]; dup {
@@ -93,6 +112,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 					}
 					given[contact.ID] = struct{}{}
 				}
+				stale = 0
 				if !yield(contact, nil) {
 					return
 				}
@@ -105,6 +125,12 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				more = *page.HasMore
 			}
 			if !more {
+				return
+			}
+			// Such pages yield nothing, so the caller could not stop the walk.
+			if stale >= maxStalePages {
+				_ = yield(Contact{}, nofield.Error(fmt.Sprintf(
+					"business: contacts: %d pages in a row without a new contact, up to offset %d", stale, offset)))
 				return
 			}
 			previous = page.Contacts

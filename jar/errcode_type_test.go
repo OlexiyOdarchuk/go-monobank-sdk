@@ -85,7 +85,7 @@ func TestErrCodeOfNoCodeType(t *testing.T) {
 		{"boolean", `{"errCode":true,%q:"x"}`},
 		{"object", `{"errCode":{"code":"TMR"},%q:"x"}`},
 		{"array", `{"errCode":["TMR"],%q:"x"}`},
-		{"key in another case", `{"ErrCode":false,%q:"x"}`},
+		{"key in another case", `{"ErrCode":true,%q:"x"}`},
 		{"repeated key, boolean last", `{"errCode":"TMR","errCode":true,%q:"x"}`},
 		{"repeated key, array last", `{"errCode":1,"ERRCODE":[1],%q:"x"}`},
 	} {

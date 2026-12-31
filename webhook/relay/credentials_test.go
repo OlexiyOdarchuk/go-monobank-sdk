@@ -862,7 +862,7 @@ func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
 	}
 }
 
-// A client-info with an errCode or a top-level member twice, or that is not UTF-8, counts
+// A client-info with an errCode, an errorCode, an errorDescription or a top-level member twice, or that is not UTF-8, counts
 // as no answer: 503, and no failed credential.
 func TestUnclearClientInfoIs503(t *testing.T) {
 	const id = `"clientId":"` + ownerID + `"`
@@ -876,6 +876,8 @@ func TestUnclearClientInfoIs503(t *testing.T) {
 		{"a member twice", `{` + id + `,"name":"family","name":"family"}`, false},
 		{"a member twice, one escaped", `{` + id + `,"name":"family","n\u0061me":"other"}`, false},
 		{"an errCode", `{` + id + `,"errCode":"family"}`, false},
+		{"an errorCode", `{` + id + `,"errorCode":"family"}`, false},
+		{"an errorDescription", `{` + id + `,"errorDescription":"family"}`, false},
 		{"clientId twice", `{` + id + `,` + id + `}`, false},
 		{"another account's with a member twice", `{"clientId":"someone-else","name":"family","name":"b"}`, false},
 		{"a string that is not UTF-8", `{` + id + ",\"name\":\"family\xff\"}", false},

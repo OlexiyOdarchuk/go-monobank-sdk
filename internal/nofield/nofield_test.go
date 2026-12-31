@@ -20,6 +20,8 @@ func TestBeside(t *testing.T) {
 		{200, `{"errCode":"X","id":"a"}`, true},
 		{200, `{"errCode":"X","id":"a","n":"bad"}`, true},
 		{200, `{"id":"a"}`, false},
+		{200, `{"errorCode":"X","id":"a"}`, true},
+		{200, `{"errorDescription":"X","id":"a"}`, true},
 		{200, `{"errCode":"","id":"a"}`, false},
 		{202, `{"errCode":"X","id":"a"}`, false},
 		{400, `{"errCode":"X","id":"a"}`, false},

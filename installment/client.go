@@ -253,7 +253,7 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // status of 408, 5xx or 2xx, one the spec does not name, say the same. An
 // answer whose JSON object came whole before the connection broke is no
 // error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart] and
-// has an errCode. A call that only reads is repeated after an answer that
+// has an errCode, an errorCode or an errorDescription. A call that only reads is repeated after an answer that
 // broke off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
@@ -956,22 +956,23 @@ func incomplete(seen *undocopt.Answer, path, missing string) error {
 	return seen.Missing(path, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
 }
 
-// refusal is the error of an answer with an errCode, whatever stands beside it,
-// nil for any other.
+// refusal is the error of an answer with an errCode, an errorCode or an
+// errorDescription, whatever stands beside it, nil for any other.
 func refusal(body []byte) error {
-	if code := lenient.ErrCode(body); code != "" {
-		return errCodeError(code)
+	if said := lenient.ReadFailure(body).String(); said != "" {
+		return errCodeError(said)
 	}
 
 	return nil
 }
 
-// errCodeError is the error of an answer with an errCode, which it is. The
-// call has decoded into its model what stands beside the code.
+// errCodeError is the error of [refusal]: what the answer says, see
+// [lenient.Failure.String]. The call has decoded into its model what stands
+// beside it.
 type errCodeError string
 
-func (code errCodeError) Error() string {
-	return ErrIncompleteResponse.Error() + ": the answer has errCode " + banktext.Line(string(code))
+func (said errCodeError) Error() string {
+	return ErrIncompleteResponse.Error() + ": the answer has " + string(said)
 }
 
 func (errCodeError) Unwrap() error { return ErrIncompleteResponse }

@@ -68,7 +68,7 @@ func TestPathIDs_accepted(t *testing.T) {
 			return c
 		}
 		accounts := "accounts/" + segment
-		_, err := client(accounts, `{"iban":"UA1","balance":0}`).Account(ctx, id)
+		_, err := client(accounts, `{"iban":"UA1","currency":980,"balance":0}`).Account(ctx, id)
 		require.NoError(t, err)
 		_, err = client(accounts+"/balances?dateFrom=2026-01-01&dateTo=2026-01-02", "[]").AccountBalances(ctx, id, "2026-01-01", "2026-01-02")
 		require.NoError(t, err)

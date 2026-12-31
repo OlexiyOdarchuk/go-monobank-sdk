@@ -6,24 +6,21 @@ import (
 	"fmt"
 )
 
-// NewIdempotencyKey produces a fresh UUID v4 suitable for the
-// Idempotency-Key header expected by [Client.PreparePayment] and
-// [Client.CreateSalaryRegistry]. Entropy comes from crypto/rand — no
-// external dependencies.
+// NewIdempotencyKey produces a fresh UUID v4 for the Idempotency-Key of
+// [Client.PreparePayment], [Client.CreateSalaryRegistry] and
+// [Client.SubmitSalaryRegistryBatch].
 //
-// Semantics: the key identifies an operation "attempt". If the
-// network fails and you retry the call with the same key, the bank
-// returns the same response without duplicating the operation. A new
-// logical payment requires a new key.
+// Make one key per payment, per registry and per batch, not per retry: keep it
+// and repeat the call with the same key, and the bank returns the same response
+// without doing the operation twice. A new key makes a new payment.
 //
 //	key, err := business.NewIdempotencyKey()
 //	if err != nil { return err }
 //	out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 //
-// Returns an error when crypto/rand fails — historically a panic;
-// now the caller can decide whether to abort or retry on entropy
-// starvation. The error is wrapped, use errors.Unwrap if you care
-// about the underlying io.Reader failure.
+// The key comes from crypto/rand, which returns no error since Go 1.24: it ends
+// the program when the system has no randomness. The error stays for
+// compatibility and is always nil.
 func NewIdempotencyKey() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

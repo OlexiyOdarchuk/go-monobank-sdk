@@ -226,3 +226,86 @@ func TestContactsWalk_breakStops(t *testing.T) {
 		assert.Equal(t, 1, calls)
 	}
 }
+
+// A bank that shuffles the list and always promises more: no two pages are
+// equal, so only the lack of new contacts can end the walk.
+func TestContactsWalk_noNewContacts(t *testing.T) {
+	for name := range contactWalks(t.Context(), nil, 0) {
+		for _, tc := range []struct{ stale, calls int }{{9, 11}, {10, 11}} {
+			t.Run(fmt.Sprintf("%s/%d", name, tc.stale), func(t *testing.T) {
+				calls := 0
+				c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+					calls++
+					page := []string{`{"id":"MARK-a"},{"id":"MARK-b"}`, `{"id":"MARK-b"},{"id":"MARK-a"}`}[calls%2]
+					more := true
+					if calls == 1+tc.stale+1 && tc.stale == 9 {
+						page, more = `{"id":"new"}`, false
+					}
+					assert.LessOrEqual(t, calls, 11, "the walk does not end")
+					_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[%s]}`, more && calls < 20, page)
+				})
+				got, last := walkToTheError(contactWalks(t.Context(), c, 2)[name])
+				assert.Equal(t, tc.calls, calls)
+				if tc.stale == 9 {
+					require.NoError(t, last)
+					assert.Equal(t, 3, got)
+
+					return
+				}
+				assert.Equal(t, 2, got)
+				require.ErrorIs(t, last, monobank.ErrEmptyResponse)
+				assert.EqualError(t, last, "business: contacts: 10 pages in a row without a new contact, up to offset 20")
+			})
+		}
+	}
+}
+
+// Ten pages without a new contact are fine when the bank says that the last
+// one is the end.
+func TestContactsWalk_noNewContactsAtTheEnd(t *testing.T) {
+	for name := range contactWalks(t.Context(), nil, 0) {
+		calls := 0
+		c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			page := []string{`{"id":"a"},{"id":"b"}`, `{"id":"b"},{"id":"a"}`}[calls%2]
+			_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[%s]}`, calls < 11, page)
+		})
+		got, err := walkToTheError(contactWalks(t.Context(), c, 2)[name])
+		require.NoError(t, err, name)
+		assert.Equal(t, 2, got)
+		assert.Equal(t, 11, calls)
+	}
+}
+
+func TestContactsWalk_emptyPageThatPromisesMore(t *testing.T) {
+	for name := range contactWalks(t.Context(), nil, 0) {
+		for _, before := range []int{0, 1} {
+			calls := 0
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				if calls++; calls <= before {
+					_, _ = w.Write([]byte(`{"hasMore":true,"contacts":[{"id":"a"}]}`))
+
+					return
+				}
+				_, _ = w.Write([]byte(`{"hasMore":true,"contacts":[]}`))
+			})
+			got, err := walkToTheError(contactWalks(t.Context(), c, 1)[name])
+			assert.Equal(t, before, got)
+			assert.Equal(t, before+1, calls)
+			require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
+			assert.EqualError(t, err, fmt.Sprintf("business: contacts: an empty page at offset %d, but hasMore is true", before))
+		}
+	}
+}
+
+// walkToTheError counts the contacts up to the first error and returns it.
+func walkToTheError(seq iter.Seq2[Contact, error]) (got int, err error) {
+	for _, err := range seq {
+		if err != nil {
+			return got, err
+		}
+		got++
+	}
+
+	return got, nil
+}

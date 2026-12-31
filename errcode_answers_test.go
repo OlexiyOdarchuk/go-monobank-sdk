@@ -46,16 +46,21 @@ const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","
 var ofItsOwn = map[string]string{
 	"acquiring.MonoPayKeyImport":    `"result":{"keyId":"k"}`,
 	"acquiring.Receipt":             `"file":"JVBERi0="`,
+	"business.Account":              `"currency":980`,
 	"business.ImportStatus":         `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
 	"business.SendPayslipsToMobile": `"result":{"status":"ok","employeesSent":1}`,
 	"openbanking.Consent":           `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
 	"business.UploadPayslips":       `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
 }
 
+// errorFields are the fields in which the APIs say what went wrong. A 2xx with
+// one of them that is not blank is an error (decision of 2026-12-31 in #663).
+var errorFields = []string{"errCode", "errorCode", "errorDescription"}
+
 // notAnObject are the methods whose good answer is a list, a document or a key.
 var notAnObject = map[string]bool{
 	"bank.Rates": true, "bank.ServerKey": true, "business.AccountBalances": true, "business.Accounts": true,
-	"business.SalaryRegistryTypes": true, "business.Statement": true, "business.StatementAll": true,
+	"business.PayslipPDF": true, "business.SalaryRegistryTypes": true, "business.Statement": true, "business.StatementAll": true,
 	"corporate.MonoID": true, "corporate.Transactions": true, "corporate.TransactionsRange": true, "corporate.TransactionsRangeIter": true,
 	"personal.Transactions": true, "personal.TransactionsRange": true, "personal.TransactionsRangeIter": true,
 	"installment.GuaranteeLetterPDF": true,
@@ -105,6 +110,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 	}
 	require.Greater(t, len(reads), 60)
 
+	var checkField func(name string, w writeCall, status, wantNotes int, field string)
 	check := func(name string, w writeCall, write bool) {
 		wantNotes := 0
 		if write {
@@ -117,7 +123,15 @@ func checkErrCodeInSuccess(t *testing.T) {
 		if status == http.StatusNoContent {
 			return // it has no body
 		}
+		for _, field := range errorFields {
+			checkField(name, w, status, wantNotes, field)
+		}
+	}
+	checkField = func(name string, w writeCall, status, wantNotes int, field string) {
+		data := field == "errCode" && errCodeIsData[name]
+		// The bodies are written with errCode for each of the fields.
 		ask := func(body string) (err error, code string) { //nolint:revive // the code is a detail of the error
+			body = strings.ReplaceAll(body, `"errCode"`, `"`+field+`"`)
 			bank.sent, bank.list = 0, []reply{{status, body, false}}
 			err = w.call()
 			assert.Equal(t, 1, bank.sent, "%s, %s", name, body)
@@ -126,12 +140,17 @@ func checkErrCodeInSuccess(t *testing.T) {
 			switch {
 			case errors.As(err, &answer) && answer.StatusCode == status:
 				code = answer.ErrorCode
-				if strings.HasPrefix(name, "acquiring.") {
+				if strings.HasPrefix(name, "acquiring.") && field == "errCode" {
 					code = string(acquiring.Code(err))
 				}
+				if field == "errorDescription" {
+					code = answer.ErrorDescription
+				}
 			case errors.As(err, &ofJar) && ofJar.StatusCode == status:
-				code = string(ofJar.ErrCode)
-			case errors.Is(err, installment.ErrIncompleteResponse) && strings.Contains(err.Error(), "errCode Q7"):
+				if code = ofJar.ErrCode; field == "errorDescription" {
+					code = ofJar.ErrorDescription
+				}
+			case errors.Is(err, installment.ErrIncompleteResponse) && strings.Contains(err.Error(), "the answer has "+field+" Q7"):
 				code = "Q7"
 			}
 
@@ -153,13 +172,13 @@ func checkErrCodeInSuccess(t *testing.T) {
 		if !strings.HasPrefix(name, "jar.") { // a stricter rule of its own
 			err, code := ask(`{"errCode":"Q7","other":1}`)
 			require.Error(t, err, name)
-			if errCodeIsData[name] {
+			if data {
 				assert.Empty(t, code, name)
 				assert.Contains(t, err.Error(), ", but errCode Q7", name)
 			} else {
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
 			}
-			if err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`); !errCodeIsData[name] {
+			if err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`); !data {
 				require.Error(t, err, name)
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
 			}
@@ -172,11 +191,27 @@ func checkErrCodeInSuccess(t *testing.T) {
 				require.NoError(t, err, name)
 			}
 			err, code = ask(`{"errCode":"Q7",` + good + "}")
-			if errCodeIsData[name] {
+			if data {
 				require.NoError(t, err, name)
 			} else {
 				require.Error(t, err, name)
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
+				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
+			}
+			for _, value := range []string{`null`, `""`, `" "`, `false`, `[]`, `{}`, `[null,{"a":[false," "]}]`} {
+				if !notAnObject[name] {
+					err, _ = ask(`{"errCode":` + value + `,` + good + "}")
+					require.NoError(t, err, "%s: %s", name, value)
+				}
+			}
+			for value, shown := range map[string]string{`0`: "0", `-1.5`: "-1.5", `true`: field, `["s3cret"]`: field, `{"a":0}`: field} {
+				if err, _ = ask(`{"errCode":` + value + `,` + good + "}"); data {
+					require.NoError(t, err, "%s: %s", name, value)
+
+					continue
+				}
+				require.ErrorContains(t, err, shown, "%s: %s", name, value)
+				assert.NotContains(t, err.Error(), "s3cret", name)
 				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
 			}
 			_, code = ask(`{"errCode":" ","list":[]}`)
@@ -343,8 +378,12 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			return id, err
 		}
 		with := func(id string) string { return strings.Replace(tc.answer, "%s", id, 1) }
+		for _, field := range errorFields {
+			id, err := ask(`{"`+field+`":"Q7",`+with("made-1")+`}`, false)
+			assert.Equal(t, "made-1", id, "%s: %s", name, field)
+			assert.Contains(t, err.Error(), "Q7", name)
+		}
 		id, err := ask(`{"errCode":"Q7",`+with("made-1")+`}`, false)
-		assert.Equal(t, "made-1", id, name)
 		beside := `,"state":5,"status":5,"message":5,"deeplink":5,"pageUrl":5}`
 		if name == "personal.CancelPayment" { // its status is read with the rest or not at all
 			beside = `,"payment":5}`
@@ -378,7 +417,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, "", id, name)
 		}
 		id, _ = ask(`{"errCode":"Q7",`+with("made-1"), true)
-		if strings.HasPrefix(name, "acquiring.") {
+		if strings.HasPrefix(name, "acquiring.") || strings.Contains(name, "SalaryRegistry") {
 			assert.Equal(t, "made-1", id, "%s: the id came before the break", name)
 		} else {
 			assert.Equal(t, "", id, name)

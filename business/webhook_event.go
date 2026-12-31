@@ -43,6 +43,10 @@ func (t WebhookEventType) known() bool {
 // reversal separately. Events may arrive out of order and more than once, so
 // keep the state of a payment by Payment.ID.
 //
+// The "version" of the body is not checked: the spec gives only 1 and does not
+// say what another would change, so an event with another version, or none, is
+// read by the same rules.
+//
 // [WebhookEvent.LogValue] and [WebhookEvent.Format] mask personal data.
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookEvent struct {
