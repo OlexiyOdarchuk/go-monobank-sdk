@@ -74,7 +74,8 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 //   - [ErrTooManyMetadata]: over 10 entries;
 //   - [ErrInvalidDiscount]: a Value that the spec does not allow, first in
 //     MerchantPaymInfo.Discounts, then in the basket lines;
-//   - [ErrInvalidRequest]: a negative Currency or Validity.
+//   - [ErrInvalidRequest]: a Currency that is neither 0 nor 1 to 999, or a
+//     negative Validity.
 //
 // Three rules of the docs are not checked, since the bank may relax them:
 // PaymentHold works only with Currency 980 (UAH), a QR cash desk (QrID)
@@ -596,9 +597,10 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // the first fault gives the error, in this order: [ErrDestinationTooLong],
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
 // [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
-// InitiationKind [InitClient] without a RedirectURL, and [ErrInvalidRequest],
-// for a CardData whose number, expiry or CVV has not the form of one. The error
-// names the field and not its value.
+// InitiationKind [InitClient] without a RedirectURL. Last comes
+// [ErrInvalidRequest], for a Currency that is neither 0 nor 1 to 999, and for a
+// CardData whose number, expiry or CVV has not the form of one. The error names
+// the field and not its value.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
@@ -623,6 +625,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 		return nil, err
 	}
 	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
+		return nil, err
+	}
+	if err := checkRequestCurrency("PaymentDirectRequest", in.Currency); err != nil {
 		return nil, err
 	}
 	if err := checkCardData(in.CardData); err != nil {

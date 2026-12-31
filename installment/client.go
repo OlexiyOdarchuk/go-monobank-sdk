@@ -455,7 +455,7 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // [Client.CheckPaid], [Client.ValidateClient], [Client.ValidateClientLegacy],
 // [Client.DailyReport], [Client.GuaranteeLetterPDF],
 // [Client.GuaranteeLetterData] and [Client.GuaranteeLetterDataV2], after a
-// 429, 500, 502, 503 or 504 and after a transport failure: a refused
+// 429, a 5xx but 501 and 505, and after a transport failure: a refused
 // connection or a timeout, and also one that will not pass by itself, such as
 // a certificate that is not trusted. Any other answer is returned as it is,
 // and so is [ErrIncompleteResponse]. The calls that create or change something
@@ -902,7 +902,7 @@ func (c *Client) attempt(
 			err = noAnswer{err}
 		}
 	}
-	if isTransientStatus(resp.StatusCode) {
+	if retry.Temporary(resp.StatusCode) {
 		return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: err}
 	}
 
@@ -919,19 +919,6 @@ func (e noAnswer) Unwrap() error { return e.error }
 // one, does not say that the bank refused the call.
 func unclear(status int) bool {
 	return status < 400 || status == http.StatusRequestTimeout || status >= 500
-}
-
-// isTransientStatus reports whether a read is worth asking for again after
-// this status: the limit, and the 5xx that a server or a gateway in front of
-// it gives while it cannot answer. The list is the one of monobank-rs.
-func isTransientStatus(code int) bool {
-	switch code {
-	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
-		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return true
-	default:
-		return false
-	}
 }
 
 // doJSON performs a POST with a JSON body, signs it, checks that the status

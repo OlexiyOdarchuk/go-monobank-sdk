@@ -582,7 +582,7 @@ func (c Client) StatementPacing() time.Duration {
 // err.(net.Error) are false for it: use [errors.As] with a [net.Error] or
 // errors.Is(err, context.DeadlineExceeded).
 //
-// Transient failures (5xx, 429) are retried by default, up to 3 attempts
+// Transient failures (429, and 5xx but 501 and 505) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off, and says what is retried after a failure of the
 // network): GET, HEAD, PUT, DELETE and OPTIONS requests,
@@ -1060,7 +1060,7 @@ func (c *Client) attempt(
 		if p.seen != nil && cut == nil {
 			p.report = func() { p.seen.Refused(body, known) }
 		}
-		if r.retry && isTransientStatus(resp.StatusCode) {
+		if r.retry && retry.Temporary(resp.StatusCode) {
 			return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 		return apiErr
@@ -1496,11 +1496,6 @@ func (c *Client) authorize(call, req *http.Request) error {
 	}
 
 	return addPathPrefix(req.URL, c.baseURL)
-}
-
-// isTransientStatus reports whether an HTTP status code is worth retrying.
-func isTransientStatus(code int) bool {
-	return code == http.StatusTooManyRequests || (code >= 500 && code <= 599)
 }
 
 // attemptError is what response hooks get on a transport failure. The

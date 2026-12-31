@@ -110,7 +110,7 @@ func (s *Server) Close() {
 //	cli := corporate.New(maker, srv.Option())
 //
 // The client keeps its default retries, so a route that always answers
-// 429 or 5xx gets three requests with pauses between them: about 1.5 s in
+// 429 or a 5xx but 501 and 505 gets three requests with pauses between them: about 1.5 s in
 // all, or up to 60 s if the route sends Retry-After. To test such an answer
 // at once, also pass monobank.WithRetry(1, 0, 0).
 func (s *Server) Option() monobank.Option {

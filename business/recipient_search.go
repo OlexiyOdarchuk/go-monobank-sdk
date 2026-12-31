@@ -187,8 +187,8 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // fails the call with [monobank.ErrResponseTooLarge]).
 //
 // Per bank support (2026-12-24), this POST only reads and is safe
-// to repeat. The default policy retries 5xx and 429. Support gives
-// hourly limits of 5000 reads and 100 writes for corp-api.
+// to repeat. The default policy retries 429 and a 5xx but 501 and 505.
+// Support gives hourly limits of 5000 reads and 100 writes for corp-api.
 //
 // The bank answers 409 (REGISTRY_NOT_PROCESSED) before the registry is
 // processed. A registry that is missing, belongs to another company or

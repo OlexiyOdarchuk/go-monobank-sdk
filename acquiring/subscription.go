@@ -257,8 +257,8 @@ type SubscriptionPaymentsOptions struct {
 // Interval (for example "1m") against the tokenized card on its own.
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
-// Amount returns [ErrInvalidAmount], a negative Currency or Validity
-// [ErrInvalidRequest], and nothing is sent.
+// Amount returns [ErrInvalidAmount], a Currency that is neither 0 nor 1 to
+// 999, or a negative Validity, [ErrInvalidRequest], and nothing is sent.
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response, a missing list entry does not rule out an

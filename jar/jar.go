@@ -30,7 +30,7 @@
 // # Retries
 //
 // [Client.ByLongID], a GET, and [Client.ByShortID], a POST, repeat
-// themselves on a 429 or a 5xx answer: 3 attempts in total, a pause that
+// themselves on a 429 or a 5xx answer, but not a 501 or a 505: 3 attempts in total, a pause that
 // starts from a base of 500 ms, with jitter, and grows, at most 30 s, as
 // the shared client of the SDK does. [WithRetry] changes the numbers, and
 // WithRetry(1, 0, 0) turns retries off. The SDK treats the POST as a
@@ -86,6 +86,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -322,7 +323,8 @@ func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
 //
 // Amount is in minor units of the currency (kopecks for UAH).
-// Currency is the ISO 4217 numeric code (980 = UAH).
+// Currency is the ISO 4217 numeric code (980 = UAH), 1 to 999: an answer with
+// another number is an error.
 //
 // In logs and fmt output it is masked: see [Info.LogValue].
 type Info struct {
@@ -613,7 +615,7 @@ func isInsecureBaseURL(u string) bool {
 // or obtain it from [Client.ByShortID]. An empty or blank ID returns
 // [ErrEmptyJarID] without sending a request.
 //
-// A 429, a 5xx answer and a failure of the network (a refused connection, a
+// A 429, a 5xx answer (but 501 and 505) and a failure of the network (a refused connection, a
 // timeout, an answer that breaks off) are retried by default, up to 3 attempts in total (see
 // [WithRetry] for the numbers, and to turn that off). What comes back after
 // the last attempt is the error of that attempt. A 404, any other status and
@@ -692,7 +694,7 @@ func (c *Client) byLongID(
 	body, tooLarge := cutBody(body)
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, body)
-		if isTransientStatus(resp.StatusCode) {
+		if retry.Temporary(resp.StatusCode) {
 			return nil, &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 
@@ -742,6 +744,7 @@ type rawInfo Info
 // infoAnswer is what [decodeInfo] reads.
 type infoAnswer struct {
 	rawInfo
+	Currency    ccy.Code         `json:"currency"`
 	Title       optional[string] `json:"title"`
 	OwnerName   optional[string] `json:"ownerName"`
 	OwnerIcon   optional[string] `json:"ownerIcon"`
@@ -759,6 +762,7 @@ func decodeInfo(body []byte) (Info, error) {
 		return Info{}, err
 	}
 	out := Info(aux.rawInfo)
+	out.Currency = int(aux.Currency)
 	out.Title, out.OwnerName, out.OwnerIcon = aux.Title.V, aux.OwnerName.V, aux.OwnerIcon.V
 	out.Goal, out.Description = aux.Goal.V, aux.Description.V
 	out.Closed, out.HasClosed = aux.Closed.V, aux.Closed.OK
@@ -812,7 +816,7 @@ type shortIDRequest struct {
 //
 // The lookup is a POST. The bank does not document this endpoint. As far
 // as the SDK has seen it only looks a jar up, so the SDK treats it as safe
-// to repeat, and it may be sent more than once. A 429, a 5xx answer and a
+// to repeat, and it may be sent more than once. A 429, a 5xx answer (but 501 and 505) and a
 // failure of the network are retried by default, up to 3 attempts in total,
 // exactly as in [Client.ByLongID] (see [WithRetry] for the numbers, and to
 // turn that off). A 429 can cost up to two more requests to this host, which
@@ -901,7 +905,7 @@ func (c *Client) byShortID(
 	respBody, tooLarge := cutBody(respBody)
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, respBody)
-		if isTransientStatus(resp.StatusCode) {
+		if retry.Temporary(resp.StatusCode) {
 			return nil, &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 

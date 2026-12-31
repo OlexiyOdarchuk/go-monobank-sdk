@@ -68,6 +68,9 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 		"statement row":          {"statement", `[{"id":"a","time":1,"amount":1},{"id":"b","time":1,"amount":"SECRET"}]`, true, []string{"unparsed returned-decode-error [].amount string"}},
 		"a field the call needs": {"rename", `{"renameRequest":"SECRET"}`, true, []string{"unparsed returned-decode-error renameRequest string"}},
 		"access":                 {"access", `{"validUntil":"SECRET"}`, true, []string{"unparsed returned-decode-error validUntil string"}},
+		"no code in an account":  {"personal", `{"clientId":"c","accounts":[{"id":"a","currencyCode":1000}]}`, false, []string{dropped + "accounts[].currencyCode integer"}},
+		"no code in a row":       {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":-1}]`, true, []string{"unparsed returned-decode-error [].currencyCode integer"}},
+		"no code in the rates":   {"rates", `[{"currencyCodeA":1000,"currencyCodeB":980}]`, true, []string{"unparsed returned-decode-error [].currencyCodeA integer"}},
 		// A report has no form for a field that came twice.
 		"repeated":           {"rename", `{"renameRequest":{"id":"a"},"renameRequest":{"id":"b"}}`, true, nil},
 		"text of a currency": {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":"UAH"}]`, false, nil},

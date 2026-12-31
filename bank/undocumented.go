@@ -7,6 +7,8 @@ import (
 
 	"github.com/vtopc/epoch"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -41,7 +43,7 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 func describe(r *undoc.Registry) {
 	undoc.Enum(r, Black, White, Platinum, Iron, FOP, Yellow, EAid, Rebuilding, ATB, MadeInUkraine, Diia)
 	undoc.Enum(r, CashbackNone, CashbackUAH, CashbackMiles)
-	r.Keys(reflect.TypeFor[Rate](), reflect.TypeFor[Rate]())
+	r.Keys(reflect.TypeFor[Rate](), reflect.TypeFor[rateModel]())
 	r.Keys(reflect.TypeFor[Account](), reflect.TypeFor[Account]())
 	r.Keys(reflect.TypeFor[Jar](), reflect.TypeFor[Jar]())
 	r.Keys(reflect.TypeFor[ManagedClient](), reflect.TypeFor[managedClientModel]())
@@ -49,12 +51,22 @@ func describe(r *undoc.Registry) {
 	// The identity data that the same endpoint gives with other permissions.
 	r.Unread(reflect.TypeFor[ClientInfo](), "fName", "lName", "mName", "birthDay", "gender", "inn", "documentType",
 		"passportNumber", "passportSeries", "addressOfBirth", "addressOfRegistration", "phoneNumber", "email")
+	r.ReadsLike(reflect.TypeFor[currency.Code](), reflect.TypeFor[ccy.CodeOrText]())
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
 }
 
-// The models are what the decoders of [ManagedClient] and [Transaction] read.
+// The models are what the decoders of [Rate], [ManagedClient] and [Transaction]
+// read.
 type (
+	rateFields Rate
+	rateModel  struct {
+		rateFields
+
+		CurrencyCodeA ccy.CodeOrText `json:"currencyCodeA"`
+		CurrencyCodeB ccy.CodeOrText `json:"currencyCodeB"`
+	}
+
 	managedClientFields ManagedClient
 	managedClientModel  struct {
 		managedClientFields
@@ -66,15 +78,12 @@ type (
 	transactionModel  struct {
 		transactionFields
 
-		MCC         numericCode `json:"mcc"`
-		OriginalMCC numericCode `json:"originalMcc"`
-		Currency    numericCode `json:"currencyCode"`
-		EDRPOU      codeText    `json:"counterEdrpou"`
+		MCC         numericCode      `json:"mcc"`
+		OriginalMCC numericCode      `json:"originalMcc"`
+		Currency    ccy.CodeOrDigits `json:"currencyCode"`
+		EDRPOU      codeText         `json:"counterEdrpou"`
 	}
 )
-
-// ReadsAs says which type a report gives.
-func (*currencyCode) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }
 
 // ReadsAs says which type a report gives.
 func (*numericCode) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }

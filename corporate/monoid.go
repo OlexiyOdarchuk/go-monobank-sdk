@@ -101,7 +101,7 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 //
 // The spec documents HTTP 500 when the client has no registered address.
 // The default retry policy cannot tell it from a temporary failure and
-// repeats the request, as for any 5xx on a GET, before the
+// repeats the request, as for a 5xx but 501 and 505 on a GET, before the
 // [github.com/OlexiyOdarchuk/go-monobank-sdk/v2.APIError] is returned.
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get

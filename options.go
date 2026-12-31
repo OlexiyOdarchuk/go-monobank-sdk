@@ -311,7 +311,7 @@ func isInsecureBaseURL(uri string) bool {
 	return true
 }
 
-// WithRetry changes the automatic retry of transient failures (5xx, 429 and
+// WithRetry changes the automatic retry of transient failures (429, a 5xx but 501 and 505, and
 // failures of the network), which is on without this option: 3 attempts in total, the first
 // one included, with a base delay of 500 ms and a maximum of 30 s. The
 // pause before a retry is what the response asks for in Retry-After, or
@@ -466,8 +466,8 @@ func WithUserAgent(ua string) Option {
 func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
-// an Idempotency-Key header after a 5xx or a 429; [WithRetry] says what
-// happens after a failure of the network. By default those are not retried,
+// an Idempotency-Key header after a 5xx or a 429; [WithRetry] says which
+// 5xx those are and what happens after a failure of the network. By default those are not retried,
 // because a 502/504 from the load balancer can arrive AFTER upstream has already
 // processed the request — a retry then does the operation twice.
 //

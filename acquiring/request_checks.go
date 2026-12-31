@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
@@ -71,17 +72,18 @@ var (
 	//   - any call: text that is not UTF-8, for example in windows-1251, in the
 	//     body or the query;
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
-	//     AToken, no Currency or no InitiationKind;
+	//     AToken, a Currency that is not 1 to 999, or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
-	//     GooglePay, no Currency, an Exp of any of the three as for
-	//     [Client.PaymentDirect], an EciIndicator of any of them that is not
-	//     empty and not 1 to 3 digits, or a PAN or a CVV that is not empty in
-	//     CardData as for [Client.PaymentDirect];
-	//   - [Client.PaymentDirect]: a CardData.PAN other than 12 to 19 digits, an
-	//     Exp other than 4 digits as MMYY with a month from 01 to 12, or a CVV
-	//     other than 3 or 4 digits. Whether the card has expired is for the bank
-	//     to say;
-	//   - [Client.CreateInvoice]: a negative Currency or Validity;
+	//     GooglePay, a Currency that is not 1 to 999, an Exp of any of the
+	//     three as for [Client.PaymentDirect], an EciIndicator of any of them
+	//     that is not empty and not 1 to 3 digits, or a PAN or a CVV that is
+	//     not empty in CardData as for [Client.PaymentDirect];
+	//   - [Client.PaymentDirect]: a Currency that is neither 0 nor 1 to 999, a
+	//     CardData.PAN other than 12 to 19 digits, an Exp other than 4 digits as
+	//     MMYY with a month from 01 to 12, or a CVV other than 3 or 4 digits.
+	//     Whether the card has expired is for the bank to say;
+	//   - [Client.CreateInvoice]: a Currency that is neither 0 nor 1 to 999,
+	//     or a negative Validity;
 	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
 	//     number above 0 with one of d, w, m, y;
 	//   - [Client.SubscriptionEdit]: an Action other than
@@ -199,8 +201,10 @@ func checkWalletPayment(in *WalletPaymentRequest) error {
 	switch {
 	case !oneOf(in.CardToken != "", in.GToken != "", in.AToken != ""):
 		return invalid("WalletPaymentRequest needs exactly one of CardToken, GToken and AToken")
-	case in.Currency <= 0:
+	case in.Currency == 0:
 		return invalid("WalletPaymentRequest.Currency is required")
+	case !ccy.Valid(in.Currency):
+		return invalidCurrency("WalletPaymentRequest")
 	case strings.TrimSpace(string(in.InitiationKind)) == "":
 		return invalid("WalletPaymentRequest.InitiationKind is required")
 	}
@@ -214,8 +218,10 @@ func checkSyncPayment(in *SyncPaymentRequest) error {
 	switch {
 	case !oneOf(in.CardData != nil, in.ApplePay != nil, in.GooglePay != nil):
 		return invalid("SyncPaymentRequest needs exactly one of CardData, ApplePay and GooglePay")
-	case in.Currency <= 0:
+	case in.Currency == 0:
 		return invalid("SyncPaymentRequest.Currency is required")
+	case !ccy.Valid(in.Currency):
+		return invalidCurrency("SyncPaymentRequest")
 	case in.ApplePay != nil:
 		return cmp.Or(checkExpiry("SyncPaymentRequest.ApplePay.Exp", in.ApplePay.Exp),
 			checkECI("SyncPaymentRequest.ApplePay.EciIndicator", in.ApplePay.EciIndicator))
@@ -302,13 +308,27 @@ func checkInterval(interval string) error {
 	return nil
 }
 
-// checkCurrencyAndValidity refuses a negative currency code and a negative
-// lifetime in request, the name of the type. Zero of either stays off the wire.
-func checkCurrencyAndValidity(request string, ccy currency.Code, validity int64) error {
-	switch {
-	case ccy < 0:
-		return invalid(request + ".Currency must not be negative")
-	case validity < 0:
+func invalidCurrency(request string) error {
+	return invalid(request + ".Currency must be a code from 1 to 999")
+}
+
+// checkRequestCurrency refuses a number that is no currency code in request, the name
+// of the type. Zero stays off the wire.
+func checkRequestCurrency(request string, code currency.Code) error {
+	if code != 0 && !ccy.Valid(code) {
+		return invalidCurrency(request)
+	}
+
+	return nil
+}
+
+// checkCurrencyAndValidity does the same, and refuses a negative lifetime,
+// whose zero stays off the wire too.
+func checkCurrencyAndValidity(request string, code currency.Code, validity int64) error {
+	if err := checkRequestCurrency(request, code); err != nil {
+		return err
+	}
+	if validity < 0 {
 		return invalid(request + ".Validity must not be negative")
 	}
 

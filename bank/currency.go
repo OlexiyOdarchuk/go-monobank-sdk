@@ -12,6 +12,7 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -37,7 +38,8 @@ type Rate struct {
 
 // UnmarshalJSON decodes Rate. A null date leaves Date zero, as an absent
 // one does; epoch.Seconds alone would fail on it. A currency code may also be
-// text, with its digits or its letters.
+// text, with its digits or its letters. One that is neither 0 nor 1 to 999 is
+// an error.
 func (r *Rate) UnmarshalJSON(data []byte) error {
 	type raw Rate
 	var aux struct {
@@ -45,8 +47,8 @@ func (r *Rate) UnmarshalJSON(data []byte) error {
 		// Shallower than raw.Date, so encoding/json fills this one: null
 		// leaves the pointer nil and never reaches epoch.Seconds.
 		Date          *epoch.Seconds `json:"date"`
-		CurrencyCodeA currencyCode   `json:"currencyCodeA"`
-		CurrencyCodeB currencyCode   `json:"currencyCodeB"`
+		CurrencyCodeA ccy.CodeOrText `json:"currencyCodeA"`
+		CurrencyCodeB ccy.CodeOrText `json:"currencyCodeB"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err

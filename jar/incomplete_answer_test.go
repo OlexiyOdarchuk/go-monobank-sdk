@@ -97,7 +97,7 @@ func TestByShortID_missingAmountIsNotZero(t *testing.T) {
 // a number. One that names no currency leaves the rest of the answer.
 func TestByShortID_ownerAndCurrency(t *testing.T) {
 	for wire, want := range map[string]int{
-		`"980"`: 980, `980`: 980, `"840"`: 840, `"UAH"`: 980, `"7777"`: 7777, `"\u0039\u0038\u0030"`: 980,
+		`"980"`: 980, `980`: 980, `"840"`: 840, `"UAH"`: 980, `"7777"`: 0, `"999"`: 999, `"\u0039\u0038\u0030"`: 980,
 		`null`: 0, `""`: 0, `"0"`: 0, `0`: 0, `-980`: 0, `"гривня"`: 0, `9.8`: 0, `{}`: 0, `true`: 0,
 	} {
 		info, err := clientFor(t, `{"extJarId":"e","ownerName":"Власник","currency":`+wire+`}`).

@@ -266,8 +266,8 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // A field that is absent or null is left at its zero value, so check that
 // InvoiceID, Status, Amount and Currency came before acting on the state;
 // [WebhookHandler] does. A ccy of 0 is no currency either: Currency is 0 when
-// the ccy was absent, null or 0. A blank one is an error. A number that is no
-// currency code, below 0 or over int32, is left as it came. In CancelList,
+// the ccy was absent, null or 0. A blank one is an error, and so is a number or
+// a text that is no currency code: a code is 1 to 999. In CancelList,
 // where the spec does not require a ccy, a blank one is 0 too. An entry of
 // CancelList that is null or has no status is left with an empty Status, though
 // the spec requires one: a refund that is not known to be done.

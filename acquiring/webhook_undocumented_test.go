@@ -64,7 +64,7 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 		"no id":         undoctest.Signed(partial, 400),
 		"known":         undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980}`, 200),
 		"blank ccy":     undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":" "}`, 400),
-		"negative ccy":  undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":-5}`, 400),
+		"negative ccy":  undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":-5}`, 400, at+`unparsed "ccy" answered-400 400`),
 		"no refund ccy": undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980,"cancelList":[{"status":"success","ccy":""}]}`, 200),
 	}, forgeries)
 	undoctest.Receiver(t, handler(func(_ context.Context, u *UnparsedWebhook) error { clear(u.Body); return nil }), signed,

@@ -46,6 +46,7 @@ internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
 internal/reqtext       JSON of a request; refuses text that is not UTF-8     -
 internal/errcode       which success is an error for what it says     internal
+internal/ccy           which number is a currency code, in answers and requests   -
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
@@ -209,7 +210,9 @@ sent byte for byte.
 
 ## Retries and rate limits
 
-A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
+A request that is safe to repeat is retried by default on 429 and every 5xx but 501 and 505, which
+say that the server does not support the request (`retry.Temporary`, one rule for the root client,
+`installment`, `jar` and `PollInvoice`; decision of 2026-12-31, shared with monobank-rs): 3 attempts in
 total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
 `internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
 the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
@@ -354,13 +357,13 @@ for the pause and the deadline (decision of 2026-12-30). All its requests are `P
 method says nothing; the calls that only read are repeated (state, data, info, paid check,
 client validation, report, guarantee letters), and those that create or change something carry
 the `internal/noretry` mark and are sent once, also when they could not connect. It retries
-after a 429, 500, 502, 503 or 504 and after a transport failure: repeating a read is safe even
+after the same statuses (429 and every 5xx but 501 and 505) and after a transport failure: repeating a read is safe even
 if the bank did get the first one. An answer with the expected status whose body cannot be used is not
 asked for again. Each attempt has the timeout of the caller's HTTP client.
 `installment.WithRetry` has the arguments of `monobank.WithRetry`.
 
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
-default, on 429, 5xx and a failure of the network, through `internal/retry` with the numbers
+default, on the same statuses and a failure of the network, through `internal/retry` with the numbers
 and rules above. `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`.
 `jar.APIError` has no `RetryAfter`, so the wait is not in the error. Of the answers the retry
 goes by the HTTP status only: a 200 with `errCode` `TMR` is
@@ -503,6 +506,15 @@ one.
   tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
   and commission from the account in either case, and cashback only if decoding
   tagged it.
+- A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
+  rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
+  the SDK does not know is read. In an answer 0 is no currency, as if none had come, and another number is a
+  value that cannot be read: an error of the call in `bank.Client.Rates`, `business.Accounts` and
+  `jar.ByLongID`; a row left out and reported in the statements of `personal` and `corporate` and in the
+  lists of `acquiring`; code 0 in the accounts and jars of `ClientInfo`, `personal.PaymentStatus`,
+  `jar.ByShortID`, the statement of `business`, the T2P status and the answers to a payment, which stay
+  useful without it. A webhook event with such a number goes to `OnUnparsed`. The filter of the relay
+  follows its own protocol, 0 to 999.
 - `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
   an estimate, not a rate of the bank, as its godoc says; it is rounded once.
 - A 200 without what the call was made for is an error wrapping
@@ -574,8 +586,9 @@ one.
   monobank-rs). A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
-  `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
-  any other error ends it.
+  `PollInvoice` waits out a 408, a 429, a 5xx but 501 and 505, and a request without a whole answer
+  until its deadline; any other error ends it. When the context ends it, the error also wraps the failure
+  of the last finished poll, if that one failed (decision of 2026-12-31).
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that is blank or gives no code, `errCode` (acquiring, a relay),

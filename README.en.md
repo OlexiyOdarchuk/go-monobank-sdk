@@ -900,7 +900,7 @@ recurring updates.
 `currency`. `ByShortID` returns one when the id in the answer is blank. An answer without a balance is returned:
 `HasJarAmount` is then `false` and `JarAmount` is 0.
 
-`ByLongID` and `ByShortID` repeat the request after a 429, a 5xx or a network
+`ByLongID` and `ByShortID` repeat the request after a 429, a 5xx (but 501 and 505) or a network
 failure by themselves: 3 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
 `Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`; the
 bank does not document it, and the SDK treats it as a read, so it may be sent
@@ -936,7 +936,7 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   keeps the first 64 KiB of an error body. An empty body where JSON is
   expected gives `ErrEmptyResponse` (204 and endpoints without a
   response body are unchanged).
-- Requests that are safe to repeat are retried by default on 5xx/429: 3 attempts
+- Requests that are safe to repeat are retried by default on 429 and 5xx (but 501 and 505, which a repeat does not help): 3 attempts
   including the first, an exponential pause with jitter from 500 ms, at most 30
   s, honoring `Retry-After`. `WithRetry(attempts, base, max)` changes the
   numbers, `WithRetry(1, 0, 0)` turns retries off (for example, when your own
@@ -1547,7 +1547,7 @@ mux.Handle("/mono/webhook", h)
 //    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → terminal state or acquiring.ErrPollTimeout; waits out a 408, a 429, a 5xx and a lost connection
+}) // → terminal state or acquiring.ErrPollTimeout; waits out a 408, a 429, a 5xx (but 501, 505) and a lost connection
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }

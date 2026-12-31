@@ -7,7 +7,8 @@ package currency
 
 import "strconv"
 
-// Code is an ISO 4217 numeric currency code.
+// Code is an ISO 4217 numeric currency code, 1 to 999. The zero value is no
+// currency.
 type Code int
 
 // Currency codes seen in Mono payloads. The list is non-exhaustive —
@@ -276,10 +277,11 @@ func FromAlpha3(s string) (Code, bool) {
 // observed "UAH" in the wild while the published spec documents "980".
 // Parse copes with both so callers get a typed [Code] regardless.
 //
-// ok=false when the string is neither a known alpha-3 name nor a
-// syntactically valid numeric code. A numeric code that is
-// syntactically valid but unknown to the SDK still returns ok=true —
-// the [Code] round-trips even if the SDK carries no alpha-3 for it.
+// ok=false when the string is neither a known alpha-3 name nor a number
+// from 1 to 999: a code of ISO 4217 has three digits, and "000" is none. A
+// number in that range that the SDK does not know still returns ok=true —
+// the [Code] round-trips even if the SDK carries no alpha-3 for it. The
+// rest of the SDK follows the same rule for the codes it reads and sends.
 func Parse(s string) (Code, bool) {
 	if c, ok := fromAlpha3[s]; ok {
 		return c, true
@@ -289,11 +291,14 @@ func Parse(s string) (Code, bool) {
 	if !isDigits(s) {
 		return 0, false
 	}
-	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= maxCode {
 		return Code(n), true
 	}
 	return 0, false
 }
+
+// maxCode is the largest number of three digits.
+const maxCode = 999
 
 func isDigits(s string) bool {
 	for _, r := range s {
@@ -309,7 +314,7 @@ func isDigits(s string) bool {
 // fallback for unknown currencies. That makes the type fmt-printable
 // directly:
 //
-//	fmt.Println(currency.Code(t.CurrencyCode)) // "UAH" or "7777"
+//	fmt.Println(currency.Code(t.CurrencyCode)) // "UAH" or "7"
 func (c Code) String() string {
 	if s, ok := alpha3[c]; ok {
 		return s

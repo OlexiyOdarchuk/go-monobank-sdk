@@ -170,8 +170,8 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 // sets no limit on the identifications, so their length is not checked.
 // The error never repeats a value.
 //
-// By default the request is repeated after a 5xx and after an attempt that
-// got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// By default the request is repeated after a 5xx but 501 and 505, and after
+// an attempt that got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
 // payslips are not in the import either way. The 404 has to have an empty body
 // or a JSON object; another 4xx on the repeat, or a 404 with another body,
 // gives an error that wraps [ErrOutcomeUnknown]. An attempt refused with 429
@@ -249,8 +249,8 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 //
-// By default the request is repeated after a 5xx and after an attempt that
-// got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// By default the request is repeated after a 5xx but 501 and 505, and after
+// an attempt that got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
 // earlier attempt deleted the import. The 404 has to have an empty body or a
 // JSON object; another 4xx on the repeat, or a 404 with another body, gives an
 // error that wraps [ErrOutcomeUnknown]. An attempt refused with 429 does not

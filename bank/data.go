@@ -32,13 +32,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"strconv"
 	"time"
 
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -218,16 +218,17 @@ type Account struct {
 
 // UnmarshalJSON decodes Account, records whether balance and
 // creditLimit were present, and sets Code on the money-typed fields
-// from the adjacent Currency.
+// from the adjacent Currency. A currencyCode that is neither 0, which is no
+// currency, nor 1 to 999 is an error.
 func (a *Account) UnmarshalJSON(data []byte) error {
 	type raw Account
 	var r struct {
 		raw
 		// Shallower than raw's fields, so encoding/json fills these: a
 		// nil pointer tells an absent (or null) amount from a zero one.
-		Balance     *int64       `json:"balance"`
-		CreditLimit *int64       `json:"creditLimit"`
-		Currency    currencyCode `json:"currencyCode"`
+		Balance     *int64         `json:"balance"`
+		CreditLimit *int64         `json:"creditLimit"`
+		Currency    ccy.CodeOrText `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
@@ -267,14 +268,15 @@ type Jar struct {
 }
 
 // UnmarshalJSON decodes Jar, records whether balance was present, and
-// sets Code on the money-typed fields from the adjacent Currency.
+// sets Code on the money-typed fields from the adjacent Currency. The
+// currencyCode is checked as in [Account.UnmarshalJSON].
 func (j *Jar) UnmarshalJSON(data []byte) error {
 	type raw Jar
 	var r struct {
 		raw
 		// Shallower than raw.Balance; see [Account.UnmarshalJSON].
-		Balance  *int64       `json:"balance"`
-		Currency currencyCode `json:"currencyCode"`
+		Balance  *int64         `json:"balance"`
+		Currency ccy.CodeOrText `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
@@ -368,27 +370,6 @@ func (c *numericCode) UnmarshalJSON(data []byte) error {
 		return errors.New("bank: a numeric code is text that is not a number")
 	}
 	*c = numericCode(n)
-
-	return nil
-}
-
-// currencyCode is a currency code that may come as a number, or as text with
-// its digits or its letters. Not for [Transaction], which webhooks decode.
-type currencyCode int32
-
-func (c *currencyCode) UnmarshalJSON(data []byte) error {
-	if len(data) == 0 || data[0] != '"' {
-		return json.Unmarshal(data, (*int32)(c))
-	}
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
-		return err
-	}
-	code, ok := currency.Parse(s)
-	if !ok || code > math.MaxInt32 {
-		return errors.New("bank: a currency code is text that is no code")
-	}
-	*c = currencyCode(code) //nolint:gosec // G115: checked above
 
 	return nil
 }
@@ -704,7 +685,8 @@ type Transaction struct {
 // UnmarshalJSON decodes Transaction and attaches Currency to the money
 // fields by the rule in the note on [Transaction]. A null time leaves
 // Time zero, as an absent one does; epoch.Seconds alone would fail on it.
-// The numeric codes may also come as text, and counterEdrpou as a number.
+// The numeric codes may also come as text, and counterEdrpou as a number. The
+// currencyCode is checked as in [Account.UnmarshalJSON].
 //
 // A row without id, time or amount decodes here; the statement calls of the
 // clients refuse it.
@@ -715,11 +697,11 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 		// Shallower than raw.Time, so encoding/json fills this one: a
 		// nil pointer tells a null time from a value, and null never
 		// reaches epoch.Seconds, which fails on it.
-		Time        *epoch.Seconds  `json:"time"`
-		MCC         numericCode     `json:"mcc"`
-		OriginalMCC numericCode     `json:"originalMcc"`
-		Currency    numericCode     `json:"currencyCode"`
-		EDRPOU      json.RawMessage `json:"counterEdrpou"`
+		Time        *epoch.Seconds   `json:"time"`
+		MCC         numericCode      `json:"mcc"`
+		OriginalMCC numericCode      `json:"originalMcc"`
+		Currency    ccy.CodeOrDigits `json:"currencyCode"`
+		EDRPOU      json.RawMessage  `json:"counterEdrpou"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err

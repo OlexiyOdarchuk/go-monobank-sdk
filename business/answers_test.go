@@ -31,7 +31,10 @@ func TestStatement_numberInAStringField(t *testing.T) {
 		{"alpha-3", `"counterEdrpou":"00032112","currencyCode":"UAH"`, "00032112", "UAH", currency.UAH},
 		{"null", `"counterEdrpou":null,"currencyCode":null`, "", "", 0},
 		{"absent", `"status":"DONE"`, "", "", 0},
-		{"unknown currency", `"currencyCode":7777`, "", "7777", 7777},
+		{"unknown currency", `"currencyCode":1`, "", "1", 1},
+		{"last code", `"currencyCode":"999"`, "", "999", 999},
+		{"above the codes", `"currencyCode":1000`, "", "1000", 0},
+		{"zero", `"currencyCode":"000"`, "", "000", 0},
 		{"not a currency", `"currencyCode":-1`, "", "-1", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

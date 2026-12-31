@@ -1,9 +1,9 @@
 // Package retry repeats a request after a temporary failure: the number of
 // attempts, the pauses between them and the server's hint for a pause. The
 // root client, installment and jar use it, so that they load the bank alike
-// and there is one copy of the rules. Which request may be repeated, and which
-// failure is temporary, is for the client to decide: it returns a
-// [Transient] for one that is.
+// and there is one copy of the rules. Which answer is worth
+// another attempt says [Temporary]. Which request may be repeated is for the
+// client to decide: it returns a [Transient] for a failure that is retried.
 package retry
 
 import (
@@ -37,6 +37,21 @@ type Policy struct {
 	// Sleep waits between attempts; nil means the function Sleep. Tests replace
 	// it to see the pauses without waiting for them.
 	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// Temporary reports whether an answer with status may pass by itself, so that
+// a request that is safe to repeat is worth another attempt: the limit, and
+// every 5xx but 501 and 505. Those two say that the server does not support
+// the request, and it would say so again.
+func Temporary(status int) bool {
+	switch status {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		return false
+	default:
+		return status >= 500 && status <= 599
+	}
 }
 
 // Sleep waits for d or until ctx ends, whichever comes first.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/vtopc/epoch"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
@@ -153,6 +154,8 @@ func readWebhookFields(body []byte) (p WebhookPayment, reason string) {
 		return p, "payment.currencyCode: empty"
 	case strings.TrimSpace(string(p.Status)) == "":
 		return p, "payment.status: empty"
+	case isNumber(p.CurrencyCode) && !isCurrencyNumber(p.CurrencyCode):
+		return p, "payment.currencyCode: an integer out of range"
 	}
 	payment := eventjson.Once(root, "payment")
 	for _, t := range []struct {
@@ -181,6 +184,21 @@ func readWebhookFields(body []byte) (p WebhookPayment, reason string) {
 	}
 
 	return p, ""
+}
+
+// isNumber reports whether s is a number, of any length, and not a name.
+func isNumber(s string) bool {
+	digits := strings.TrimLeft(s, "+-")
+
+	return digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
+// isCurrencyNumber reports whether s is a currency code. A name is not looked
+// at: the bank may send one that the SDK does not know yet.
+func isCurrencyNumber(s string) bool {
+	_, ok := currency.Parse(s)
+
+	return ok
 }
 
 // accepts reports whether v, as eventjson reads it, has the type k.

@@ -121,7 +121,8 @@ type WebhookPayment struct {
 	// the direction is told by [WebhookEvent.Type], not by the sign. Use
 	// [WebhookPayment.AmountMoney] to calculate with it.
 	Amount json.Number `json:"amount"`
-	// CurrencyCode is an ISO 4217 letter code such as "UAH", as sent.
+	// CurrencyCode is an ISO 4217 letter code such as "UAH", as sent. An
+	// event with a number that is not 1 to 999 there is an unparsed one.
 	CurrencyCode     string `json:"currencyCode"`
 	ReceiptID        string `json:"receiptId,omitempty"`
 	SalaryRegistryID string `json:"salaryRegistryId,omitempty"`
