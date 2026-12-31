@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ClientInfo returns the data of the client whose access was granted
@@ -36,11 +37,12 @@ import (
 // a format of its own and does not describe it, so it may end in that error.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	var out bank.ClientInfo
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("permissions", out.Permissions); err != nil {
+	if err := requireField(seen, "permissions", out.Permissions); err != nil {
 		return &out, err
 	}
 

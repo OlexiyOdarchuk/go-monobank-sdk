@@ -42,7 +42,7 @@ func TestAddressIsSentAsWrittenOrRefused(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var sent []string
+			sent := make(chan string, 8) // the server sends on its own goroutine
 			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				raw, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
@@ -50,7 +50,7 @@ func TestAddressIsSentAsWrittenOrRefused(t *testing.T) {
 				if len(raw) > 0 {
 					assert.NoError(t, json.Unmarshal(raw, &body))
 				}
-				sent = append(sent, body.WebHookURL+body.CallbackURL+r.Header.Get("X-Callback"))
+				sent <- body.WebHookURL + body.CallbackURL + r.Header.Get("X-Callback")
 				_, _ = w.Write([]byte(`{"requestId":"1","deeplink":"https://mbnk.app/x","tokenRequestId":"1","acceptUrl":"https://mbnk.app/x"}`))
 			})
 			for _, tc := range webhookurltest.Refused {
@@ -70,9 +70,9 @@ func TestAddressIsSentAsWrittenOrRefused(t *testing.T) {
 				allowed = slices.Concat(allowed, webhookurltest.AllowedNonASCII)
 			}
 			for _, tc := range allowed {
-				sent = nil
 				require.NoError(t, m.call(c, tc.URL), tc.Name)
-				assert.Equal(t, []string{tc.URL}, sent, tc.Name)
+				require.Len(t, sent, 1, tc.Name)
+				assert.Equal(t, tc.URL, <-sent, tc.Name)
 			}
 		})
 	}

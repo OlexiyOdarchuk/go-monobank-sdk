@@ -28,6 +28,7 @@
   "GET /api/merchant/t2p/terminal/payment/external/status",
   "GET /api/merchant/wallet",
   "GET /bank/currency",
+  "GET /bank/jar/{longJarId}",
   "GET /bank/sync",
   "GET /ext/v1/accounts",
   "GET /ext/v1/accounts/{IBAN}",

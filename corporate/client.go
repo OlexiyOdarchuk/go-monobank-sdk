@@ -96,6 +96,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrEmptyAuthMaker is returned from [New] when authMaker is nil.
@@ -163,11 +164,14 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 	if authMaker == nil {
 		return nil, ErrEmptyAuthMaker
 	}
-	return &Client{
+	c := &Client{
 		c:          monobank.New(opts...),
 		authMaker:  authMaker,
 		grantsPace: &grantsPace{},
-	}, nil
+	}
+	undocopt.Install(&c.c, undocumented)
+
+	return c, nil
 }
 
 // Close releases the client's background resources (see

@@ -83,7 +83,9 @@ func SensitiveEnum[T ~string](r *Registry, values ...T) {
 // number as it was written. Nothing of the value is kept, nor its type,
 // when t is a [SensitiveEnum], or when the field has a name in
 // sensitiveNames, marked or not.
+// A hidden field is always shown as a string.
 func (r *Registry) EnumHit(t reflect.Type, path Path, value string, got JSONType) EnumHit {
+	path = path.shown()
 	if r.withheld(t, path.String()) {
 		return withheldHit(path)
 	}
@@ -121,8 +123,12 @@ func (r *Registry) EnumKnown(t reflect.Type, v string) (registered, known bool) 
 
 // Keys registers that t, which has its own UnmarshalJSON, reads the keys
 // of the struct wire, by wire's JSON tags. A type that decodes through a
-// copy of itself (type raw T) passes itself as wire. Without this, the
-// keys under t are shown as "?".
+// copy of itself (type raw T) passes itself as wire, and one that reads a
+// list or a map passes that. Without this, the keys under t are shown as
+// "?".
+//
+// A field of wire whose type reads more than its own JSON type says so with
+// a method ReadsAs, see [readsAs].
 func (r *Registry) Keys(t, wire reflect.Type) {
 	r.wire[t] = wire
 	r.changed()
@@ -134,6 +140,12 @@ func (r *Registry) Leaf(t reflect.Type, jt JSONType) {
 	r.leaves[t] = jt
 	r.changed()
 }
+
+// readsAs is a type with its own UnmarshalJSON that stands for another one,
+// such as an int that may also come as text, or a value that is dropped when
+// it does not fit. A report gives the names and the expected type of the
+// other; what the decoder takes is no mismatch.
+type readsAs interface{ ReadsAs() reflect.Type }
 
 // nodeKind says how a model type reads JSON.
 type nodeKind uint8
@@ -159,8 +171,10 @@ type node struct {
 	jt   JSONType
 	// enum is the type when it is a registered enum.
 	enum bool
-	// typ is the Go type a leaf decodes into.
+	// typ is the Go type a leaf decodes into, and own that it has a decoder
+	// of its own that the registry describes; then typ is set for any kind.
 	typ reflect.Type
+	own bool
 	// quoted is a leaf with the ",string" option: its value comes as a
 	// JSON string that holds it.
 	quoted bool
@@ -195,6 +209,29 @@ func (n *node) lookup(key string) (int, bool) {
 	i, ok := n.byName[strings.ToLower(key)]
 
 	return i, ok
+}
+
+// at is the field at path, as [Path.String] writes it, and its JSON type. It
+// stops before a name the schema does not have.
+func (n *node) at(path string) (p Path, jt JSONType) {
+	for seg := range strings.SplitSeq(path, ".") {
+		name := strings.TrimRight(seg, elemSeg)
+		if name != "" {
+			i, ok := n.lookup(name)
+			if !ok {
+				break
+			}
+			p, n = p.with(n.fields[i].name), n.fields[i].node
+		}
+		for range strings.Count(seg, elemSeg) {
+			if n.kind != listNode {
+				break
+			}
+			p, n = p.with(elemSeg), n.elem
+		}
+	}
+
+	return p.shown(), n.jt
 }
 
 var (
@@ -233,11 +270,23 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 		return n
 	}
 	if w, ok := r.wire[t]; ok {
-		r.fillStruct(n, w, memo)
+		if n.own = true; w.Kind() == reflect.Struct {
+			r.fillStruct(n, w, memo)
+
+			return n
+		}
+		*n = *r.build(w, memo)
+		n.typ, n.own = t, true
 
 		return n
 	}
 	pt := reflect.PointerTo(t)
+	if as, ok := reflect.New(t).Interface().(readsAs); ok {
+		*n = *r.build(as.ReadsAs(), memo)
+		n.typ, n.own = t, true
+
+		return n
+	}
 	switch {
 	case pt.Implements(jsonUnmarshaler) || t.Implements(jsonUnmarshaler):
 		if t == reflect.TypeFor[json.RawMessage]() {

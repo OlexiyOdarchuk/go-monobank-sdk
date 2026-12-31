@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
@@ -102,6 +104,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payment/prepare", bytes.NewReader(body))
 	if err != nil {
@@ -114,7 +117,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, seen.Missing("id", errNoIDOfWrite)
 	}
 
 	return &out, nil
@@ -244,6 +247,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 	if err := checkPathID("id", id); err != nil {
 		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payment/"+url.PathEscape(id)+"/state", http.NoBody)
 	if err != nil {
@@ -254,7 +258,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {
-		return nil, noFieldError("state")
+		return nil, seen.Missing("state", noFieldError("state"))
 	}
 
 	return &out, nil
@@ -278,6 +282,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 	q.Set("externalReference", externalReference)
 	uri := "/ext/v1/payment/state?" + q.Encode()
 
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -287,7 +292,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {
-		return nil, noFieldError("state")
+		return nil, seen.Missing("state", noFieldError("state"))
 	}
 
 	return &out, nil

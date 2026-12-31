@@ -1,0 +1,143 @@
+package undocopt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"reflect"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+)
+
+// Response is what the root client keeps of an answer.
+type Response struct {
+	Package func() *Package
+	Logger  *slog.Logger
+	// Method and Path are the request's, the path escaped and without that of
+	// the base URL.
+	Method, Path string
+	Status       int
+	// Parts gives the rest: the options, the attempt, the query, the headers
+	// and the request's body. It is called only when there may be something to
+	// report.
+	Parts func(*Package) undoc.SeenParts
+}
+
+// Answer is the answer of one call, in which its client looks for
+// undocumented behaviour. The root client fills it after each attempt and
+// looks at what it decodes itself; a package that decodes an answer, or
+// finds that a field is missing, tells it here. None of the methods changes
+// anything for the call. Those of an Answer that was not filled, because the
+// call failed before, do nothing.
+type Answer struct {
+	Response
+
+	model reflect.Type
+	body  []byte
+}
+
+type key struct{}
+
+// Watch returns a context whose call keeps its answer in the [Answer].
+func Watch(ctx context.Context) (context.Context, *Answer) {
+	a := new(Answer)
+
+	return With(ctx, a), a
+}
+
+// With puts a into ctx; nil takes it out.
+func With(ctx context.Context, a *Answer) context.Context { return context.WithValue(ctx, key{}, a) }
+
+// From returns the Answer of [Watch], or nil.
+func From(ctx context.Context) *Answer {
+	a, _ := ctx.Value(key{}).(*Answer)
+
+	return a
+}
+
+// Set keeps r in place of the answer of an earlier attempt.
+func (a *Answer) Set(r Response) { *a = Answer{Response: r} }
+
+// Decoded reports the values in v that their enums do not know, or why body
+// did not decode into v. v is a pointer to the type that has the names of the
+// body in its JSON tags. body is nil when it is not JSON.
+//
+// A body that breaks off is no behaviour of the API and is passed over. Do not
+// call it for an empty one.
+func (a *Answer) Decoded(v any, body []byte, err error) {
+	if brokeOff(err) && !json.Valid(body) {
+		return
+	}
+	a.model, a.body = reflect.TypeOf(v), body
+	a.look(func(pkg *Package) {
+		missing, isMissing := errors.AsType[interface {
+			error
+			MissingField() string
+		}](err)
+		switch {
+		case isMissing:
+			a.answer(pkg, undoc.ReturnedDecodeError).Missing(missing.MissingField())
+		case err != nil:
+			a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(err)
+		case pkg.Models.Unknown(v):
+			a.answer(pkg, undoc.DecodedAsUnknown).Values(v)
+		}
+	})
+}
+
+// brokeOff reports whether err, of encoding/json, says that a body ends in the
+// middle of a value.
+func brokeOff(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	syntax, ok := errors.AsType[*json.SyntaxError](err)
+
+	return ok && syntax.Error() == "unexpected end of JSON input"
+}
+
+// Missing gives the warn that the answer, already given to [Answer.Decoded],
+// came without the field at path, and returns err. path is spelled as
+// [undoc.Answer.Missing] says.
+func (a *Answer) Missing(path string, err error) error {
+	a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Missing(path) })
+
+	return err
+}
+
+// Refused reports an answer with a status the call did not expect, when the
+// API does not document it. known says that body is an error of the API.
+func (a *Answer) Refused(body []byte, known bool) {
+	a.body = body
+	a.look(func(pkg *Package) {
+		if pkg.KnownError != nil {
+			known = pkg.KnownError(body)
+		}
+		if e := undoc.EndpointOf(pkg.Client, a.Method, a.Path); e.Unexpected(a.Status, known, body) {
+			a.answer(pkg, undoc.ReturnedAPIError).Status(e, known)
+		}
+	})
+}
+
+func (a *Answer) look(f func(*Package)) {
+	if a.Package != nil {
+		undoc.Guard(a.Logger, func() { f(a.Package()) })
+	}
+}
+
+func (a *Answer) answer(pkg *Package, action undoc.Action) undoc.Answer {
+	where := undoc.EndpointOf(pkg.Client, a.Method, a.Path).Where()
+
+	return undoc.Answer{
+		Logger: a.Logger, Where: where, Action: action, Models: pkg.Models,
+		Seen: func() undoc.SeenParts {
+			s := a.Parts(pkg)
+			s.Client, s.Status, s.BodyType, s.Body = pkg.Client, a.Status, a.model, a.body
+			s.RequestType = pkg.Requests[where.String()]
+
+			return s
+		},
+	}
+}

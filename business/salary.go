@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrBatchSize is returned by [Client.SubmitSalaryRegistryBatch] when
@@ -110,6 +112,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {
@@ -122,7 +125,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, seen.Missing("id", errNoIDOfWrite)
 	}
 
 	return &out, nil
@@ -170,6 +173,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 	if err := checkUUID("id", id); err != nil {
 		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/"+url.PathEscape(id)+"/status", http.NoBody)
 	if err != nil {
@@ -180,7 +184,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.Status)) == "" {
-		return nil, noFieldError("status")
+		return nil, seen.Missing("status", noFieldError("status"))
 	}
 
 	return &out, nil
@@ -255,6 +259,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {
@@ -267,7 +272,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, seen.Missing("id", errNoIDOfWrite)
 	}
 
 	return &out, nil

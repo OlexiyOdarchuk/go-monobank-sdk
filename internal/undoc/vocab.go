@@ -317,13 +317,21 @@ var queryNames = []string{
 var sensitiveNames = []string{"documentType", "gender"}
 
 // sensitivePath reports whether the field at path, as [Path.String] writes
-// it, is one of sensitiveNames, or an element of it.
+// it, is one of sensitiveNames, or anything inside it.
 func sensitivePath(path string) bool {
-	for strings.HasSuffix(path, elemSeg) {
-		path = strings.TrimSuffix(path, elemSeg)
+	for name := range strings.SplitSeq(path, ".") {
+		if index(sensitiveNames, strings.TrimRight(name, elemSeg)) >= 0 {
+			return true
+		}
 	}
 
-	return index(sensitiveNames, path[strings.LastIndexByte(path, '.')+1:]) >= 0
+	return false
+}
+
+// sensitiveKey reports whether a key of a body is one of sensitiveNames, in
+// any case, as a decoder may read it.
+func sensitiveKey(key string) bool {
+	return slices.ContainsFunc(sensitiveNames, func(n string) bool { return strings.EqualFold(n, key) })
 }
 
 // The platforms Go builds for (go tool dist list).

@@ -56,6 +56,9 @@ func TestBankRequestHandler_Undocumented(t *testing.T) {
 		"whole":         undoctest.Signed(`{"type":"StatementItem","data":{"account":"SECRET","statementItem":{"id":"SECRET","time":1789043696,"amount":1}}}`, 200),
 		"no id":         undoctest.Signed(`{"type":"StatementItem","data":{"account":"SECRET","statementItem":{}}}`, 200),
 		"other account": undoctest.Signed(strings.Replace(broken, `"account":"SECRET"`, `"account":"x"`, 1), 200),
+		"other case":    undoctest.Signed(`{"Type":"NewKind","data":["SECRET"]}`, 200),
+		"two types":     undoctest.Signed(`{"type":"StatementItem","type":"NewKind","data":["SECRET"]}`, 200),
+		"both cases":    undoctest.Signed(strings.Replace(broken, `{`, `{"TYPE":"NewKind",`, 1), 200, at+`unparsed "data.statementItem.amount" passed-raw-to-OnRequest 200`),
 		"no type":       undoctest.Signed(`{"requestId":"SECRET"}`, 200),
 		"not JSON":      undoctest.Signed(`SECRET`, 200),
 	}, forgeries)

@@ -128,6 +128,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Base URLs of the three environments the spec publishes. Production
@@ -247,7 +248,10 @@ func New(opts ...monobank.Option) *Client {
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	c := &Client{c: monobank.New(append(base, opts...)...)}
+	undocopt.Install(&c.c, undocumented)
+
+	return c
 }
 
 // NewSandbox returns a [Client] aimed at [BaseURLSandbox], for
