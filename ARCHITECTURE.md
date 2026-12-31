@@ -661,10 +661,10 @@ A deadline set by middleware is replaced. A method a receiver does not take is a
 with `Allow`; only the personal one takes `GET` and `HEAD`, as only its spec describes a
 check with `GET`. Where the deadline cannot be set, the body is read without it and the
 server's own
-timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
-JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
-how long a body may go without new data. When the handler reads the body, as it always does
-on the business route, the earlier of the two ends the read.
+timeouts apply. The routes of `laravelmonobank` are mounted with `Router.Handle`, so the handler
+reads the body there too, before Laravel parses it: a signed body Laravel would refuse with its
+own 400 reaches the handler, and its answers and limits hold. Laravel's `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data, applies as well; the earlier of the two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
@@ -866,8 +866,7 @@ function still finishes and is recorded.
 
 `laravelmonobank` mounts this receiver as a bare POST route when its `OnEvent` is set. The
 path is public, as the handler checks the token and the signature
-itself. It is mounted with `Router.Handle`, so that the handler and not Laravel reads the body: a
-signed body that Laravel would refuse with a 400, final for the bank, reaches `OnUnparsed`. The application serves the token endpoint and supplies `Tokens`; an error of its
+itself. The application serves the token endpoint and supplies `Tokens`; an error of its
 functions goes only to `OnError`, never to Laravel's log.
 
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the

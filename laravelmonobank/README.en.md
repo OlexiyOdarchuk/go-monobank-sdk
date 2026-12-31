@@ -54,15 +54,13 @@ outside local development), in a trace's `url.path`, in the platform's access lo
 error reports sent to a third-party service and in log lines written while a request is
 handled: keep all of them as private as `.env`.
 
-Laravel reads a JSON body before the SDK's handler runs, so only Laravel's limit applies to
-it: `SERVER_BODY_TIMEOUT`, how long a body may go without new data (60 s by default, 0
-disables it), not the total time. A body the handler reads itself is also limited by
-`BodyTimeout` in the webhook's options, for the whole body: 0 means 10 s, a negative value no
-limit of the handler's own. The limit that ends first applies.
-
-The corp-api handler reads every body itself, JSON too, so its `BodyTimeout` and `MaxBodyBytes`
-apply, and a signed body that is not valid JSON reaches `OnUnparsed`. Laravel's own limit of a
-body's size (2 MiB by default) applies on top of them.
+The SDK's handler reads the body itself, JSON too, before Laravel would parse it. So a signed
+body that is not valid JSON reaches `OnUnparsed` (installment has none: the bank gets a 400 and
+`OnError` the reason), and the answer is always the handler's. `MaxBodyBytes` and `BodyTimeout`
+in the webhook's options apply: `BodyTimeout` limits the reading of the whole body, 0 means
+10 s, a negative value no limit of the handler's own. Laravel's limits apply too, and the one
+reached first counts: `SERVER_BODY_TIMEOUT`, how long a body may go without new data (60 s by
+default, 0 disables it), and the size of a body, 2 MiB by default.
 
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,

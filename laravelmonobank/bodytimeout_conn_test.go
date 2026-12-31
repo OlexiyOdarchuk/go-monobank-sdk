@@ -20,9 +20,8 @@ import (
 	"go.laravel.com/laraveltest"
 )
 
-// Laravel reads a JSON body before the handler, and leaves one of another
-// type to it; on the business route the handler reads both. Whoever reads, the read ends at the earlier of the limits that
-// apply, and the answer is 408.
+// The handler reads a body of any type, and the read ends at the earlier of
+// its own limit and Laravel's: the answer is 408.
 func TestABodyThatStopsArriving(t *testing.T) {
 	const short, long = 150 * time.Millisecond, time.Minute
 	for name, tt := range map[string]struct {
@@ -30,7 +29,8 @@ func TestABodyThatStopsArriving(t *testing.T) {
 		contentType    string
 		laravel, route time.Duration
 	}{
-		"JSON, Laravel's limit":                 {personalPath, "application/json", short, long},
+		"JSON, Laravel's limit first":           {personalPath, "application/json", short, long},
+		"JSON, the handler's first":             {personalPath, "application/json", long, short},
 		"another type, Laravel's limit first":   {personalPath, "text/plain", short, long},
 		"another type, the handler's first":     {personalPath, "text/plain", long, short},
 		"another type, the handler's only":      {personalPath, "text/plain", 0, short},

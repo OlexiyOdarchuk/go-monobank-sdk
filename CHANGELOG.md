@@ -486,8 +486,8 @@
 - **Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API
   relay (#521).** Нуль означає типові 10 с, від’ємне значення вимикає власну межу.
   Дедлайн, який встановив middleware, обробник замінює. Так само й на маршрутах
-  `laravelmonobank`, але тіло JSON Laravel читає ще до обробника, тож для нього діє лише
-  межа Laravel: `SERVER_BODY_TIMEOUT`, скільки часу тіло може не надсилати нових даних.
+  `laravelmonobank`: тіло там читає сам обробник ще до розбору в Laravel, тож підписане тіло, яке
+  не є правильним JSON, потрапляє в `OnUnparsed` (#646). `SERVER_BODY_TIMEOUT` Laravel діє теж.
 
 - **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
   частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє

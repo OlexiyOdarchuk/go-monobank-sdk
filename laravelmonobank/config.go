@@ -100,10 +100,8 @@ type Config struct {
 
 	// BodyTimeout in the options of the webhooks below limits the reading
 	// of the whole body by the handler: 0 means 10 s, a negative value no
-	// limit of its own. Laravel reads a JSON body before the handler, so
-	// only Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a
-	// body may go without new data. The business handler reads every body
-	// itself, so for it both limits apply, and the earlier one ends the read.
+	// limit of its own. Laravel's SERVER_BODY_TIMEOUT, how long a body may
+	// go without new data, applies too, and the earlier one ends the read.
 
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
