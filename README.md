@@ -1500,8 +1500,8 @@ stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
-// Повернення звіряються лише із заданим LocalPayment.Refunded; якщо повернень не було,
-// Refunded: &money.Money{} покаже кожне з cancelList.
+// Повернення звіряються завжди: без LocalPayment.Refunded кожне з cancelList — розбіжність
+// "refund".
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або
