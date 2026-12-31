@@ -790,7 +790,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			}
 		}
 
-		return c.attempt(p, &call, call.Clone(ctx), v, expectedStatusCodes, r)
+		return c.attempt(p, &call, call.Clone(withResendCount(ctx, p.attempt)), v, expectedStatusCodes, r)
 	}
 
 	err = c.retry.Run(ctx, attemptFn)
@@ -1515,6 +1515,23 @@ func (c *Client) authorize(call, req *http.Request) error {
 	}
 
 	return addPathPrefix(req.URL, c.baseURL)
+}
+
+// resendKey is the context key for the number of a repeat, an int from 1, in the
+// request of its attempt: a request hook sees one attempt and cannot tell which.
+// otelmonobank has the same key. An unnamed struct type with an exported field
+// is one type in both modules, so it needs no version of this one to build.
+var resendKey any = struct{ MonobankResendCount struct{} }{}
+
+// withResendCount returns ctx for an attempt after n others. A first attempt has
+// no number; the 0 hides that of another call, whose hook made this one with
+// the context of its request.
+func withResendCount(ctx context.Context, n int) context.Context {
+	if n == 0 && ctx.Value(resendKey) == nil {
+		return ctx
+	}
+
+	return context.WithValue(ctx, resendKey, n)
 }
 
 // attemptError is what response hooks get on a transport failure. The

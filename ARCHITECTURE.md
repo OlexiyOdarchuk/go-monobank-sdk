@@ -1825,7 +1825,10 @@ Unit tests run against fake servers. Tests against monobank itself are behind th
 
 The root module is `.../go-monobank-sdk/v2` and follows SemVer. `otelmonobank` is a module
 of its own, tagged `otelmonobank/vX.Y.Z`, so that users without OpenTelemetry do not get
-its dependencies. `laravelmonobank` is a module of its own too, tagged
+its dependencies. It builds with released versions of the root module, so what it needs of a
+newer one it reads without a name from it: the request of a failed attempt by the method
+`Request()` of the error, the number of a repeat by a context key of an unnamed struct type
+(`resendKey` in `client.go`). `laravelmonobank` is a module of its own too, tagged
 `laravelmonobank/v0.Y.Z` with `Y` the minor version of Laravel Go: it needs Go 1.27 and
 the framework, which the root module must not. It is not in `go.work` (that would raise
 the workspace to Go 1.27), and its `go.mod` replaces the root module with `../`, so it
