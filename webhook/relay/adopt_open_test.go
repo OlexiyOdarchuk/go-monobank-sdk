@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,8 +71,7 @@ func answering(t *testing.T, answers []int) string {
 // The result is unknown when the client says so of the same answers.
 func TestAdoptionMayHaveBeenDone(t *testing.T) {
 	const (
-		undone  = "the target is undone"
-		kept    = "the target stays, the result is known"
+		undone  = "the target is as it was"
 		unknown = "the target stays, the result is unknown"
 	)
 	for name, tt := range map[string]struct {
@@ -79,23 +80,25 @@ func TestAdoptionMayHaveBeenDone(t *testing.T) {
 		dials   int32 // the connections made before one is refused, 0 for all
 		refused bool  // no connection at all
 		want    string
+		wider   bool // unknown to the relay only
 	}{
 		"400":                     {answers: []int{400}, want: undone},
 		"403":                     {answers: []int{403}, want: undone},
 		"408":                     {answers: []int{408}, want: unknown},
-		"429":                     {answers: []int{429}, want: kept},
+		"429":                     {answers: []int{429}, want: undone},
 		"500":                     {answers: []int{500}, want: unknown},
 		"503":                     {answers: []int{503}, want: unknown},
 		"201":                     {answers: []int{201}, want: unknown},
 		"302":                     {answers: []int{302}, want: unknown},
 		"lost":                    {answers: []int{lostAnswer}, want: unknown},
-		"no connection":           {refused: true, want: kept},
-		"429 to every attempt":    {answers: []int{429, 429, 429}, unsafe: true, want: kept},
-		"429, 400":                {answers: []int{429, 400}, unsafe: true, want: kept},
+		"no connection":           {refused: true, want: undone},
+		"429 to every attempt":    {answers: []int{429, 429, 429}, unsafe: true, want: undone},
+		"429, 400":                {answers: []int{429, 400}, unsafe: true, want: undone},
 		"500, 400":                {answers: []int{500, 400}, unsafe: true, want: unknown},
 		"500, 429, 429":           {answers: []int{500, 429, 429}, unsafe: true, want: unknown},
 		"429, 500, 400":           {answers: []int{429, 500, 400}, unsafe: true, want: unknown},
 		"429, lost":               {answers: []int{429, lostAnswer}, unsafe: true, want: unknown},
+		"429, then no connection": {answers: []int{429}, unsafe: true, dials: 1, want: unknown, wider: true},
 		"500, then no connection": {answers: []int{500}, unsafe: true, dials: 1, want: unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -112,7 +115,7 @@ func TestAdoptionMayHaveBeenDone(t *testing.T) {
 			}
 			c := personal.New("token", opts(nil)...)
 			defer c.Close()
-			assert.Equal(t, tt.want == unknown, monobank.MayHaveBeenDone(c.SetWebHook(t.Context(), adoptedInto)), "the client itself")
+			assert.Equal(t, tt.want == unknown && !tt.wider, monobank.MayHaveBeenDone(c.SetWebHook(t.Context(), adoptedInto)), "the client itself")
 			adoptThrough(t, adoptedInto, "token", opts, func(t *testing.T, r *Relay, before []storedTarget, err error) {
 				t.Helper()
 				sayUnknown(t, err, tt.want == unknown)
@@ -123,7 +126,6 @@ func TestAdoptionMayHaveBeenDone(t *testing.T) {
 
 					return
 				}
-				assert.Contains(t, err.Error(), "call AdoptExisting again: ")
 				after := adoptedTargets(r)
 				require.Len(t, after, 1)
 				assert.False(t, after[0].Paused, "adopted, whatever it was before")
@@ -138,6 +140,9 @@ func TestAdoptionMayHaveBeenDoneThroughAnotherClient(t *testing.T) {
 	own := errors.New("own request: reset")
 	first := func(errs []error) error { return errs[0] }
 	last := func(errs []error) error { return errs[len(errs)-1] }
+	answers := func(status int) func([]error) error {
+		return func([]error) error { return &monobank.APIError{StatusCode: status} }
+	}
 	for name, tt := range map[string]struct {
 		answers []int // one for each call
 		noCtx   bool
@@ -148,6 +153,9 @@ func TestAdoptionMayHaveBeenDoneThroughAnotherClient(t *testing.T) {
 		"lost, then 429":                  {answers: []int{lostAnswer, 429}, give: last, unknown: true},
 		"429, then lost, the 429 is told": {answers: []int{429, lostAnswer}, give: first, unknown: true},
 		"429, then a request of its own":  {answers: []int{429}, give: func([]error) error { return own }, unknown: true},
+		"429, then a 500 of its own":      {answers: []int{429}, give: answers(500), unknown: true},
+		"429, then a 408 of its own":      {answers: []int{429}, give: answers(408), unknown: true},
+		"429, then a 302 of its own":      {answers: []int{429}, give: answers(302), unknown: true},
 		"500 without the ctx":             {answers: []int{500}, noCtx: true, give: last, unknown: true},
 		"429 without the ctx":             {answers: []int{429}, noCtx: true, give: last, unknown: true},
 	} {
@@ -168,7 +176,7 @@ func TestAdoptionMayHaveBeenDoneThroughAnotherClient(t *testing.T) {
 				return tt.give(errs)
 			}})
 			sayUnknown(t, err, tt.unknown)
-			assert.Len(t, r.Targets(), 1)
+			assert.Equal(t, tt.unknown, len(r.Targets()) == 1)
 		})
 	}
 
@@ -231,6 +239,7 @@ func TestAdoptionWithAnUnknownResultHidesItsCause(t *testing.T) {
 	fakeTargets(t, r)
 	err := r.AdoptExisting(t.Context(), &settingBank{adoptionBank{}, c})
 	sayUnknown(t, err, true)
+	assert.Equal(t, "relay: set the bank's webhook: "+unknownText+"write tcp failed", err.Error())
 	require.ErrorIs(t, err, cause, "Is still sees it")
 	assert.False(t, errors.As(err, new(secretError)))
 	assert.False(t, errors.As(err, new(*net.OpError)))
@@ -255,4 +264,118 @@ func TestAdoptionWithAnUnknownResultShowsItsTextOnly(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&out, nil)).Error("x", "err", err)
 	assert.NotContains(t, out.String(), "s3cret")
 	assert.Contains(t, out.String(), text)
+}
+
+// The limiter failed, or the context ended, before the retry of a call that
+// got a 429: the client and the relay say that nothing was done.
+func TestAdoptionThatEndedAfterA429(t *testing.T) {
+	for name, wait := range map[string]func(cancel func(), ctx context.Context) error{
+		"limiter": func(func(), context.Context) error { return errState },
+		"context": func(cancel func(), ctx context.Context) error { cancel(); return ctx.Err() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			adoptThrough(t, adoptedInto, "token", func(cancel func()) []monobank.Option {
+				calls := 0
+
+				return []monobank.Option{
+					monobank.WithBaseURL(answering(t, []int{429})), monobank.WithUnsafeRetries(true),
+					monobank.WithRetry(2, time.Millisecond, time.Millisecond),
+					monobank.WithRateLimiter(limiterFunc(func(ctx context.Context) error {
+						if calls++; calls > 1 {
+							return wait(cancel, ctx)
+						}
+
+						return nil
+					})),
+				}
+			}, func(t *testing.T, r *Relay, before []storedTarget, err error) {
+				t.Helper()
+				sayUnknown(t, err, false)
+				assert.Equal(t, before, adoptedTargets(r))
+			})
+		})
+	}
+}
+
+// A call after an unknown result that ends in a refusal leaves the target of
+// the first one, and the calls after a refusal find the old address again.
+func TestAdoptionRepeatedUntilItIsDone(t *testing.T) {
+	c := personal.New("token", monobank.WithBaseURL(answering(t, []int{429, 500, 429, 200})))
+	defer c.Close()
+	r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+	fakeTargets(t, r)
+	b := &customBank{adoptionBank: adoptionBank{url: adoptedURL}}
+	b.set = func(ctx context.Context, uri string) error {
+		err := c.SetWebHook(ctx, uri)
+		if err == nil {
+			b.url = uri
+		}
+
+		return err
+	}
+	sayUnknown(t, r.AdoptExisting(t.Context(), b), false)
+	assert.Empty(t, r.Targets())
+	assert.Equal(t, adoptedURL, b.url)
+
+	sayUnknown(t, r.AdoptExisting(t.Context(), b), true)
+	first := adoptedTargets(r)
+	require.Len(t, first, 1)
+
+	sayUnknown(t, r.AdoptExisting(t.Context(), b), false)
+	assert.Equal(t, first, adoptedTargets(r))
+	held(t, r)
+
+	require.NoError(t, r.AdoptExisting(t.Context(), b))
+	after := adoptedTargets(r)
+	require.Len(t, after, 1)
+	assert.Equal(t, adoptedURL, after[0].URL)
+	assert.NotEqual(t, adoptedURL, b.url)
+}
+
+// A target that somebody has changed during the call is theirs.
+func TestAdoptionRefusedWith429LeavesAnEditedTarget(t *testing.T) {
+	c := personal.New("token", monobank.WithBaseURL(answering(t, []int{429})))
+	defer c.Close()
+	r := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")})
+	fakeTargets(t, r)
+	err := r.AdoptExisting(t.Context(), &customBank{adoptionBank{url: adoptedURL}, func(ctx context.Context, uri string) error {
+		assert.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, pathTargets+"/"+r.Targets()[0].ID,
+			adminSecret, `{"paused":true}`).Code)
+
+		return c.SetWebHook(ctx, uri)
+	}})
+	sayUnknown(t, err, false)
+	after := adoptedTargets(r)
+	require.Len(t, after, 1)
+	assert.True(t, after[0].Paused)
+	held(t, r)
+}
+
+// An error of AdoptExisting names only the kind of a network failure.
+func TestBankErrorNamesTheKindOfANetworkFailure(t *testing.T) {
+	op := func(err error) error { return &net.OpError{Op: "dial", Net: "tcp", Err: err} }
+	secret := secretError{adoptedURL}
+	for name, tt := range map[string]struct {
+		cause error
+		want  string
+	}{
+		"refused":           {op(os.NewSyscallError("connect", syscall.ECONNREFUSED)), "dial tcp: " + syscall.ECONNREFUSED.Error()},
+		"errno alone":       {op(syscall.ECONNRESET), "dial tcp: " + syscall.ECONNRESET.Error()},
+		"through a proxy":   {&net.OpError{Op: "proxyconnect", Net: "tcp", Err: op(syscall.ECONNREFUSED)}, "proxyconnect tcp: " + syscall.ECONNREFUSED.Error()},
+		"timeout":           {op(os.ErrDeadlineExceeded), "dial tcp: timeout"},
+		"no such host":      {op(&net.DNSError{Err: adoptedURL, Name: adoptedURL, Server: adoptedURL, IsNotFound: true}), "dial tcp: no such host"},
+		"DNS timeout":       {op(&net.DNSError{Err: adoptedURL, Name: adoptedURL, IsTimeout: true}), "dial tcp: timeout"},
+		"DNS":               {op(&net.DNSError{Err: adoptedURL, Name: adoptedURL}), "dial tcp: DNS lookup failed"},
+		"another error":     {op(secret), "dial tcp failed"},
+		"no inner error":    {op(nil), "dial tcp failed"},
+		"syscall and error": {op(&os.SyscallError{Syscall: adoptedURL, Err: secret}), "dial tcp failed"},
+		"syscall and errno": {op(&os.SyscallError{Syscall: adoptedURL, Err: syscall.EPIPE}), "dial tcp: " + syscall.EPIPE.Error()},
+		"another op":        {&net.OpError{Op: adoptedURL, Net: "tcp", Err: syscall.EPIPE}, "the call: " + syscall.EPIPE.Error()},
+		"another net":       {&net.OpError{Op: "dial", Net: adoptedURL, Err: secret}, "the call failed"},
+		"not a network one": {secret, "the call failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, (&bankError{cause: tt.cause}).Error())
+		})
+	}
 }
