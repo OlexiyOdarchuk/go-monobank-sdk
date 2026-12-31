@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -31,10 +32,10 @@ func Beside(err error, out any) bool {
 	}
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || !slices.Contains(refused.ExpectedStatusCodes, refused.StatusCode) ||
-		lenient.ReadFailure(refused.Body) == (lenient.Failure{}) {
+		lenient.ReadFailure(jsonfield.WithoutMark(refused.Body)) == (lenient.Failure{}) {
 		return false
 	}
-	lenient.Fill(refused.Body, out)
+	lenient.Fill(jsonfield.WithoutMark(refused.Body), out)
 
 	return true
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -934,7 +935,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 		// nothing to tell it from a refusal, so it is one.
 		s := apiErr.StatusCode
 		wait = min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
-		page := s == http.StatusForbidden && (html || !jsonOrEmpty(apiErr.Body))
+		page := s == http.StatusForbidden && (html || !jsonOrEmpty(jsonfield.WithoutMark(apiErr.Body)))
 		switch {
 		case page:
 			// Before the report, so that a slow OnError lets no check through.
@@ -952,6 +953,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 		return checkUnavailable, nil, bankCheckInterval,
 			errors.New("relay: the bank could not be reached to check an account token")
 	}
+	body = jsonfield.WithoutMark(body)
 	root, ok := eventjson.Read(body)
 	if ok && (!utf8.Valid(body) || repeatsMember(root)) {
 		// JSON readers differ in what they make of such a body, so the

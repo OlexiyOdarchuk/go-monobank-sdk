@@ -128,7 +128,7 @@ func (a *answer) Truncate(n int) {
 }
 
 // WholeAnswer tells it that no other answer is needed.
-func (a *answer) WholeAnswer() bool { return jsonfield.Whole(a.body.Bytes()) }
+func (a *answer) WholeAnswer() bool { return jsonfield.Whole(jsonfield.WithoutMark(a.body.Bytes())) }
 
 // watch has a keep what [undocopt.Answer] needs of the answer to req.
 func (a *answer) watch(req *http.Request) {
@@ -227,7 +227,7 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		r.setHeaders(a.header)
 	}
 	if inAnswer { // it says of an error; what stands beside it is not lost
-		lenient.Fill(refused.Body, &out)
+		lenient.Fill(jsonfield.WithoutMark(refused.Body), &out)
 
 		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}
 	}
@@ -252,7 +252,7 @@ var errEmptyBody = fmt.Errorf("decode response: %w", monobank.ErrEmptyResponse)
 // read.
 func (a *answer) decode(readErr error, out any, required []string) error {
 	var value json.RawMessage
-	if err := json.NewDecoder(bytes.NewReader(a.body.Bytes())).Decode(&value); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(jsonfield.WithoutMark(a.body.Bytes()))).Decode(&value); err != nil {
 		switch {
 		case readErr != nil:
 			return readErr

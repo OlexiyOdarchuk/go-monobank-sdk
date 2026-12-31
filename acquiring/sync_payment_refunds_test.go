@@ -3,6 +3,7 @@ package acquiring
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,5 +116,69 @@ func TestUndocumented_currencyOfAnotherAnswer(t *testing.T) {
 		for _, r := range reports {
 			assert.Contains(t, r, "new-field", name)
 		}
+	}
+}
+
+// An error of another field does not hide that a refund is missing (#711).
+func TestInvoice_lostRefundBesideAnotherError(t *testing.T) {
+	const (
+		good  = `{"status":"success","amount":1,"ccy":980,"extRef":"e1"}`
+		lost  = `"cancelList":[` + good + `,5]`
+		entry = "cancelList[1]"
+		twice = `field "cancelList" is repeated`
+	)
+	for body, tt := range map[string]struct {
+		texts  []string
+		status bool // InvoiceStatus gives a result too
+	}{
+		`{"invoiceId":"a","amount":1,"ccy":980,` + lost + `}`:                                                  {[]string{"no status", entry}, true},
+		`{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x",` + lost + `}`:             {[]string{entry}, true},
+		`{"invoiceId":"a","status":"success","amount":1,"amount":1,"ccy":980,` + lost + `}`:                    {[]string{`field "amount" is repeated`, entry}, false},
+		`{"invoiceId":"a","status":"success","amount":1,"amount":1,"ccy":980,"cancelList":[],"CancelList":[]}`: {[]string{`field "amount" is repeated`, twice}, false},
+		`{"invoiceId":"a","status":"success","amount":1,"ccy":980,"cancelList":[],"cancelList":[]}`:            {[]string{twice}, false},
+		`{"invoiceId":"a","status":"success","amount":1,"ccy":980,` + lost + `,"x":`:                           {[]string{"decode response", entry}, false},
+		`{"invoiceId":"a","status":"success","errorDescription":"declined",` + lost + `}`:                      {[]string{"declined", entry}, false},
+		`{"invoiceId":"a","status":"success","errorDescription":"declined","cancelList":[],"cancelList":[]}`:   {[]string{"declined", twice}, false},
+		`{"status":"success","errCode":"Q7",` + lost + `}`:                                                     {[]string{"Q7", entry}, true},
+		`{"status":"success","errCode":"Q7","cancelList":[],"CANCELLIST":[]}`:                                  {[]string{"Q7", twice}, true},
+	} {
+		var out *InvoiceStatusResponse
+		check := func(err error, texts []string) {
+			t.Helper()
+			for _, text := range texts {
+				require.ErrorContains(t, err, text, body)
+				assert.Equal(t, 1, strings.Count(err.Error(), text), "%s: %v", body, err)
+			}
+			_, isRow := errors.AsType[*monobank.RowError](err)
+			assert.False(t, isRow, body)
+			if strings.Contains(body, "Q7") {
+				assert.Equal(t, ErrCode("Q7"), Code(err), body)
+			}
+		}
+		_, _, err := seen(t, body, func(ctx context.Context, c *Client) (err error) {
+			out, err = c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{Exp: "0642"}})
+
+			return err
+		})
+		check(err, tt.texts)
+		assert.True(t, monobank.MayHaveBeenDone(err), body)
+		require.NotNil(t, out, body)
+		if strings.Contains(body, lost) {
+			assert.Len(t, out.CancelList, 1, body)
+		}
+
+		_, _, err = seen(t, body, func(ctx context.Context, c *Client) (err error) {
+			out, err = c.InvoiceStatus(ctx, "a")
+
+			return err
+		})
+		if !tt.status {
+			require.Error(t, err, body)
+			assert.Nil(t, out, body)
+
+			continue
+		}
+		check(err, tt.texts)
+		require.NotNil(t, out, body)
 	}
 }

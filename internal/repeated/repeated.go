@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lostanswer"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
@@ -65,7 +66,7 @@ func noneLeft(call *notsent.Tracker, err error) bool {
 	if !errors.As(err, &answer) || answer.StatusCode != http.StatusNotFound || call.ErrorBodyCut() {
 		return false
 	}
-	body := bytes.TrimSpace(answer.Body)
+	body := bytes.TrimSpace(jsonfield.WithoutMark(answer.Body))
 
 	return len(body) == 0 || body[0] == '{' && json.Valid(body)
 }

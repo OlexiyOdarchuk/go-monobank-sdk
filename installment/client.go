@@ -903,6 +903,7 @@ func (c *Client) attempt(
 
 	// An error answer is JSON or a gateway page, never a PDF.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+	respBody = jsonfield.WithoutMark(respBody)
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300
 	switch {
 	case readErr == nil || success:
@@ -958,6 +959,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limi
 // when out is nil.
 func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any, limit int64) error {
 	body, err := c.readResponse(r, path, limit)
+	body = jsonfield.WithoutMark(body)
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		readPart(body, out)
 
@@ -1084,7 +1086,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		if len(body) == 0 {
 			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 		}
-		if err := refusal(body); err != nil {
+		if err := refusal(jsonfield.WithoutMark(body)); err != nil {
 			return err
 		}
 		// A proxy or a gateway can answer 200 with a page of its own.
@@ -1131,7 +1133,7 @@ func decodeAPIError(resp *http.Response, path string, body []byte) error {
 // it decodes is not the test: a body cut short by a proxy or by the
 // read limit does not, and still holds the fields it echoes.
 func looksLikeJSON(body []byte) bool {
-	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	b := bytes.TrimLeft(body, "\ufeff \t\r\n") // also behind marks that are no JSON
 	if len(b) == 0 {
 		return false
 	}

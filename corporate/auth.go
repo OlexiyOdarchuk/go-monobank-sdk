@@ -331,6 +331,7 @@ func (c *Client) accessStatus(ctx context.Context, seen *undocopt.Answer, reques
 	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
 		return out, nil, err
 	}
+	body = jsonfield.WithoutMark(body)
 	const unconfirmed = "corporate: the answer does not confirm the access: %w"
 	if len(bytes.TrimSpace(body)) == 0 {
 		return out, nil, fmt.Errorf(unconfirmed, monobank.ErrEmptyResponse)

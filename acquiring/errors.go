@@ -10,6 +10,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -200,7 +201,7 @@ func AsAPIError(err error) (*APIError, bool) {
 	}
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
-	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
+	if err := json.Unmarshal(jsonfield.WithoutMark(base.Body), &body); err == nil || isTypeMismatch(err) {
 		if body.ErrCode.Text != "" {
 			out.Code = ErrCode(banktext.Code(body.ErrCode.Text))
 		}

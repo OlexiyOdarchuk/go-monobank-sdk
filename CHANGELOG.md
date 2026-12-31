@@ -710,7 +710,20 @@
   Повторене поле, якого SDK не знає, і однакові ключі в `metadata` — не помилка. Якщо двічі прийшов `errCode`,
   `errorCode` чи `errorDescription` і хоч одне зі значень заповнене, це відмова банку (`*monobank.APIError`, код
   — останній заповнений), а порожнє значення чи `null` поруч її не ховає; так само в тілі відповіді зі статусом
-  помилки. `Client.Do` з вашим власним типом читає відповідь, як і раніше.
+  помилки. `Client.Do` з вашим власним типом читає відповідь, як і раніше, з одним винятком: заповнений
+  `errCode` поруч із порожнім повтореним і там тепер відмова банку.
+- **Увага: `errCode` без `invoiceId` — відмова банку (`*monobank.APIError` з цим кодом) у
+  `acquiring.InvoiceStatus`, `PollInvoice`, `SyncPayment`, `PaymentDirect` і `WalletPayment` (#711)**, хай що
+  стоїть поруч: `failureReason`, `message`, невідоме поле. Досі це була помилка `the answer has no invoiceId, but
+  errCode …`, яку `acquiring.Code` не читав. Прочитаний стан, як і раніше, приходить поруч, а
+  `monobank.MayHaveBeenDone` після запису лишається `true`. `PollInvoice` закінчується на такій відповіді, як і
+  раніше, але з кодом `TMR` (забагато запитів) тепер чекає й питає далі. `errors.Is(err,
+  monobank.ErrEmptyResponse)` для такої відповіді тепер `false`: це відмова, а не відповідь без потрібного поля. Повторений `errCode` — відмова, лише
+  якщо поруч немає нічого, крім `errText`, `message`, `errorDescription`, `errorCode` і номера трасування.
+- Один byte order mark перед JSON відповіді пропускають усі клієнти, а не лише `installment` (#711): і в
+  успішній відповіді, і в тілі помилки. Досі це була помилка `not JSON (offset 1)`. Другий поспіль чи той, що
+  всередині, — далі помилка. `APIError.Body`, файли й PDF приходять як були, а тіло вебхука з ним, як і
+  раніше, не JSON.
 - **Увага: причина непрочитаного вебхука з повтореним ключем, якого SDK не знає, — `the body has a key
   twice`, а не `?: repeated` чи `payment.?: duplicate field` (#677).** Так само в помилках `webhook.Parse`,
   `acquiring.ParseWebhook` та `installment.ParseCallback`. Повторене відоме поле, як і раніше, названо.
@@ -767,7 +780,8 @@
     `"amount":"x"` або `ccy` текстом поза 1–999), тепер дає помилку поруч із результатом, як в `InvoiceStatus`:
     вона називає номер запису й поле, а решта повернень на місці. Раніше весь `CancelList` зникав без помилки.
     `monobank.MayHaveBeenDone` для неї `true`: перш ніж платити чи повертати кошти ще раз, прочитайте
-    `InvoiceID`, `Status` і `CancelList` результату (#707);
+    `InvoiceID`, `Status` і `CancelList` результату (#707). Те саме, якщо в цій відповіді чи в `InvoiceStatus`
+    є ще одна помилка (немає `status`, відмова банку): вона більше не ховає втрачене повернення (#711);
   - вебхуки (`webhook`, `acquiring`, `business`): подія йде в `OnUnparsed`, а не в `OnEvent` чи
     `OnPayment`; `webhook.Parse` і `acquiring.ParseWebhook` повертають помилку. Подія `webhook` з кодом 0 —
     теж `OnUnparsed`, як і без коду.

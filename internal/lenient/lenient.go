@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -138,8 +139,9 @@ const space = " \t\r\n"
 // Refusal reports whether body is one JSON object with a [Failure] and nothing
 // else to read. Beside it may be the errText, a trace id, and keys with no value
 // but empty ones at any depth: null, a blank string, and a list or an object of
-// these. It stops at the first key with a value, so a long answer costs nothing.
-func Refusal(body []byte) bool {
+// these, and the keys in also. It stops at the first other key with a value, so a
+// long answer costs nothing.
+func Refusal(body []byte, also ...string) bool {
 	if b := bytes.TrimLeft(body, space); len(b) == 0 || b[0] != '{' {
 		return false // not decoded: a list or a string may be long
 	}
@@ -156,7 +158,7 @@ func Refusal(body []byte) bool {
 		}
 		name, _ := key.(string)
 		field := failure.field(name)
-		if field != nil || strings.EqualFold(name, "errText") || isTraceID(name) {
+		if field != nil || strings.EqualFold(name, "errText") || isTraceID(name) || isOneOf(name, also) {
 			var value json.RawMessage
 			if dec.Decode(&value) != nil {
 				return false
@@ -173,6 +175,43 @@ func Refusal(body []byte) bool {
 	}
 	// The body is short here: it has no other values.
 	return failure != (Failure{}) && json.Valid(body)
+}
+
+// CodeWithout reports whether body is one JSON object with one errCode, which
+// is filled, and without a value in the field id: absent or empty. Of an errCode
+// or an id that came twice it is not known which value counts.
+func CodeWithout(body []byte, id string) bool {
+	if ReadFailure(body).ErrCode == (Field{}) {
+		return false // no object either
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	_, _ = dec.Token() // it is valid JSON
+	codes, ids := 0, 0
+	for dec.More() {
+		key, _ := dec.Token()
+		name, _ := key.(string)
+		if strings.EqualFold(name, id) {
+			if ids++; !emptyValue(dec, body, 0, false) {
+				return false
+			}
+
+			continue
+		}
+		if strings.EqualFold(name, "errCode") {
+			codes++
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return false
+		}
+	}
+
+	return codes == 1 && ids <= 1
+}
+
+func isOneOf(name string, names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(name, n) })
 }
 
 // isTraceID reports whether name is traceId in one of its spellings.

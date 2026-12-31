@@ -1143,6 +1143,9 @@ What the mask does not do:
 - Masking covers `fmt` and slog. Tools that read fields through
   reflection and bypass methods (dumpers such as `go-spew`, debuggers)
   see the values as they are.
+- `GODEBUG=http2debug=1` or `2` makes `net/http` write the headers of every
+  HTTP/2 request to the log, the token included, past the masking of the SDK. Use it
+  only for local debugging with a test token.
 - A field you log explicitly (`slog.String("iban", acc.IBAN)`) is not
   masked.
 

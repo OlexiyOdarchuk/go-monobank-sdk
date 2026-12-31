@@ -98,6 +98,16 @@ func TestMessages_tppFieldTypes(t *testing.T) {
 	}, msgs)
 }
 
+// APIError.Body keeps the byte order mark that the client skipped.
+func TestMessages_byteOrderMark(t *testing.T) {
+	want := []ClientMessage{{Category: "ERROR", Code: "TOKEN_INVALID", Text: "no"}}
+	for _, list := range []string{"tppMessages", "apiClientMessages"} {
+		body := `{"` + list + `":[{"category":"ERROR","code":"TOKEN_INVALID","text":"no"}]}`
+		assert.Equal(t, want, Messages(&monobank.APIError{StatusCode: 401, Body: []byte("\ufeff" + body)}), list)
+		assert.Nil(t, Messages(&monobank.APIError{StatusCode: 401, Body: []byte("\ufeff\ufeff" + body)}), list)
+	}
+}
+
 // The error of a real call, with the body fakeBank answers a refused
 // DELETE with.
 func TestMessages_tppThroughClient(t *testing.T) {

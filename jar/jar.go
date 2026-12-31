@@ -87,6 +87,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
@@ -707,7 +708,7 @@ func (c *Client) byLongID(
 	}
 	c.answered(seen, resp, http.MethodGet, longIDPath(longJarID), nil, attempt)
 	out, err := decodeInfo(body)
-	seen.Decoded(new(infoAnswer), body, err)
+	seen.Decoded(new(infoAnswer), jsonfield.WithoutMark(body), err)
 	if err != nil {
 		return nil, undecoded(err, body)
 	}
@@ -757,7 +758,7 @@ type infoAnswer struct {
 // the other fields of that struct empty.
 func decodeInfo(body []byte) (Info, error) {
 	var aux infoAnswer
-	if err := lenient.Unmarshal(body, &aux); err != nil {
+	if err := lenient.Unmarshal(jsonfield.WithoutMark(body), &aux); err != nil {
 		return Info{}, err
 	}
 	out := Info(aux.rawInfo)
@@ -777,7 +778,7 @@ func missingInfoField(info Info, body []byte) string {
 	var probe struct {
 		Amount *int64 `json:"amount"`
 	}
-	_ = json.Unmarshal(body, &probe) // decoded into Info without an error before
+	_ = json.Unmarshal(jsonfield.WithoutMark(body), &probe) // decoded into Info without an error before
 	switch {
 	case strings.TrimSpace(info.JarID) == "":
 		return "jarId"
@@ -919,8 +920,8 @@ func (c *Client) byShortID(
 	// Not into a SendInfo: an error names the field by the type it is read into.
 	var answer sendAnswer
 	c.answered(seen, resp, http.MethodPost, shortIDPath, body, attempt)
-	err = lenient.Unmarshal(respBody, &answer)
-	seen.Decoded(&answer, respBody, err)
+	err = lenient.Unmarshal(jsonfield.WithoutMark(respBody), &answer)
+	seen.Decoded(&answer, jsonfield.WithoutMark(respBody), err)
 	if err != nil {
 		return nil, undecoded(err, respBody)
 	}
@@ -976,7 +977,7 @@ func undecoded(err error, body []byte) error {
 // told by the code, which here is unknown. The raw value is only in Body; the
 // error text never has it.
 func errCodeIn200(body []byte) error {
-	said := lenient.ReadFailure(body)
+	said := lenient.ReadFailure(jsonfield.WithoutMark(body))
 	switch {
 	case said == lenient.Failure{}:
 		return nil
@@ -995,7 +996,7 @@ func errCodeIn200(body []byte) error {
 // undocumented, so the body is not held to a schema.
 func requireJarField(body []byte, fields ...string) error {
 	var obj map[string]json.RawMessage
-	_ = json.Unmarshal(body, &obj)
+	_ = json.Unmarshal(jsonfield.WithoutMark(body), &obj)
 	for key, v := range obj {
 		// EqualFold, as encoding/json matched the keys when decoding.
 		isField := func(f string) bool { return strings.EqualFold(f, key) }
@@ -1027,8 +1028,8 @@ func decodeAPIError(status int, body []byte) error {
 // occurrence that is filled.
 func parseAPIError(status int, body []byte) *APIError {
 	var e APIError
-	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original
-	said := lenient.ReadFailure(body)
+	_ = json.Unmarshal(jsonfield.WithoutMark(body), &e) // best effort; Body keeps the original
+	said := lenient.ReadFailure(jsonfield.WithoutMark(body))
 	e.ErrCode, e.ErrorDescription = banktext.Code(said.Code()), said.ErrorDescription.Text
 	e.StatusCode = status
 	e.Body = body

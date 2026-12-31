@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -192,6 +193,8 @@ var answers = map[string]string{
 // answerer is the transport of a client: it answers as the test says and
 // writes down what the client, its hooks and its log do, in order.
 type answerer struct {
+	// broken is how the connection fails after a whole answer, if it does.
+	broken error
 	client undoc.Client
 	by     string
 	answer answerFunc
@@ -239,9 +242,14 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 		a.cancel() // ends a poll and an iteration over pages
 	}
 
+	var sent io.Reader = strings.NewReader(body)
+	if a.broken != nil {
+		sent = io.MultiReader(sent, iotest.ErrReader(a.broken))
+	}
+
 	return &http.Response{
 		StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}, "X-Secret": {"SECRET"}},
-		Body: io.NopCloser(strings.NewReader(body)), Request: req,
+		Body: io.NopCloser(sent), Request: req,
 	}, nil
 }
 

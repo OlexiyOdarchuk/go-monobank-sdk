@@ -126,13 +126,16 @@ func noteRefusal(err error, note string) error {
 
 // beside returns the answer of a 200 that says of an error, nil for any other err: a
 // write may have made something, and its id stands beside that.
-func beside(err error) object {
+func beside(err error) object { return firstFields(refusedBody(err)) }
+
+// refusedBody is the body of a 200 that says of an error, nil for any other err.
+func refusedBody(err error) []byte {
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
 		return nil
 	}
 
-	return firstFields(refused.Body)
+	return jsonfield.WithoutMark(refused.Body)
 }
 
 // withNote adds note, which says that a write may have taken effect.
@@ -152,7 +155,9 @@ func withNote(err error, note string) error {
 var errAnotherObject = errors.New("acquiring: the answer is about another object")
 
 // askedFor is the ID that a call names in its request, to compare with the same
-// ID in the answer. The zero value is for a call that names none.
+// ID in the answer. The zero value is for a call that names none. A new one
+// needs its line in repeated_ids_test.go: client_repeats_test.go of
+// internal/undoc does not see it.
 type askedFor struct {
 	// field is its name in the answer, "" if there is none to compare.
 	field, id string
@@ -252,9 +257,9 @@ func (b *answerBody) Truncate(n int) {
 }
 
 // WholeAnswer tells it that no other answer is needed.
-func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(b.Bytes()) }
+func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(jsonfield.WithoutMark(b.Bytes())) }
 
-// answer is a 200 as far as its body came. cut says why it did not come
+// answer is a 200 as far as its body came, without a byte order mark. cut says why it did not come
 // whole.
 type answer struct {
 	body []byte
@@ -273,7 +278,7 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 	*req = *req.WithContext(ctx) // the same request: some marks are for one
 	err = c.c.Do(req, &b, append(also, http.StatusOK)...)
 	if b.arrived {
-		return answer{b.Bytes(), err, seen}, nil
+		return answer{jsonfield.WithoutMark(b.Bytes()), err, seen}, nil
 	}
 
 	return answer{}, err
@@ -695,9 +700,10 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
-		_, lost := decodeWrite(o, out)
+		_, lost := decodeInvoiceOr(refusedBody(err), o, out)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
-		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) {
+		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) &&
+			(o == nil || !errcode.DataBeside(req.Context(), refusedBody(err))) {
 			return nil, err
 		}
 		if lost != nil {
@@ -713,7 +719,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 
 		return nil, mayBeDone(id, err)
 	}
-	bad, lost := decodeWrite(o, out)
+	bad, lost := decodeInvoiceOr(a.body, o, out)
 	if err == nil {
 		err = asked.check(a.body, o)
 	}
@@ -723,18 +729,19 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
 		err = more.check()
 	}
-	if err == nil {
-		err = lost
+	if err == nil || lost != nil && err.Error() != lost.Error() {
+		err = both(err, lost)
 	}
 	report(a, out, err)
 
 	return out, mayBeDone(id, err)
 }
 
-// decodeWrite is [decode] into out, the answer to a write. The refunds of an
-// invoice are read one by one, as [readInvoice] does: by them a merchant decides
-// whether to refund again, so lost is the error of those that cannot be used.
-func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
+// decodeInvoiceOr is [decode] of o, the fields of body, into out. The refunds of
+// an invoice are read one by one: by them a merchant decides whether to refund
+// again, so lost is the error of those that cannot be used. It goes beside any
+// other error, or CancelList would look complete.
+func decodeInvoiceOr[T any](body []byte, o object, out *T) (bad map[string]error, lost error) {
 	inv, ok := any(out).(*InvoiceStatusResponse)
 	if !ok {
 		*out, bad = decode[T](o)
@@ -745,6 +752,9 @@ func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
 	o.drop(fieldCancelList)
 	*inv, bad = decode[InvoiceStatusResponse](o)
 	inv.CancelList = refunds
+	if _, twice := fieldsUpTo(body, 0); twice[foldedName(fieldCancelList)] {
+		lost = undecodable(lenient.RepeatedError(fieldCancelList))
+	}
 
 	return bad, lost
 }
@@ -867,15 +877,11 @@ func lostRows(name, idName string, lost []rowerr.Lost) error {
 // has no [monobank.RowError]: by this list a merchant decides whether to refund
 // again.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
-	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
-	o.drop(fieldCancelList)
-	out, bad := decode[InvoiceStatusResponse](o)
-	out.CancelList = refunds
-	if err := o.need(bad, fieldInvoiceID, fieldStatus, fieldAmount, fieldCurrency); err != nil {
-		return &out, err
-	}
+	out := new(InvoiceStatusResponse)
+	bad, lost := decodeInvoiceOr(nil, o, out) // a repeated field does not get here
+	lost = both(unreadable(bad, "finalAmount"), lost)
 
-	return &out, both(unreadable(bad, "finalAmount"), refundsErr)
+	return out, both(o.need(bad, fieldInvoiceID, fieldStatus, fieldAmount, fieldCurrency), lost)
 }
 
 // both returns one error of a and b, either of which may be nil.

@@ -199,7 +199,7 @@ func (e *APIError) Error() string {
 	switch {
 	case code == "" && detail == "":
 		detail = "no readable message"
-		if said := lenient.ReadFailure(e.Body).String(); said != "" {
+		if said := lenient.ReadFailure(jsonfield.WithoutMark(e.Body)).String(); said != "" {
 			detail = "the answer has " + said
 		}
 	case detail == "":
@@ -243,7 +243,7 @@ func (e APIError) MarshalJSON() ([]byte, error) {
 // [ErrForbidden]. The bank does not document this; the rule is that of
 // monobank-rs.
 func (e *APIError) IsEdgeBlock() bool {
-	body := bytes.TrimSpace(e.Body)
+	body := bytes.TrimSpace(jsonfield.WithoutMark(e.Body))
 
 	return e.StatusCode == http.StatusForbidden && (e.page || (len(body) > 0 && !json.Valid(body)))
 }
@@ -539,7 +539,8 @@ func (c Client) StatementPacing() time.Duration {
 //     HEAD, which have no body by definition. Endpoints that document
 //     no body pass nil. null is an error wrapping [ErrEmptyResponse] too,
 //     except into a *[json.RawMessage], which gets it as it is. Data after
-//     the value is an error.
+//     the value is an error. One byte order mark before it is skipped, also
+//     in the body of an error; the other modes keep it.
 //
 // A JSON object with a 2xx in which errCode, errorCode or errorDescription says
 // something is an [*APIError], unless v can show that field: a struct with a
@@ -1059,7 +1060,7 @@ func (c *Client) attempt(
 		}
 		apiErr, known := p.apiError(req, resp, body, expectedStatusCodes)
 		if p.seen != nil && cut == nil {
-			p.report = func() { p.seen.Refused(body, known) }
+			p.report = func() { p.seen.Refused(jsonfield.WithoutMark(body), known) }
 		}
 		if r.retry && retry.Temporary(resp.StatusCode) {
 			return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
@@ -1092,9 +1093,10 @@ func (c *Client) attempt(
 	return nil
 }
 
-// apiError is the error of an answer to req that has body. known says that the
+// apiError is the error of an answer to req whose body came. known says that the
 // body is an error of the API.
-func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte, expectedStatusCodes []int) (apiErr *APIError, known bool) {
+func (p *progress) apiError(req *http.Request, resp *http.Response, came []byte, expectedStatusCodes []int) (apiErr *APIError, known bool) {
+	body := jsonfield.WithoutMark(came)
 	parsed := parseErrorBody(body)
 	apiErr = &APIError{
 		Method:              req.Method,
@@ -1103,7 +1105,7 @@ func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte,
 		ExpectedStatusCodes: expectedStatusCodes,
 		ErrorDescription:    parsed.ErrorDescription,
 		ErrorCode:           parsed.ErrorCode,
-		Body:                body,
+		Body:                came,
 		TraceID:             resp.Header.Get("Trace-Id"),
 		page:                isHTML(resp.Header),
 	}
@@ -1200,7 +1202,8 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 	switch out := v.(type) {
 	case nil:
 		b, err := io.ReadAll(body)
-		if err != nil && !jsonfield.Whole(b) {
+		read := jsonfield.WithoutMark(b)
+		if err != nil && !jsonfield.Whole(read) {
 			if !write {
 				return nil // a read without a result: there is nothing to miss
 			}
@@ -1208,19 +1211,20 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			// come could have held an error.
 			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
-		if p.errcode.Refused(b, nil, success) {
+		if p.errcode.Refused(read, nil, success) {
 			return &answerError{refusal: b}
 		}
 		return nil
 	case *[]byte:
 		b, err := io.ReadAll(body)
-		if err != nil && !(write && jsonfield.Whole(b)) {
+		read := jsonfield.WithoutMark(b)
+		if err != nil && !(write && jsonfield.Whole(read)) {
 			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
-		if p.errcode.Refused(b, v, success) {
+		if p.errcode.Refused(read, v, success) {
 			return &answerError{refusal: b}
 		}
-		*out = b
+		*out = b // as it came: it may be a file
 		return nil
 	case io.Writer:
 		// The next attempt must not add to what this one wrote.
@@ -1238,7 +1242,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if got, ok := v.(interface{ Bytes() []byte }); ok {
 			if b := got.Bytes(); had <= len(b) {
 				b = b[had:]
-				if p.errcode.Refused(b, v, success) {
+				if p.errcode.Refused(jsonfield.WithoutMark(b), v, success) {
 					b = bytes.Clone(b)
 					if back != nil {
 						back.Truncate(had)
@@ -1265,17 +1269,18 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		// A result that keeps what came of an answer that is no JSON as a whole.
 		part, _ := v.(interface{ ReadPart(body []byte) })
 		var value json.RawMessage
-		var in io.Reader = body
+		in := &jsonfield.MarkSkipper{R: body}
 		if write {
 			// What came before a break counts only if it is whole.
 			b, err := io.ReadAll(body)
-			if part != nil && !json.Valid(b) {
-				part.ReadPart(b)
+			read := jsonfield.WithoutMark(b)
+			if part != nil && !json.Valid(read) {
+				part.ReadPart(read)
 			}
-			if err != nil && !jsonfield.Whole(b) {
+			if err != nil && !jsonfield.Whole(read) {
 				return &answerError{doing: doing, cause: transportError(err, req.URL), cut: body.cut()}
 			}
-			in = bytes.NewReader(b)
+			in.R = bytes.NewReader(b)
 		}
 		dec := json.NewDecoder(in)
 		if err := dec.Decode(&value); err != nil {
@@ -1300,6 +1305,9 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			return &answerError{doing: doing, cause: transportError(jsonfield.NotJSON(err), req.URL), cut: again}
 		}
 		if p.errcode.Refused(value, v, success) {
+			if in.Skipped {
+				value = jsonfield.WithMark(value)
+			}
 			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
