@@ -1040,7 +1040,8 @@ fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] 
   платежів, суми, статуси й валюти видно. `installment`, `openbanking` і
   `corporate` маскують і запити, і відповіді: телефони та email
   приховано цілком, назви товарів, магазину й торгової точки → ознака наявності,
-  списки товарів і `sendIds` → кількість. Подія вебхука (`webhook.Response`,
+  списки товарів і `sendIds` → кількість; від ID згоди в `openbanking` видно лише останні 4
+  символи, а коротший за 9 символів приховано. Подія вебхука (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
