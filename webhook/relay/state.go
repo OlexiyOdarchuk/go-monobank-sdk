@@ -206,7 +206,7 @@ func (a *api) openState() (err error) {
 		return err
 	}
 	a.lock, err = lockStateFile(a.stateFile)
-	if errors.Is(err, ErrStateFileInUse) {
+	if _, warns := errors.AsType[*noLockError](err); err != nil && !warns {
 		return err
 	}
 	if err != nil {

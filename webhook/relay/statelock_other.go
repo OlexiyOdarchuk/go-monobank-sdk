@@ -19,4 +19,8 @@ func isLocked(error) bool { return false }
 
 func needsWriting(error) bool { return false }
 
+func noLocks(error) bool { return false }
+
+func isReadOnly(error) bool { return false }
+
 func isHeld(error) bool { return false }
