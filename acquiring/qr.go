@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // QRList lists every QR cash desk for this merchant. AmountType is
@@ -22,11 +24,10 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out QRList
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.List, nil
+	var out []QR
+	err = c.readList(req, &out, fieldList, false)
+
+	return out, err
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
@@ -46,10 +47,19 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out QRDetails
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
+	out, bad := decode[QRDetails](o)
+	if err := o.need(bad, "shortQrId"); err != nil {
+		return nil, err
+	}
+	// Left empty, any of these would say that no amount is set.
+	if err := unreadable(bad, fieldInvoiceID, fieldAmount, fieldCurrency); err != nil {
+		return nil, err
+	}
+
 	return &out, nil
 }
 
@@ -58,6 +68,9 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // not pay and the desk needs to be released. The docs do not restrict
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could remove an amount set on the desk in between.
 //
 // After a lost [Client.CreateInvoice] response the desk may show your
 // invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
@@ -77,10 +90,10 @@ func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/qr/reset-amount", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, qrID)
 }

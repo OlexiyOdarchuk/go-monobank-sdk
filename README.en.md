@@ -197,6 +197,11 @@ To choose the UAH account to debit, set `PaymentCreateRequest.Account` to its
 paying from a `fop` account must use `PaymentReceiverCard` with their own card
 and provide a purpose of at least 6 characters.
 
+The receiver and the purpose are checked before the request: `personal.ErrInvalidReceiver`
+(details of one kind only; IBAN: UA and 27 digits; card: 13 to 19 digits with a valid check
+digit; phone: `0XXXXXXXXX` or `380XXXXXXXXX`) and `personal.ErrInvalidPurpose` (3 to 420
+characters).
+
 If you omit `CallbackURL`, the bank sends the final payment status to
 the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
 events, set `CallbackURL` to a separate HTTPS endpoint. The notification
@@ -204,11 +209,12 @@ body follows `personal.PaymentStatus`; the spec documents no signature for it. B
 the status through `cli.PaymentStatus` with your saved payment ID.
 
 Save `created.PaymentID`. While confirmation is pending, you can call
-`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
+`cli.CancelPayment(ctx, created.PaymentID)`. Do not repeat a cancel after an error: read
+`cli.PaymentStatus`. For `personal.PaymentPartiallyCompleted`, inspect
 `status.Legs` for each card.
 
 `CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
-timeout, a 5xx or an answer that could not be read, the payment may have been
+timeout, a 5xx or an answer that could not be read or has no `paymentId`, the payment may have been
 created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
 `externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
 repeat refuses only the repeat: the first request may have created the payment, so do
@@ -222,7 +228,8 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 Webhook, callback, token and relay API handlers use `BodyTimeout` for the
 whole body read. Zero is the default of 10 s, a negative value disables the
-handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+handler deadline, and a timeout returns 408; the receivers of the bank's
+requests answer a body that broke off the same. Set the server's `ReadHeaderTimeout`
 and `ReadTimeout`. The deadline from `ReadTimeout` is never extended only when
 `ReadTimeout` is no longer than the handler limit. Otherwise the handler starts a
 fresh deadline at the body read, and a deadline set by middleware is replaced.
@@ -280,9 +287,12 @@ func main() {
 This short program stops at once on SIGTERM. In production let the events in
 progress finish, as [`examples/webhook`](examples/webhook) does:
 
-- on SIGTERM call `http.Server.Shutdown` with a timeout longer than
-  `EventTimeout` (30 s by default); with a relay call `Relay.Shutdown` with a
-  timeout of its own before it;
+- on SIGTERM call `http.Server.Shutdown` and then the handler's
+  `WaitForHandlers`, with one context for both that lasts 10 s longer than
+  `EventTimeout` (30 s by default). `WaitForHandlers` waits for the events in
+  progress: over HTTP/2 `Shutdown` does not wait for one whose connection the
+  bank has closed. With a relay call `Relay.Shutdown` before both, with a
+  timeout of its own;
 - after the first signal call the `stop` of `signal.NotifyContext`, so that a
   second signal ends the process at once;
 - set the container's grace period longer than the sum of both timeouts. The
@@ -305,16 +315,18 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
 - when `Accounts` is set, passes only events on those accounts and jars to
   `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
 - gives a signed event the SDK cannot parse (a field of another type, or a
-  body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
-  link to report it; without `OnUnparsed` it answers 200 and passes the
-  reason and the link to `OnError` (read the report before you submit it),
+  body that is not JSON), or one without an id, a time, an amount or a
+  currency, to `OnUnparsed` raw, with the reason and a ready link to report
+  it; without `OnUnparsed` it answers 200 and passes the reason and the link
+  to `OnError` (read the report before you submit it); set at least one of
+  the two, or such an event leaves no trace,
 - skips repeated deliveries so monobank retries don't run your callback twice:
-  by default in the memory of this process (10,000 events); in production set
-  `Dedup`, `DedupContext` or `DedupClaim` to a store that lasts,
+  by default in the memory of this process (100,000 events); in production set
+  `Dedup`, `DedupContext`, `DedupClaim` or `DedupToken` to a store that lasts,
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
   finishes and is recorded by the deduper,
-- returns 200/400/401/405/413/500/503 according to the result.
+- returns 200/401/405/408/413/500/503 according to the result.
 
 A valid signature means the event comes from monobank, not that it is meant for
 your server. So give the bank an address that cannot be guessed: one with a
@@ -409,7 +421,12 @@ func main() {
 `cli.Grants(ctx, 0, "")` returns the first page of active company grants.
 While `page.NextCursor != nil`, fetch the next page with
 `cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
-Every HTTP request counts, the SDK's automatic retries included.
+Every HTTP request counts, the SDK's automatic retries included. To read all pages use
+`for grant, err := range cli.GrantsIter(ctx)`, which waits as needed to keep to the limit.
+Only a `nil` `ExpiresAt` means no expiry. One that is not `nil` but `IsZero()` means that the
+end is not known: `ExpiresAtText` holds the text that could not be read, or is empty when the
+bank did not send the field.
+`ErrGrantsUnreadable` says that a row was left out; the other grants are read.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
@@ -420,6 +437,21 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+`corporate.NewBankRequestHandler` receives the events of the corporate webhook: it
+checks the signature and gives the raw body to `OnRequest`. By default it skips a
+repeated event by `statementItem.id`, in the memory of the process, and answers it
+200; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, and `NoDedup`
+turns deduplication off.
+
+For `CallbackURL` mount `corporate.NewSignatureCallbackHandler` on a separate path
+with a random segment. The spec (v261113) does not mention a signature; monobank
+staff said in the developer chat on 2026-12-14 that the callback carries no
+`X-Key-Id` or `X-Sign`. The handler passes on only the unverified `requestId` and
+does not merge repeats or parallel calls. Ignore IDs you did not get from
+`SignatureCreate`; for your own, read the state with `SignatureStatus` before
+acting. A callback may never arrive, so also poll the state while the request is
+valid (72 hours).
 
 ## Quick start: Business API (legal entities)
 
@@ -556,7 +588,7 @@ and `Payment.Reverse` is `false`.
 
 Delivery is at least once, so `OnEvent` has to be safe to run twice.
 Deduplication is on by default and lives in the memory of the process (up to
-10000 keys): it is empty after a restart and is not shared between instances.
+100,000 keys): it is empty after a restart and is not shared between instances.
 For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
 lasts. With several instances use `DedupClaim`: with the other two, two
 instances can still process one event at the same time.
@@ -594,7 +626,7 @@ inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // minor units → 100.00 UAH
     Currency: currency.UAH,    // or just 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-        Reference:   "order-42",
+        Reference:   "order-42-1", // new for every payment attempt
         Destination: "Order #42",
     },
     Validity:    600,
@@ -645,6 +677,12 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 
 Payments and refunds with an unknown outcome:
 
+The client sends the calls that charge, refund, capture, create or close an
+invoice once, whatever the retry options. Only a retry layer of your own (a
+`RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. If you have such a
+layer, any error after sending means unknown, and neither a 4xx, a `failure`
+answer nor a `failure` entry closes an attempt: go to rule 4.
+
 1. **One open attempt.** Before a new charge for an order, every earlier
    invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
    with the whole amount returned (add up the `success` entries of
@@ -652,32 +690,46 @@ Payments and refunds with an unknown outcome:
    `processing`, `hold` or `success`. One in `created` can still be paid. The
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
-2. **A lost response** (no answer, 408, 429, 5xx; with `WithUnsafeRetries`, any
-   error) means unknown, not failed. Give every attempt a new `Reference`,
-   stored with the order before sending. Look at all rows with that `Reference`
-   in `Statement`, from before the first attempt until now, with the `code` the
-   invoice was created with; for a QR cash desk read `QRDetails` first, or a
-   payment made between the two reads shows in neither. `success` proves a
-   payment, `hold` and `processing` are followed by invoice ID, `failure`
-   closes the attempt only if its `Reference` was sent once, without
-   `WithUnsafeRetries`. Nothing found, or a failed read, is still unknown: do
-   not charge again, look later, then rule 4.
-3. **Refunds.** One `ExtRef` per refund, every attempt recorded before sending.
-   `success` with it in `CancelList` of `InvoiceStatus`: never send it again;
-   `processing`: wait. Otherwise send again only when every attempt has failed:
-   by its own 4xx other than 408 and 429, or by a `failure` entry, one entry
-   for one attempt. With `WithUnsafeRetries` neither is proof, since one
-   attempt may be several requests: go to rule 4.
+2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
+   The exception is `monobank.NotSent(err)` being `true`: the request certainly
+   did not reach the bank, and the attempt is closed. Give every attempt a new
+   `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
+   attempt until now, with the `code` the invoice was created with; for a QR
+   cash desk read `QRDetails` first, or a payment made between the two reads
+   shows in neither. `success` proves a payment, `hold` and `processing` are
+   followed by invoice ID, `failure` closes the attempt only if its `Reference`
+   was sent once. Nothing found, or a failed read, is still unknown: do not
+   charge again, look later, then rule 4.
+3. **Refunds.** Give every attempt of a refund its own new `ExtRef`, stored
+   before sending together with your own ID of that refund. Look up all its
+   attempts in `CancelList` of `InvoiceStatus`. A `success` entry for any of
+   them: the refund is done, send nothing more for it. `processing`: wait. Send
+   a new attempt only when every earlier one has failed: by its own answer
+   (status `failure`, or a 4xx other than 408 and 429), or by a `failure` entry
+   with its `ExtRef`, if that `ExtRef` was sent once. The bank documents no
+   deduplication by `ExtRef`. An attempt in `processing`, or one that none of
+   this explains, blocks every new refund of that invoice, partial ones
+   included: look later; if it stays unknown, rule 4.
 4. **Way out.** A person checks an attempt that stays unknown in the merchant
-   cabinet or with the bank's support. Exception: after a lost `CreateInvoice`
-   without `QrID` you can create a new invoice, since the buyer never got the
-   lost `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
+   cabinet or with the bank's support. Record the answer: the attempt then
+   counts as done or failed. Exception: after a lost `CreateInvoice` without
+   `QrID` you can create a new invoice, since the buyer never got the lost
+   `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
    `SyncPayment`: they charge at once.
 
 The same caution applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
 lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
 cancelled, but not whether the refund was made. Do not refund again until the
 bank confirms the outcome.
+
+A 200 without a field the call needs is an error too, and `errors.Is` finds
+`monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
+it says that the operation may have been done: that is a lost response, and the
+same rules apply. So it does for an answer that broke off in the middle or has an
+`errCode`. `Statement`, `SubscriptionList`, `SubscriptionPayments` and `Wallet`
+leave out a row without a field it needs (ID, status, amount, currency) and return
+the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
+answer is not complete.
 
 Before you decide that an order is paid or unpaid:
 
@@ -707,7 +759,7 @@ Before you decide that an order is paid or unpaid:
   `ChargedAt`. If you refunded that charge, its period is no longer paid.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
-`FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
+`FinalizeInvoice` and the amount; a partial capture with `FinalizeInvoicePartial`),
 recurrent payments via tokenized cards, scheduled subscriptions
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR cashboxes,
 refunds (full with `CancelInvoice`, partial with `CancelInvoicePartial`;
@@ -729,7 +781,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -779,7 +831,7 @@ without an answer). Without a deduper that lasts, record that key in the same
 transaction as the work, or delete it when the work fails. The deduper is not a
 protection against a replayed request: the signature covers no time, and an
 in-memory deduper forgets its keys on restart and its oldest key once it holds
-more than its capacity (10,000 by default), so a repeated callback can run
+more than its capacity (100,000 by default), so a repeated callback can run
 `OnEvent` again.
 Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
@@ -815,10 +867,12 @@ if err != nil { return err }
 // 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) If you only have a short share link send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) If you only have a share link:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → cache short.LongJarID and use ByLongID for repeated polls
 ```
@@ -827,8 +881,12 @@ Both endpoints are unauthenticated and read-only. `send.monobank.ua` has
 tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
 
-`ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
-attempts including the first, a base pause of 500 ms, at most 30 s, honoring
+`ByLongID` returns an error when the answer has no `jarId`, `amount` or
+`currency`. `ByShortID` also returns an answer without a balance:
+`HasJarAmount` is then `false` and `JarAmount` is 0.
+
+`ByLongID` and `ByShortID` repeat the request after a 429, a 5xx or a network
+failure by themselves: 3 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
 `Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`; the
 bank does not document it, and the SDK treats it as a read, so it may be sent
 more than once.
@@ -846,7 +904,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog logger, request/response hooks, client-side rate limiter.
-- The built-in `*http.Client` has a 60 s timeout per attempt. Your own
+- The built-in `*http.Client` has a 60 s timeout per attempt, up to 10 s of
+  them to connect; the same goes for `installment`, `jar` and
+  `openbanking.NewMTLSHTTPClient`. Your own
   client passed with `WithHTTPClient` keeps its timeout; to change only
   the timeout: `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
 - `WithBaseURL(uri)` — the path of `uri` is put in front of every
@@ -854,18 +914,30 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   `.../mono/personal/client-info`), for a reverse proxy that routes by
   the prefix and removes it. The `corporate` signature covers the path
   without the prefix. For the APIs themselves pass scheme and host only.
+  A URL without a scheme or a host, or with a login, a query, a fragment or a
+  port outside 1–65535, gives `ErrInvalidURL` from the first request.
 - `WithMaxResponseSize(n)` — the largest response body (64 MiB by
   default); a longer one gives `ErrResponseTooLarge`. `APIError.Body`
   keeps the first 64 KiB of an error body. An empty body where JSON is
   expected gives `ErrEmptyResponse` (204 and endpoints without a
   response body are unchanged).
-- Requests that are safe to repeat are retried by default on 5xx/429: 3
-  attempts including the first, an exponential pause with jitter from
-  500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
-  max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
-  example, when your own `*http.Client` already retries). `installment` has
-  its own client and retries nothing; `jar` retries `ByLongID` and
-  `ByShortID` itself, see the Jar section.
+- Requests that are safe to repeat are retried by default on 5xx/429: 3 attempts
+  including the first, an exponential pause with jitter from 500 ms, at most 30
+  s, honoring `Retry-After`. `WithRetry(attempts, base, max)` changes the
+  numbers, `WithRetry(1, 0, 0)` turns retries off (for example, when your own
+  `*http.Client` already retries). After a network failure, an answer that
+  breaks off included, only reads and requests with an `Idempotency-Key` are
+  repeated, and if there was no answer at all also the deletes of `business` and
+  `RevokeConsent` and `CancelPayment` of `openbanking`; if no connection could
+  be made, nothing was sent, so any request is. For writes the last part holds
+  only with the standard transport (`*http.Transport`): another one, a wrapper
+  included, may not report its connections. If the outcome of a write is unknown
+  (its answer was lost or cannot be used, a 408, a 5xx), the error says that the
+  operation may have been done: check the state before you repeat it.
+  `installment` has its own client and `installment.WithRetry` with the same
+  numbers: it repeats only the calls that read and sends those that create or
+  change something once; `jar` retries `ByLongID` and `ByShortID` itself, see
+  the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
 - `WithStatementPacing(d)` — pause between the requests of `personal`
@@ -875,14 +947,21 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 - `WithUnsafeRetries(bool)` — by default POST/PATCH retries are gated on
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create
-  a duplicate). Enable when you know your endpoint is idempotent or
-  duplicates are acceptable. The read-only
-  `business.SearchSalaryRegistryRecipients` is the exception: it is retried
+  a duplicate). The option turns retries on for the other POST/PATCH calls
+  (webhook addresses or contacts, for example), except those whose godoc says
+  they are sent once. Calls that move money or create
+  something that can be paid (invoices, refunds, payments, subscriptions), and
+  Open Banking consents, are sent once with it too. The read-only
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus`,
+  `corporate.RegistrationStatus` and
+  `openbanking.TestCertificateStatus` are the exceptions: they are retried
   without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
-  by acquiring and a relay as `errCode`), and the raw body. Implements
-  `errors.Is` against the package sentinels (see below).
+  by acquiring and a relay as `errCode`), `TraceID` and the raw body. Implements
+  `errors.Is` against the package sentinels (see below). Its text has the
+  status, the method, the route template, the code and the description, and
+  neither the body nor the values in the path.
 - `WithRequestHook` / `WithResponseHook` — plug in metrics or tracing
   without replacing the transport. These options overwrite each other —
   to ADD a hook on top of an existing one (e.g. application hook +
@@ -915,7 +994,7 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 By default, `WithBaseURL("http://...")` for a non-loopback host
 returns `monobank.ErrInsecureBaseURL` from the first `Do` — a
 config mistake should not silently send the X-Token in the clear.
-Loopback is always allowed — both `localhost` and any IP for which
+Loopback is always allowed — both `localhost` in any case and any IP for which
 `net.IP.IsLoopback` is true (`127.0.0.0/8`, `::1`). Opt in
 explicitly for MITM-proxy debugging or VPN-internal staging:
 
@@ -1054,8 +1133,8 @@ separate calls and clients are not coordinated.
 > Under sustained abuse Mono's edge (AWS) may return `403` with an HTML
 > body (not a JSON `errorDescription`) and block the IP for roughly a
 > day — distinct from a token-permission `403`. The `ErrForbidden`
-> sentinel still matches on status, but `APIError.ErrorDescription` is
-> empty and `Body` holds HTML. Don't retry that `403` aggressively.
+> sentinel still matches on status, and `APIError.IsEdgeBlock()` is true.
+> Don't retry that `403` aggressively.
 > (Undocumented officially; described by the
 > [community docs](https://github.com/andrew-demb/monobank-api-community-docs).)
 
@@ -1079,7 +1158,9 @@ cli := personal.New(token,
 `5xx`, so each attempt takes one token from the limiter.
 `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
-controls. Retries wait for the limiter too: if the bank keeps answering
+controls. Waiting calls are served in the order they came, and a wait that
+would outlast the context's deadline fails at once. Retries wait for the
+limiter too: if the bank keeps answering
 503, a call with this example takes about 2 minutes, up to 3 if the token
 was just spent, so set a context deadline.
 
@@ -1087,7 +1168,8 @@ The statement limit counts per token, so use one `Limiter` per token for all
 its statement calls, whatever the account. `KeyedLimiter` creates one bucket
 per key. Without an explicit key the personal client sets a route default:
 one bucket for all statements of a client, one per payment route, while
-`ClientInfo` and the other calls share the empty key. An explicit
+`ClientInfo` and the other calls share the empty key. The accounts, balances and
+statement calls of `openbanking` use the consent id. An explicit
 `monobank.WithLimiterKey` wins over the route default, so one `KeyedLimiter`
 used for several tokens needs an explicit key per token. With a positive
 `idleTTL`, buckets idle for longer are evicted by a background sweeper so
@@ -1098,8 +1180,9 @@ waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 
-Personal/corporate/business/acquiring APIs all return errors as
-`{"errorDescription": "..."}`. The SDK parses that into
+The personal, corporate and business APIs return errors as
+`{"errorDescription": "..."}`, acquiring as `{"errCode": "...", "errText": "..."}`.
+The description (`errorDescription`, `errText` or `message`) is in
 `APIError.ErrorDescription`:
 
 ```go
@@ -1124,8 +1207,22 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+`monobank.NotSent(err)` says that the request certainly did not reach the bank: the
+SDK refused it, or no connection was made. `false` means "sent, or not known".
+
+`apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
+from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.
+Quote `apiErr.TraceID` to the bank's support.
+
+Open Banking returns a list of messages. The code and the text of the first are in
+`ErrorCode` and `ErrorDescription` and in the text of the error; `openbanking.Messages(err)`
+gives them all. When the bank accepted a create (201) and the answer is incomplete, the error
+is `*openbanking.AcceptedError`: do not repeat the call, what could be read is in the result
+returned with it. Check for it first, before `context.DeadlineExceeded` and other reasons to
+try again: such a reason may be inside it.
+
 `installment` has its own format and its own `installment.APIError` with
-`Message`, `TraceID` fields. Callback failures expose two sentinels:
+`Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
 `installment.ErrCallbackSignatureMismatch` (wrong MAC) — separate so
 security telemetry can tell "malformed" from "forgery attempt".
@@ -1133,20 +1230,20 @@ security telemetry can tell "malformed" from "forgery attempt".
 Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
-- `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
+- `auth.{ErrEmptyToken, ErrInvalidToken}` — an X-Token that is empty, starts or ends with a space, or has a character a header cannot carry is refused before the first request.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 The SDK refuses empty or blank IDs in the path, the query or the body before sending.
 Use `errors.Is` with `ErrEmptyID` in `acquiring`, `personal`, `corporate` and
 `openbanking`, `business.ErrInvalidRequest` (`business.ErrOperationRefRequired` for
-`Operation`) or `jar.ErrEmptyJarID`.
+`Operation`), `jar.ErrEmptyJarID` or `jar.ErrEmptyClientID`.
 
 A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
 guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
@@ -1156,9 +1253,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 
 - `Rates(ctx)` — current bank rates.
 - `Rates.Convert(amount Money, to Code)` — converts an amount at the
-  bank's rate. It needs a direct rate for the pair, in either direction,
-  and does not combine two pairs into a cross rate through UAH. Without
-  a direct rate it returns `bank.ErrNoRate`.
+  bank's rate for the pair, in either direction. Without one it converts
+  through UAH: an estimate, not a rate of the bank. If there is no rate for
+  that either, it returns `bank.ErrNoRate`.
+- `Rates.Pair(a, b Code)` — the row with the price of `a` in `b`.
 - `ServerKey(ctx)` — public ECDSA key for webhook verification; cached
   and auto-refreshed inside `webhook.Handler`.
 
@@ -1175,8 +1273,8 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   failing early, it keeps the key fetch out of the first delivery's 5 s.
   Bounded by `ctx`'s deadline, or 10 s without one.
 - Deduplication is on by default: without `Dedup`, `DedupContext` and
-  `DedupClaim` the handler uses its own `MemoryDeduper` of 10,000 events. It
-  lives in one process: a restart empties it and other processes do not see
+  `DedupClaim` the handler uses its own `MemoryDeduper` of 100,000 events (about 13 to 25 MB when
+  full). It lives in one process: a restart empties it and other processes do not see
   it. `Options.NoDedup` turns deduplication off; together with a deduper it
   is `ErrDedupConflict`.
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
@@ -1191,34 +1289,47 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
   replay of a previously-valid webhook possible. The zero value of
-  `MemoryDeduper` is ready to use too (capacity 10,000); once more keys are
+  `MemoryDeduper` is ready to use too (capacity 100,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a redelivery
-  with that key runs `OnEvent` again.
+  with that key runs `OnEvent` again. When a key used less than 11 minutes
+  ago is forgotten, `OnError` gets an error: raise the capacity.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
-- ServerKey fetches are shared by concurrent requests and throttled:
-  the next one starts no sooner than 5 s after the previous one,
-  successful or not, and each is bounded by 3 s. POSTs with random
-  `X-Key-Id` cost at most one call to `/bank/sync` per 5 s.
-- Unless deduplication is off, concurrent deliveries of the same
-  transaction run one after another within the process, so `OnEvent`
-  does not run twice. For several replicas use `DedupClaim`
-  (`ClaimDeduper`): an atomic `Claim` in the shared store, then
-  `Complete` or `Release`; a delivery held by another replica gets 503.
-  The store's lease must be longer than `EventTimeout` plus 2 s and
-  shorter than 60 s. An `OnEvent` error releases the key and answers 500;
-  a panic releases it too and then goes on as a panic of the handler
-  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
+- ServerKey fetches are shared by concurrent requests and throttled: the next
+  one starts no sooner than 30 s after a successful one and 5 s after a failed
+  one. A delivery waits for it until 3 s after it arrived and then gets 503,
+  while the fetch goes on (up to 45 s), so the next delivery has the key. The
+  client's limiter (`WithRateLimiter`) does not hold these fetches back; a
+  direct `ServerKey` or `PubKey` call waits for it.
+- Unless deduplication is off, concurrent deliveries of the same transaction
+  run one after another within the process, so `OnEvent` does not run twice.
+  The second waits until 3 s after it arrived (the wait for the key included)
+  and then gets 503. For several replicas use `DedupClaim` (`ClaimDeduper`) or
+  `DedupToken` (`TokenDeduper`, the same with a token by which the store knows
+  its own lease): an atomic `Claim` in the shared store, then `Complete` or
+  `Release`; a delivery held by another replica gets 503. The store's lease
+  must be longer than `EventTimeout` plus 4 s (plus 9 s with a relay) and
+  shorter than 60 s. Each call of the store gets 2 s: when `Has` or `Claim`
+  takes longer, the answer is 503. An `OnEvent` error releases the key and
+  answers 500; a panic releases it too and then goes on as a panic of the
+  handler (`net/http` aborts the response: the connection on HTTP/1.x, the
+  stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
   `OnOtherAccount`; one that `Parse` refuses goes to `OnError` with
   `ErrUnparsedOtherAccount` instead.
-- `Options.OnUnparsed` receives a signed event that `Parse` refuses
-  (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
-  field path and the JSON types, never a value from the body. `nil` → 200,
-  an error → 500 and Mono delivers the event again. Without `OnUnparsed`
+- `Options.OnPayment` receives the final state of a payment made with
+  `personal.Client.CreatePayment` without a `callbackUrl`: the spec says the
+  bank sends it to the token's webhook. The spec does not say whether that
+  request is signed; without a valid signature the answer is 401, as for
+  everything else. An error of the function → 500 and another delivery.
+- `Options.OnUnparsed` receives a signed event that `Parse` refuses, or one
+  without `id`, `time`, `amount` or `currencyCode` (with `Accounts`, also
+  without an account) (`*webhook.Unparsed`): the raw `Body` and the
+  `Reason`, which names the field path and the JSON types, never a value
+  from the body. `nil` → 200, an error → 500 and Mono delivers the event again. Without `OnUnparsed`
   such an event gets 200 and `OnError` gets an error wrapping
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
@@ -1234,15 +1345,20 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`
   gets an error wrapping `ErrUnparsedOtherAccount`; an event whose account
   cannot be read goes to `OnUnparsed`. An event of a type the SDK does not
-  know goes to `OnUnknownType`, whatever the shape of its `data`.
-- `Options.EventTimeout` (30 s by default) bounds the deduper's check and
-  `OnEvent`. Their context keeps the request's values but is not
-  cancelled with it. The handler answers after `OnEvent`, so
-  `http.Server.Shutdown` waits for it: give `Shutdown` more time than
-  `EventTimeout`.
+  know goes to `OnUnknownEvent`, whatever the shape of its `data`, once per
+  body: an error → 500 and another delivery. The older `OnUnknownType` returns
+  no error; set at most one of them. Without either the answer is 200 and
+  `OnError` gets `ErrUnknownType`.
+- `Options.EventTimeout` (30 s by default) bounds `OnEvent`. Its context keeps
+  the request's values but is not cancelled with it. The time before `OnEvent`
+  is not part of it: up to 3 s after the delivery arrived for the waits and 2 s
+  for the deduper's check, with a relay up to 4 s more for its `Record`. The
+  handler answers after `OnEvent`. When stopping, call `http.Server.Shutdown`,
+  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every
+  webhook and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
-  While that is not possible (5 s after any key fetch, including right
+  While that is not possible (30 s after any key fetch, including right
   after `Warm`, or while the key provider fails) the answer is 503 and
   Mono retries. Every rejected POST is reported to `OnError`, without
   the body.
@@ -1269,8 +1385,8 @@ h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onE
 if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
 if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
-// Then srv.Shutdown with a timeout of its own. The container's grace period
-// has to be longer than the sum of both; the defaults of Docker (10 s) and
+// Then srv.Shutdown and h.WaitForHandlers with one timeout of their own. The
+// container's grace period has to be longer than the sum of both; the defaults of Docker (10 s) and
 // Kubernetes (30 s) are too short.
 ```
 
@@ -1411,13 +1527,14 @@ mux.Handle("/mono/webhook", h)
 //    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → terminal state or acquiring.ErrPollTimeout
+}) // → terminal state or acquiring.ErrPollTimeout; waits out a 408, a 429, a 5xx and a lost connection
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
+// Refunds are checked only with LocalPayment.Refunded set; when there were none,
+// Refunded: &money.Money{} reports every one in cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or
@@ -1450,9 +1567,13 @@ case acquiring.HealthActive:       // ok
 ```
 
 - `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
-  fetch, one-at-a-time handling of concurrent deliveries of the same state,
-  `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
-  subscription ping.
+  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook. It takes
+  only POST. States of one invoice run one at a time within the
+  process, in no guaranteed order: compare `modifiedDate` yourself.
+- `OnUnparsed` receives a signed state the SDK cannot read, or one without
+  `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
+  Without that function: 400, and `ErrWebhookUnparsed` in `OnError`; set at
+  least one of the two.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
   as `invoiceId|sha256(body)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` is for code without
@@ -1464,17 +1585,18 @@ case acquiring.HealthActive:       // ok
   `OnEvent` error releases the key and answers 500; a panic releases it too
   and then goes on as a panic of the handler (`net/http` aborts the
   response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
-  of `MemoryDeduper` is ready to use (capacity 10,000); once more keys are
+  of `MemoryDeduper` is ready to use (capacity 100,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a
   redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be
-  fetched again: 5 s after any key fetch (including right after `Warm`)
+  fetched again: 30 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
 - `MaxAge` is off by default and best left off: it measures
-  `modifiedDate`, so a delivery that arrives late is rejected on every
-  retry.
+  `modifiedDate`, so a delivery that arrives late gets 200 without `OnEvent`,
+  and `OnError` gets `ErrWebhookStale`. A state without a `modifiedDate` is
+  handled, and `OnError` gets `ErrWebhookNoTimestamp`.
 - `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
   loads the key now and returns an error if it cannot be fetched. Call it
   at startup so the key fetch is not part of the first delivery.
@@ -1501,6 +1623,10 @@ if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
+
+`ParseMajor` refuses digits the currency does not have (`"1.505"` in UAH is an
+error), except extra zeros at the end: `"1.500"` is 1.50 UAH. The dot is always
+the decimal point.
 
 `Money` serializes as a plain integer (minor units) — wire-compatible with
 mono's format. `Money.Major` / `String` honor `currency.Code.Decimals()`,
@@ -1533,12 +1659,29 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` and `currency.Parse("980")` both → `980` — accepts
   alpha-3 or the numeric code as a string (corp-api ships either).
+- Codes withdrawn from ISO 4217 since 2017 that old statements still have are known
+  too: `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` is read as 532, which is now `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.
 - `mcc.Code(3500).Category()` → `mcc.CategoryHotels` (3000-3299 airlines,
   3300-3499 car rental, 3500-3999 lodging).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (pharmacy override).
+
+### `openbanking` — statuses, amounts and the test certificate
+
+- After starting an authorisation poll `ConsentStatus` until `ConsentStatus.IsValid` (the
+  consent can be used) or `ConsentStatus.IsFinal` (it will not become valid any more) is true.
+- `CreatePayment` and the calls that start an authorisation return `SCAApproach`, the way of
+  confirmation the bank chose; `CreateConsent` and the same calls return `Location`, the address
+  of what was created. The SDK reads both from response headers where the spec lists them;
+  without the header they are empty.
+- `Amount.Money` converts the text of an amount to `money.Money` exactly, or returns `false`
+  when it does not fit (for example, with a third decimal).
+- `NewSandbox` is a client without a certificate for `RequestTestCertificate` and
+  `TestCertificateStatus`. Pass the CSR as PEM or as its base64; only a certificate request is
+  accepted, anything else is `ErrInvalidRequest`.
 
 ### Paginators
 
@@ -1559,9 +1702,13 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   contacts.
 - `business.Client.StatementAll` — time cursor from the oldest
   operation to the newest (`direction=DOWN`, as the spec describes it);
-  a second that does not fit in a page is read with one page of 500,
+  `pageSize` 0 means 500; a second that does not fit in a page is read
+  with one page of 500,
   and a second with 500 operations or more is reported with
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — a statement by its `pageId` cursor: of each page
+  the booked entries, then the pending ones. A cursor that repeats is
+  `openbanking.ErrRepeatedPage`, a link without one is `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   subscriptions and their payments.
 
@@ -1616,6 +1763,54 @@ Every HTTP call (retries included) becomes its own span with attributes
 `http.method`, `http.url`, `http.status_code`. Lives in a separate
 sub-module so OTel doesn't get pulled into projects that don't use it.
 
+### Undocumented behaviour reports
+
+The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
+package sets what the SDK does when monobank answers in a way its documentation does not
+describe: a body that does not decode, an unknown enum value, an undocumented status or error
+body, a new field. So far only the webhook handlers make reports (`webhook`, `acquiring`,
+`corporate`, `installment`, `business`), and only of events with a valid signature; the clients
+**do not yet**.
+
+By default the SDK logs one warning per report and process, with a link to a prefilled issue,
+and sends nothing. Only the application turns sending on, in `main`:
+
+```go
+undocumented.Configure(undocumented.Config{Autoreport: true})
+```
+
+Reports then go to `https://monobank.ishawyha.dev/report/v1`, the server of the SDK's
+maintainer. It stores a report, and once an hour it opens public issues in this repository from
+the stored reports, at most 5 new ones a day, or updates those there are. The counter in an
+issue is the number of days on which the behaviour was seen, not of reports. What is sent:
+
+- the SDK version, the OS and architecture, the UTC day;
+- the kind of report, the endpoint as the documentation spells it or the webhook's name, what
+  the SDK did and, for a webhook, the status it answered;
+- the client's package and the names of the options set, the names of the query parameters,
+  the attempt number;
+- the status, the content type and the header names from fixed lists, how many other headers
+  there were, whether there were rate limit headers and `Retry-After`;
+- the request's and the answer's bodies as JSON types under the names the SDK knows; any other
+  key is `?`;
+- for a webhook, that its signature was valid; and whether a body was cut to fit the size
+  limit;
+- the field and the JSON types expected and received; for an unknown enum value also its
+  length and character class (`camelCase`), except for `gender` and `documentType`.
+
+Never sent: values, ids, names, amounts, tokens, header and query values, unknown key names.
+As with any request, the server sees the IP address: the program's, or that of the proxy set
+in the environment (`HTTPS_PROXY`), which reports go through too.
+
+Each report goes once per process, in the background, at most 2 at a time and 20 an hour,
+within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
+not a release, a client with a changed base URL or HTTP client, or a webhook receiver whose
+keys do not come from the SDK's own client. A report with an endpoint or a field name outside
+the list shared with the server is not sent either.
+
+`Config.OnReport` gives the reports to your code, with or without `Autoreport`;
+`monobanktest.CaptureReports(t)` gives them to a test.
+
 ## Examples
 
 Runnable programs in [`examples/`](examples/):
@@ -1653,7 +1848,7 @@ the API itself uses them.
 ## Compatibility
 
 - Go: 1.26+ for both modules, the root one and `otelmonobank`.
-- Verified on 1.26.x in CI.
+- Verified on 1.26.x and 1.27.x in CI.
 - Race-clean — `go test -race ./...` passes.
 
 ## Relation to vtopc/go-monobank

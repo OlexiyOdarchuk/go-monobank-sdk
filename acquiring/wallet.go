@@ -3,7 +3,6 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -23,6 +22,9 @@ import (
 //
 // A slog JSON handler writes this slice as wire JSON. To keep the
 // mask, log individual elements or just the count.
+//
+// A card that is null or has no CardToken or MaskedPan is left out, and the
+// others come together with an error.
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {
@@ -36,11 +38,17 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out WalletResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return out.Wallet, nil
+	rows, err := o.list("wallet", true)
+	if err != nil {
+		return nil, err
+	}
+
+	// A card has no field that may stand in an error.
+	return readRows("wallet", "", rows, readWalletCard)
 }
 
 // DeleteCard removes a tokenized card from a wallet. Afterwards its
@@ -65,7 +73,7 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, "")
 }
 
 // checkWalletTokens refuses a token of whitespace only. An empty one is
@@ -99,7 +107,9 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
 // [Client.CreateInvoice]. After them, a CardToken, GToken or AToken of
 // whitespace only returns [ErrEmptyID]; an empty one is left out of the
-// request. RedirectURL may be empty for "client" too: the
+// request. Last, [ErrInvalidRequest]: exactly one of the three tokens has
+// to be set, since with two it is not known which card is charged, and
+// Currency and InitiationKind are required. RedirectURL may be empty for "client" too: the
 // spec describes it only as the return address after 3DS.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
@@ -108,6 +118,7 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response do not charge again; see "Unknown outcomes" in the
 // package documentation.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
@@ -129,18 +140,18 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err := checkWalletTokens(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	if err := checkWalletPayment(in); err != nil {
+		return nil, err
+	}
+	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/wallet/payment", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out WalletPaymentResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(WalletPaymentResponse), "", fieldInvoiceID, fieldStatus)
 }

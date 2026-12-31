@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -20,12 +22,23 @@ var ErrInvalidGrantLimit = errors.New("corporate: grant limit must be 1 to 100 o
 // ErrInvalidGrantCursor means the supplied cursor contains only whitespace.
 var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
+// ErrGrantsUnreadable is returned by [Client.Grants] beside the page when a
+// row of it is not a JSON object, or its nextCursor is not a text. The text
+// names the rows. [Client.GrantsIter] ends with it.
+var ErrGrantsUnreadable = errors.New("corporate: a part of the page of grants could not be read")
+
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
-// ExpiresAt is nil when the bank sends null (no expiry) or leaves the field
-// out; the two are not told apart. An ExpiresAt that is not RFC 3339 is a
-// decode error of the whole page. GrantedAt is zero when the bank did not send
-// it or it could not be read; check it with IsZero.
+// GrantedAt is zero when the bank did not send it or it could not be read;
+// check it with IsZero.
+//
+// ExpiresAt is nil only when the bank sends null, which the spec defines as no
+// expiry. When the bank leaves the field out or sends a value that is not
+// RFC 3339, the end is not known and ExpiresAt points to the zero time, so a
+// check against the clock takes the grant as ended and never as one without
+// an end; ExpiresAt.IsZero() tells it from a real date. This is how
+// [Client.Grants] and [Client.GrantsIter] read an answer; json.Unmarshal into
+// a GrantInfo follows the rules of encoding/json.
 type GrantInfo struct {
 	RequestIDMask string     `json:"requestIdMask"`
 	Name          string     `json:"name"`
@@ -33,30 +46,119 @@ type GrantInfo struct {
 	SendIDs       []string   `json:"sendIds"` // Only with permission j.
 	GrantedAt     time.Time  `json:"grantedAt,omitzero"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
+	// ExpiresAtText is expiresAt as the bank sent it: the text, or the JSON of
+	// a value of another type; empty for null and an absent field. It is not
+	// part of the wire format. With a zero ExpiresAt it says what could not be
+	// read; empty, that the field was absent (or an empty text).
+	ExpiresAtText string `json:"-"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. GrantedAt is read leniently: a
-// page is decoded as a whole, so an error would cost the caller every grant of
-// it. ExpiresAt stays strict, because an application decides by it.
-func (g *GrantInfo) UnmarshalJSON(data []byte) error {
-	// encoding/json puts the name of the type into its errors, which are
-	// read by the user of the SDK, so the local type takes the public one.
-	type GrantInfo struct {
-		RequestIDMask string      `json:"requestIdMask"`
-		Name          string      `json:"name"`
-		Permissions   string      `json:"permissions"`
-		SendIDs       []string    `json:"sendIds"`
-		GrantedAt     lenientTime `json:"grantedAt"`
-		ExpiresAt     *time.Time  `json:"expiresAt"`
+// grantWire is the JSON of a [GrantInfo]. Its fields are read whatever their
+// JSON type: an error would cost the caller the grant.
+type grantWire struct {
+	RequestIDMask lenient.Text    `json:"requestIdMask"`
+	Name          lenient.Text    `json:"name"`
+	Permissions   lenient.Text    `json:"permissions"`
+	SendIDs       lenientTexts    `json:"sendIds"`
+	GrantedAt     lenientTime     `json:"grantedAt"`
+	ExpiresAt     json.RawMessage `json:"expiresAt"`
+}
+
+func (w grantWire) grant() GrantInfo {
+	g := GrantInfo{
+		RequestIDMask: string(w.RequestIDMask),
+		Name:          string(w.Name),
+		Permissions:   string(w.Permissions),
+		SendIDs:       w.SendIDs,
+		GrantedAt:     time.Time(w.GrantedAt),
 	}
-	r := GrantInfo{g.RequestIDMask, g.Name, g.Permissions, g.SendIDs, lenientTime(g.GrantedAt), g.ExpiresAt}
-	if err := json.Unmarshal(data, &r); err != nil {
-		return err
+	g.ExpiresAt, g.ExpiresAtText = readExpiry(w.ExpiresAt)
+
+	return g
+}
+
+func (w grantWire) LogValue() slog.Value { return w.grant().LogValue() }
+
+func (w grantWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
+
+// grantsWire is the JSON of a [GrantsListResponse], with the rows still to be
+// read one by one.
+type grantsWire struct {
+	Grants     []json.RawMessage `json:"grants"`
+	NextCursor json.RawMessage   `json:"nextCursor"`
+}
+
+// page reads w. The error names what could not be read; the page has the rest.
+func (w grantsWire) page() (*GrantsListResponse, error) {
+	out := GrantsListResponse{Grants: make(GrantList, 0, len(w.Grants))}
+	var problems []string
+	for i, row := range w.Grants {
+		var g grantWire
+		// null decodes into a struct without an error.
+		if len(row) == 0 || row[0] != '{' || json.Unmarshal(row, &g) != nil {
+			problems = append(problems, fmt.Sprintf("row %d of %d", i+1, len(w.Grants)))
+
+			continue
+		}
+		out.Grants = append(out.Grants, g.grant())
 	}
-	g.RequestIDMask, g.Name, g.Permissions, g.SendIDs = r.RequestIDMask, r.Name, r.Permissions, r.SendIDs
-	g.GrantedAt, g.ExpiresAt = time.Time(r.GrantedAt), r.ExpiresAt
+	if len(w.NextCursor) > 0 && json.Unmarshal(w.NextCursor, &out.NextCursor) != nil {
+		out.NextCursor = nil
+		problems = append(problems, "nextCursor, so the list may go on")
+	}
+	// An empty cursor asks for the first page, so a caller that loops until
+	// nil would start over.
+	if out.NextCursor != nil && strings.TrimSpace(*out.NextCursor) == "" {
+		out.NextCursor = nil
+	}
+	if problems != nil {
+		return &out, fmt.Errorf("%w: %s", ErrGrantsUnreadable, strings.Join(problems, ", "))
+	}
+
+	return &out, nil
+}
+
+func (w grantsWire) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("grants_count", len(w.Grants)))
+}
+
+func (w grantsWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
+
+// lenientTexts is a list of texts that is left nil when it is not a list.
+type lenientTexts []string
+
+// UnmarshalJSON never fails.
+func (t *lenientTexts) UnmarshalJSON(data []byte) error {
+	var list []lenient.Text
+	*t = nil
+	if json.Unmarshal(data, &list) != nil || list == nil {
+		return nil //nolint:nilerr // lenient on purpose
+	}
+	*t = make(lenientTexts, len(list))
+	for i, v := range list {
+		(*t)[i] = string(v)
+	}
 
 	return nil
+}
+
+// readExpiry reads expiresAt: nil for null, the zero time for a value that
+// is not a date and for an absent field, whose data is empty. text is the
+// value as sent.
+func readExpiry(data json.RawMessage) (at *time.Time, text string) {
+	if len(data) == 0 {
+		return new(time.Time), ""
+	}
+	if string(data) == "null" {
+		return nil, ""
+	}
+	if json.Unmarshal(data, &text) != nil {
+		text = string(data)
+	}
+	var t lenientTime
+	_ = t.UnmarshalJSON(data)
+
+	return (*time.Time)(&t), text
 }
 
 // lenientTime is a time that is left zero when it cannot be read.
@@ -73,7 +175,8 @@ func (t *lenientTime) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// LogValue omits names, identifiers and grant details.
+// LogValue omits names, identifiers and grant details. "expires" is false
+// only for a grant without an end; an end that is not known counts as one.
 func (g GrantInfo) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int("sendIDs_count", len(g.SendIDs)), slog.Bool("expires", g.ExpiresAt != nil))
 }
@@ -109,6 +212,14 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // Grants lists one page of active grants for the company. Pass an empty
 // cursor for the first page and a limit of 1 to 100, or zero to use the
 // bank default (100). A whitespace-only cursor returns [ErrInvalidGrantCursor].
+// [Client.GrantsIter] reads all pages and keeps to the limit below.
+//
+// A row that is not a JSON object, null included, is not in the page, and the
+// error beside the page matches [ErrGrantsUnreadable]; the other rows and the
+// cursor are there, so a caller can go on. An answer without grants is an
+// error wrapping monobank.ErrEmptyResponse, without a page. In the text
+// fields of a row a number is kept as text, and a value of another type is
+// left empty.
 //
 // The bank allows 10 requests per minute per X-Key-Id. Every HTTP request
 // counts, invalid ones and automatic retries included, and with the default
@@ -120,7 +231,16 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {
-	if limit < 0 || limit > 100 {
+	return c.grantsPage(ctx, limit, cursor, func(context.Context) error {
+		c.grantsPace.note(time.Now())
+
+		return nil
+	})
+}
+
+// grantsPage calls pace before each attempt.
+func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace func(context.Context) error) (*GrantsListResponse, error) {
+	if limit < 0 || limit > maxGrantsLimit {
 		return nil, ErrInvalidGrantLimit
 	}
 	if cursor != "" && strings.TrimSpace(cursor) == "" {
@@ -138,14 +258,13 @@ func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsL
 		q.Set("cursor", cursor)
 	}
 	req.URL.RawQuery = q.Encode()
-	var out GrantsListResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	var wire grantsWire
+	if err := c.do(req, pacedAuth{c.authMaker.New(""), pace}, &wire, http.StatusOK); err != nil {
 		return nil, err
 	}
-	// An empty cursor asks for the first page, so a caller that loops until
-	// NextCursor is nil would start over instead of stopping.
-	if out.NextCursor != nil && strings.TrimSpace(*out.NextCursor) == "" {
-		out.NextCursor = nil
+	if wire.Grants == nil {
+		return nil, nofield.Error("corporate: the response has no grants")
 	}
-	return &out, nil
+
+	return wire.page()
 }

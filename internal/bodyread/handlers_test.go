@@ -50,6 +50,7 @@ type endpoint struct {
 	body    string
 	want    int
 	reports *atomic.Int32
+	last    *atomic.Pointer[error] // of OnError
 }
 
 // endpoints are every handler of the SDK that reads a request body.
@@ -59,15 +60,15 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	fake := monobanktest.NewServer(t).
 		WithServerKey(map[string]any{
-			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": 1778612175000,
+			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": int64(1778612175000),
 		}).
 		WithAcquiringPubKey(signer)
 	var out []endpoint
 	add := func(name string, req *http.Request, body string, want int, build func(onError func(error)) (http.Handler, error)) {
-		reports := new(atomic.Int32)
-		h, err := build(func(error) { reports.Add(1) })
+		reports, last := new(atomic.Int32), new(atomic.Pointer[error])
+		h, err := build(func(err error) { last.Store(&err); reports.Add(1) })
 		require.NoError(t, err)
-		out = append(out, endpoint{name, h, req.Method, req.URL.Path, req.Header, body, want, reports})
+		out = append(out, endpoint{name, h, req.Method, req.URL.Path, req.Header, body, want, reports, last})
 	}
 	post := func(path string, header ...string) *http.Request {
 		req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
@@ -89,6 +90,13 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 		return corporate.NewBankRequestHandler(corporate.BankRequestOptions{
 			Keys: bank.New(fake.Option()), BodyTimeout: limit, OnError: onError,
 			OnRequest: func(context.Context, []byte) error { return nil },
+		})
+	})
+	callback := `{"requestId":"sig-1"}`
+	add("corporate signature callback", post("/"), callback, 200, func(onError func(error)) (http.Handler, error) {
+		return corporate.NewSignatureCallbackHandler(corporate.SignatureCallbackOptions{
+			BodyTimeout: limit, OnError: onError,
+			OnRequestID: func(context.Context, string) error { return nil },
 		})
 	})
 	invoice := `{"invoiceId":"p2_9ZgpZVsl3","status":"success","amount":4200,"ccy":980,"modifiedDate":"2026-12-16T10:01:00Z"}`
@@ -228,7 +236,7 @@ func TestEveryHandlerAnswers408ToAStalledBody(t *testing.T) {
 		assert.Equal(t, http.StatusRequestTimeout, got.status)
 		assert.Equal(t, !h2, got.close, "Connection: close")
 		if strings.HasPrefix(e.name, "relay ") {
-			assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"request body read timed out"}`, got.body)
+			assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"the body did not arrive whole"}`, got.body)
 		}
 		assert.EqualValues(t, 1, e.reports.Load(), "OnError")
 	})

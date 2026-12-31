@@ -597,11 +597,13 @@ def describe(name: str, exc: Exception) -> str:
     return text
 
 
-def digest(name: str) -> tuple[str, str]:
+def load(name: str) -> tuple[str, bytes, dict | None]:
+    """Download one source: its hash, the body as served, and the spec read
+    from it, which is None for a source hashed as served."""
     url, kind = SOURCES[name]
     body = fetch(url)
     if kind == "raw":
-        return hashlib.sha256(body).hexdigest(), ""
+        return hashlib.sha256(body).hexdigest(), body, None
     if kind == "json":
         spec = json.loads(body)
     elif kind.startswith("portal:"):
@@ -612,7 +614,12 @@ def digest(name: str) -> tuple[str, str]:
     else:
         spec = redoc_spec(body.decode("utf-8", "replace"))
     canonical = json.dumps(spec, sort_keys=True, ensure_ascii=False).encode()
-    return hashlib.sha256(canonical).hexdigest(), str(spec.get("info", {}).get("version", ""))
+    return hashlib.sha256(canonical).hexdigest(), body, spec
+
+
+def digest(name: str) -> tuple[str, str]:
+    sha, _, spec = load(name)
+    return sha, str((spec or {}).get("info", {}).get("version", ""))
 
 
 def main() -> int:

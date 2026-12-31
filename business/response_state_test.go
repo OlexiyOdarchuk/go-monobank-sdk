@@ -69,7 +69,11 @@ func TestResponseWithoutStateIsAnError(t *testing.T) {
 			t.Run(call.name+"/"+body, func(t *testing.T) {
 				_, got, err := call.do(t, clientAnswering(t, body))
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-				assert.EqualError(t, err, "business: the response has no "+call.field)
+				if body == "null" {
+					assert.ErrorContains(t, err, "the answer is null")
+				} else {
+					assert.EqualError(t, err, "business: the response has no "+call.field)
+				}
 				assert.False(t, got, "no result comes with the error")
 				var apiErr *monobank.APIError
 				assert.NotErrorAs(t, err, &apiErr)
@@ -111,9 +115,9 @@ func TestResponseWithOnlyAStateIsAccepted(t *testing.T) {
 func TestBlankRegistryReferenceIsRefused(t *testing.T) {
 	calls := map[string]func(t *testing.T, c *Client, reference string) error{
 		"SubmitSalaryRegistryBatch": func(t *testing.T, c *Client, reference string) error {
-			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &SubmitSalaryRegistryBatchRequest{
-				RegistryReference: reference, Recipients: SalaryRecipients{{Amount: 1}},
-			})
+			in := validBatch()
+			in.RegistryReference = reference
+			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &in)
 
 			return err
 		},

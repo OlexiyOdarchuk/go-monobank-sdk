@@ -1,14 +1,21 @@
 # Payments and verified deliveries
 
-For a checkout store the order reference, expected amount and currency. Create an
-invoice with `acquiring.Client.CreateInvoice`, save the invoice ID and direct the
-buyer to PageURL. A hold still needs capture with `acquiring.Client.FinalizeInvoice`.
-Before fulfillment check the verified event or `acquiring.Client.InvoiceStatus`
-against the saved order and payment state. Events may arrive out of order: the one
-with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
-stored, and never let an event with an older `modifiedDate` overwrite a newer state.
+For a checkout store the order with its expected amount and currency, and a new `Reference`
+for every payment attempt, such as `order-42-1`. Create an invoice with
+`acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
+hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too. Before fulfillment check
+the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
+state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
+Compare `modifiedDate` with what you stored, and never let an event with an older
+`modifiedDate` overwrite a newer state.
 
 Acquiring payments and refunds with an unknown outcome:
+
+The client sends the calls that charge, refund, capture, create or close an invoice once,
+whatever the retry options. Only a retry layer of your own (a round tripper,
+`monobank.WithHTTPDoer`, a proxy) can repeat one. If you have such a layer, any error after
+sending means unknown, and neither a 4xx, a `failure` answer nor a `failure` entry closes an
+attempt: go to rule 4.
 
 1. One open attempt. Before a new charge for an order, every earlier invoice whose ID you
    know must be closed: `failure`, `expired`, `reversed` with the whole amount returned (add
@@ -17,31 +24,39 @@ Acquiring payments and refunds with an unknown outcome:
    `created` can still be paid. The docs do not say this about `failure`, so call
    `acquiring.Client.RemoveInvoice` for it too if the buyer has its page, then check the
    status again.
-2. A lost response (no answer, 408, 429, 5xx; with `monobank.WithUnsafeRetries`, any error)
-   means unknown, not failed. Give every attempt a new `Reference`, stored with the order
-   before sending. Look at all rows with that `Reference` in `acquiring.Client.Statement`,
-   from before the first attempt until now, with the `code` the invoice was created with;
-   for a QR cash desk read `acquiring.Client.QRDetails` first, or a payment made between the
-   two reads shows in neither. `success` proves a payment, `hold` and `processing` are
-   followed by invoice ID, `failure` closes the attempt only if its `Reference` was sent
-   once, without `monobank.WithUnsafeRetries`. Nothing found, or a failed read, is still
-   unknown: do not charge again, look later, then rule 4.
-3. Refunds. One `ExtRef` per refund, every attempt recorded before sending. `success` with
-   it in `CancelList` of `acquiring.Client.InvoiceStatus`: never send it again;
-   `processing`: wait. Otherwise send again only when every attempt has failed: by its own
-   4xx other than 408 and 429, or by a `failure` entry, one entry for one attempt. With
-   `monobank.WithUnsafeRetries` neither is proof, since one attempt may be several requests:
-   go to rule 4.
+2. A lost response (no answer, 408, 429, 5xx) means unknown, not failed. The exception is
+   an error for which `monobank.NotSent` is true: the request certainly did not reach the
+   bank, and the attempt is closed. Give every attempt
+   a new `Reference`, stored with the order before sending. Look at all rows with that
+   `Reference` in `acquiring.Client.Statement`, from before the first attempt until now,
+   with the `code` the invoice was created with; for a QR cash desk read
+   `acquiring.Client.QRDetails` first, or a payment made between the two reads shows in
+   neither. `success` proves a payment, `hold` and `processing` are followed by invoice ID,
+   `failure` closes the attempt only if its `Reference` was sent once. Nothing found, or a
+   failed read, is still unknown: do not charge again, look later, then rule 4.
+3. Refunds. Give every attempt of a refund its own new `ExtRef`, stored before sending
+   together with your own ID of that refund. Look up all its attempts in `CancelList` of
+   `acquiring.Client.InvoiceStatus`. A `success` entry for any of them: the refund is done,
+   send nothing more for it. `processing`: wait. Send a new attempt only when every earlier
+   one has failed: by its own answer (status `failure`, or a 4xx other than 408 and 429), or
+   by a `failure` entry with its `ExtRef`, if that `ExtRef` was sent once. The bank
+   documents no deduplication by `ExtRef`. An attempt in `processing`, or one that none of
+   this explains, blocks every new refund of that invoice, partial ones included: look
+   later; if it stays unknown, rule 4.
 4. Way out. A person checks an attempt that stays unknown in the merchant cabinet or with
-   the bank's support. Exception: after a lost `acquiring.Client.CreateInvoice` without
-   `QrID` you can create a new invoice, since the buyer never got the lost `PageURL`. This
-   does not apply to `acquiring.Client.PaymentDirect`, `acquiring.Client.WalletPayment` or
+   the bank's support. Record the answer: the attempt then counts as done or failed.
+   Exception: after a lost `acquiring.Client.CreateInvoice` without `QrID` you can create a
+   new invoice, since the buyer never got the lost `PageURL`. This does not apply to
+   `acquiring.Client.PaymentDirect`, `acquiring.Client.WalletPayment` or
    `acquiring.Client.SyncPayment`: they charge at once.
 
 Also:
 
 - In `acquiring.Client.Statement` no status shows a refund: refunds are only in the row's
   `CancelList`, so check it before shipping.
+- `acquiring.Client.Statement` can return rows together with an error: a row that cannot
+  be read was left out, so do not treat the statement as complete. An error of a write
+  that says the operation may have been done is a lost response.
 - An invoice on a QR cash desk is yours if `acquiring.Client.InvoiceStatus` shows your
   `Reference`; do not reset the amount of another one. The docs do not say that
   `acquiring.Client.QRResetAmount` makes an invoice unpayable, so close it too (rule 1).
@@ -72,9 +87,16 @@ can read the whole payload.
 | --- | --- | --- |
 | Personal statement | `webhook.NewHandler` | Bank key from `bank.New` |
 | Corporate webhook event | `corporate.NewBankRequestHandler` | Bank key and original request |
+| monoKEP callback | `corporate.NewSignatureCallbackHandler` | None: only an unverified request ID, read the state with `SignatureStatus` |
 | Acquiring invoice | `acquiring.NewWebhookHandler` | Merchant public key from the acquiring client |
 | Business payment | `business.NewWebhookHandler` | Signing secret and the application's access tokens |
 | Installment callback | `installment.NewCallbackHandler` | Store secret |
+
+Only a verified signature shows that a payment happened. Set `OnUnparsed` in the personal
+and the acquiring handler: it gets a signed event that cannot be read or lacks its id,
+status, amount or currency. Without it the personal handler answers 200 and the acquiring
+one 400, and only `OnError` hears of the event. `OnPayment` in `webhook.Options` gets the
+final state of a payment created without a callback URL.
 
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
@@ -82,7 +104,7 @@ accounts. The personal bank request can time out after five seconds and return a
 60 and 600 seconds. If the third attempt fails too, monobank switches the personal
 webhook off. Bank support (2026-12-30) confirmed that it then has to be registered again,
 with `personal.Client.SetWebHook`, to receive later transactions.
-Persist work promptly. The personal, acquiring, business and installment handlers skip
+Persist work promptly. The personal, corporate, acquiring, business and installment handlers skip
 repeated deliveries by default, with a memory deduper that only covers one process until
 eviction or restart. For multiple replicas, use a shared atomic claim and make the business
 transition idempotent. Distinct invoice updates can share an ID.
@@ -184,11 +206,13 @@ has the new values, remove the old ones as soon as it succeeds, and rely on the 
 An application with its own token endpoint returns from `Tokens` every access token it
 issued that has not expired.
 
-Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and a
-timeout longer than `EventTimeout` (30 s by default). With a relay call its `Shutdown`
-first, with a timeout of its own. After the first signal call the `stop` function that
+Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and
+then the handler's `WaitForHandlers`, with one context for both that lasts 10 s longer
+than `EventTimeout` (30 s by default): over HTTP/2 `Shutdown` does not wait for an event whose
+connection the bank has closed. With a relay call its `Shutdown` before both, with a timeout
+of its own. After the first signal call the `stop` function that
 signal.NotifyContext returned, so that a second one ends the process at once. The
-container's grace period has to be longer than the sum of both timeouts. The defaults are
+container's grace period has to be longer than the sum of the timeouts. The defaults are
 too short: Docker gives 10 s (`docker stop --timeout`, `stop_grace_period`), Kubernetes 30 s
 (`terminationGracePeriodSeconds`).
 
@@ -199,7 +223,7 @@ incoming payment with status `DONE` that is not a reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
-several instances use `DedupClaim`. The bank waits 15 seconds for the answer: queue the work
+several instances use `DedupClaim` or `DedupToken`. The bank waits 15 seconds for the answer: queue the work
 and return. It repeats a delivery only after a timeout, a connection error, a 3xx, 408, 429
 or 5xx; any other 4xx is final. Bank support (2026-12-24) says it makes up to five attempts,
 4 minutes apart; the spec guarantees neither. A signed event the SDK cannot read goes to

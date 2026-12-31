@@ -97,9 +97,22 @@ func TestDailyReport_sizeLimit(t *testing.T) {
 	})
 }
 
-// CancelQRCart has no response schema and reads nothing from the body,
-// so the size of the body is not a reason to report a failure.
-func TestCancelQRCart_longBodyIsStillSuccess(t *testing.T) {
-	cli := clientAnswering(t, "", ' ', installment.MaxJSONResponseBytes+1)
-	require.NoError(t, cli.CancelQRCart(context.Background(), "qr-1"))
+// What the bank says in an answer over the limit is not known, so it is no
+// success, also of the calls that return none of it.
+func TestQRCart_answerOverTheLimit(t *testing.T) {
+	for size, tooLarge := range map[int]bool{installment.MaxJSONResponseBytes: false, installment.MaxJSONResponseBytes + 1: true} {
+		cancelled := clientAnswering(t, "", ' ', size).CancelQRCart(t.Context(), "qr-1")
+		created := clientReturning(t, http.StatusCreated, strings.Repeat(" ", size)).
+			CreateQRCart(t.Context(), validCart()) //nolint:staticcheck // deprecated
+		for _, err := range []error{cancelled, created} {
+			if !tooLarge {
+				require.NoError(t, err)
+
+				continue
+			}
+			require.ErrorIs(t, err, installment.ErrResponseTooLarge)
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+			assert.ErrorContains(t, err, "; the operation may have been done")
+		}
+	}
 }

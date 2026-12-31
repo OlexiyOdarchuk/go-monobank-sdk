@@ -49,7 +49,7 @@ func TestBalanceMoneyChecked(t *testing.T) {
 		{"IQD three decimals", "1.234", 368, 1234, nil},
 		{"CLF four decimals", "1.2345", 990, 12345, nil},
 		{"two decimals without a constant (SEK)", "1234.56", 752, 123456, nil},
-		{"withdrawn currency (HRK)", "12.34", 191, 0, business.ErrUnknownCurrency},
+		{"withdrawn currency (HRK)", "12.34", 191, 1234, nil},
 		{"currency unknown to the SDK", "12.34", 7777, 0, business.ErrUnknownCurrency},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

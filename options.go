@@ -10,18 +10,14 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
 const defaultBaseURL = "https://api.monobank.ua"
-
-// defaultTimeout bounds one attempt of the built-in *http.Client: the
-// connection, the request, and reading the whole response. Without it a
-// stuck connection hangs a call that has no deadline in its context.
-// Dialing and the TLS handshake have their own, shorter bounds in
-// [http.DefaultTransport].
-const defaultTimeout = 60 * time.Second
 
 // Option configures [Client]. Pass it to [New] (and likewise to
 // sub-package factories — [personal.New], [bank.New] etc., which
@@ -31,10 +27,13 @@ type Option func(*Client)
 
 // WithHTTPClient sets a custom *http.Client (handy for timeouts,
 // custom transports, proxies). nil or omission falls back to the
-// built-in client: [http.DefaultTransport] with a 60-second timeout per
-// attempt. The timeout of httpClient is used as it is, so
-// &http.Client{} means no timeout; to change only the timeout, pass
-// &http.Client{Timeout: d}.
+// built-in client: the settings of [http.DefaultTransport] with 10 seconds
+// to connect and 60 seconds for an attempt as a whole. A change made to
+// http.DefaultTransport in place after the first call is not followed: put
+// another transport there, or pass a client of your own.
+//
+// The timeout of httpClient is used as it is, so &http.Client{} means no
+// timeout; to change only the timeout, pass &http.Client{Timeout: d}.
 //
 // The SDK keeps a copy of httpClient with CheckRedirect replaced, and
 // leaves httpClient itself unchanged: no monobank endpoint redirects,
@@ -129,7 +128,7 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 
 			return
 		}
-		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect, Timeout: defaultTimeout}
+		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect, Timeout: transport.Timeout}
 	}
 }
 
@@ -159,14 +158,10 @@ func WithAuth(a auth.Authorizer) Option {
 // The logger fires per attempt — retries produce multiple records.
 // nil is ignored. Default: do not log.
 //
-// In the Warn record, url is the route template, for example
+// In every record url is the route template, for example
 // https://api.monobank.ua/personal/statement/{account}/{from}/{to},
-// and err names URLs the same way; neither has the query.
-//
-// CAUTION (PII): Debug records have the request path with its values,
-// such as the account id in /personal/statement/{account}/..., but not
-// the query. Do not enable Debug in production, or filter the url
-// attribute in your own slog.Handler (banking secrecy).
+// without the values in the path and without the query, and err names URLs
+// the same way.
 //
 //	cli := personal.New(token, monobank.WithLogger(slog.Default()))
 func WithLogger(l *slog.Logger) Option {
@@ -238,12 +233,17 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 //
 // SECURITY: if uri uses a non-https scheme AND the host is not a
 // loopback, the client remembers [ErrInsecureBaseURL] and returns
-// it from the very first [Client.Do]. Loopback covers the literal
-// hostname "localhost" plus any IP for which
+// it from the very first [Client.Do]. Loopback covers the
+// hostname "localhost" in any case plus any IP for which
 // [net.IP.IsLoopback] is true (127.0.0.0/8 and ::1 — not just
 // 127.0.0.1). This guards against accidentally deploying with a
 // staging config that sends X-Token in cleartext. Opt out
 // deliberately via [WithInsecureBaseURL].
+//
+// uri needs a scheme and a host. One without them, or with user info, a
+// query, a fragment or a port outside 1..65535, is refused in the same way,
+// with [ErrInvalidURL]. For a reverse proxy with Basic auth set the login with
+// [WithRequestHook] and [http.Request.SetBasicAuth].
 //
 // The path of uri, if any, is put in front of every request path:
 // WithBaseURL("https://proxy.example/mono") sends client-info to
@@ -284,7 +284,7 @@ func WithInsecureBaseURL(allow bool) Option {
 }
 
 // isInsecureBaseURL reports whether the scheme is not https and the
-// host is not a loopback. Loopback means literal "localhost", or an
+// host is not a loopback. Loopback means "localhost" in any case, or an
 // IP for which [net.IP.IsLoopback] is true (127.0.0.0/8 and ::1) —
 // not only "127.0.0.1" and "::1" exactly.
 func isInsecureBaseURL(uri string) bool {
@@ -296,7 +296,7 @@ func isInsecureBaseURL(uri string) bool {
 		return false
 	}
 	host := u.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
@@ -305,8 +305,8 @@ func isInsecureBaseURL(uri string) bool {
 	return true
 }
 
-// WithRetry changes the automatic retry of transient failures (5xx and
-// 429), which is on without this option: 3 attempts in total, the first
+// WithRetry changes the automatic retry of transient failures (5xx, 429 and
+// failures of the network), which is on without this option: 3 attempts in total, the first
 // one included, with a base delay of 500 ms and a maximum of 30 s. The
 // pause before a retry is what the response asks for in Retry-After, or
 // else a random time between a half and the whole of
@@ -322,12 +322,36 @@ func isInsecureBaseURL(uri string) bool {
 // earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
-// so is the read-only salary registry recipient search. Other POST
+// so are the read-only salary registry recipient search,
+// personal.Client.PaymentStatus and corporate.Client.RegistrationStatus. Other POST
 // and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
-// once never is. A transport failure (a refused connection, a timeout) is
-// returned without a retry, and so is a 4xx other than 429, because it is
-// an answer and not an accident.
+// once never is. A 4xx other than 429 is returned without a retry, because
+// it is an answer and not an accident.
+//
+// After a failure of the network (a connection that breaks, before the
+// answer or in the middle of it, a timeout of the attempt) it is not known
+// whether the server got the request, so fewer are retried: GET, HEAD,
+// OPTIONS, the read-only POST and requests with an Idempotency-Key. PUT,
+// DELETE and what only [WithUnsafeRetries] allows are returned. Six methods
+// of the SDK know what a 404 on a repeated DELETE means, so theirs is
+// retried too if no answer began: DeleteContact, DeleteContactsBatch,
+// DeletePayslips and DeleteImport of package business, RevokeConsent and
+// CancelPayment of package openbanking. A request that could not connect at
+// all (a failed lookup, a refused connection, a failed TLS handshake) was
+// not sent, so it is retried whatever it is. A request that is sent once is
+// retried only then: when no connection was made. This last rule holds only
+// with the standard transport: the default client, or an *http.Client whose
+// Transport is nil or an *http.Transport itself. Another one, a wrapper
+// that adds tracing for example, or an [HTTPDoer] may not report its
+// connections: with another transport a failed connection counts as an
+// attempt that may have been carried out, so a call that is sent once, and
+// any other write without a key, is not repeated after it. An
+// *http.Transport with a function of yours in TLSNextProto counts as
+// another one; so should one with RegisterProtocol for https, but the SDK
+// cannot see that. Nothing is retried once the caller's context has ended.
+//
+// When the attempts are used up, the error is that of the last one.
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with
@@ -338,9 +362,10 @@ func isInsecureBaseURL(uri string) bool {
 //
 // A pause that would last until the context's deadline or longer is not
 // slept: the call returns at once, with an error that wraps both
-// [context.DeadlineExceeded] and the [APIError] of the last answer. If the
-// context ends, or the limiter fails, while the call waits to retry, the
-// error wraps that error and the APIError in the same way.
+// [context.DeadlineExceeded] and the failure of the last attempt, an
+// [APIError] for example. If the context ends, or the limiter fails, while
+// the call waits to retry, the error wraps that error and the failure in the
+// same way.
 //
 // maxDelay caps every backoff sleep. When the server asks for a wait in
 // Retry-After (or corp-api's X-Rate-Limit-Retry-After-Seconds), that
@@ -355,21 +380,7 @@ func isInsecureBaseURL(uri string) bool {
 // [WithRateLimiter] / [WithStatementPacing].
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) {
-		if attempts == 0 {
-			c.retry = defaultRetry
-			return
-		}
-		c.retry.maxAttempts = attempts
-		if baseDelay > 0 {
-			c.retry.baseDelay = baseDelay
-		} else if c.retry.baseDelay == 0 {
-			c.retry.baseDelay = defaultRetry.baseDelay
-		}
-		if maxDelay > 0 {
-			c.retry.maxDelay = maxDelay
-		} else if c.retry.maxDelay == 0 {
-			c.retry.maxDelay = defaultRetry.maxDelay
-		}
+		c.retry = c.retry.With(attempts, baseDelay, maxDelay)
 	}
 }
 
@@ -447,11 +458,22 @@ func WithUserAgent(ua string) Option {
 func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
-// an Idempotency-Key header. By default writes are not retried,
-// because a 502/504 from the load balancer can arrive AFTER upstream
-// has already processed the request — a retry then creates a
-// duplicate operation (for example, two invoices via
-// [acquiring.Client.CreateInvoice]).
+// an Idempotency-Key header after a 5xx or a 429; [WithRetry] says what
+// happens after a failure of the network. By default those are not retried,
+// because a 502/504 from the load balancer can arrive AFTER upstream has already
+// processed the request — a retry then does the operation twice.
+//
+// The option does not cover the SDK methods whose godoc says the request
+// is sent once. Those are the calls that move money or create something
+// that can be paid ([acquiring.Client.CreateInvoice],
+// [acquiring.Client.CancelInvoice], [openbanking.Client.CreatePayment],
+// [personal.Client.CreatePayment] and the like), the two that create and
+// start an Open Banking consent ([openbanking.Client.CreateConsent]), the
+// corporate calls that make a request ([corporate.Client.Auth],
+// [corporate.Client.Register], [corporate.Client.SignatureCreate]), and the
+// calls where a repeat could report work that was done as a failure, such as
+// [acquiring.Client.RemoveInvoice]. A request you build yourself for
+// [Client.Do] is not one of them, whatever its path.
 //
 // Of the APIs the SDK covers, only corp-api documents Idempotency-Key,
 // on [business.Client.PreparePayment],
@@ -461,19 +483,10 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // on an endpoint that does not document it, acquiring included, the
 // bank does not deduplicate, so a request built by hand for
 // [Client.Do] with the header is retried without that protection. For
-// the remaining POST methods, if you are sure the endpoint is
+// the remaining POST methods (webhook addresses, contacts, payslips,
+// keys), if you are sure the endpoint is
 // idempotent on Mono's side or are happy to live with duplicates, set
 // WithUnsafeRetries(true).
-//
-// Weigh that per client, not per application: a duplicated invoice is
-// an annoyance, but the same switch also covers
-// [acquiring.Client.POSTransactionCancelWithResponse], which moves money outward
-// and for which Mono documents no idempotency key at all — there a
-// retry can pay the customer twice.
-//
-// It does not turn retries on for an SDK method whose godoc says its
-// request is sent once, such as [acquiring.Client.Receipt] with an
-// email: those endpoints are not safe to repeat whatever the method.
 func WithUnsafeRetries(enabled bool) Option {
 	return func(c *Client) {
 		c.unsafeRetries = enabled
@@ -483,7 +496,10 @@ func WithUnsafeRetries(enabled bool) Option {
 // WithRateLimiter sets a client-side throttle. [RateLimiter.Wait]
 // is called on EVERY attempt, including each retry — so a burst of
 // retries after a 502/429 cannot blow past the limiter the moment
-// the upstream recovers. nil is ignored.
+// the upstream recovers. nil is ignored. So with a limiter of one call per
+// minute a retry waits a minute: with such an interval set WithRetry(1, 0, 0),
+// or a deadline on the context. The key a webhook handler loads through the
+// client is fetched outside the limiter.
 //
 // Mono has strict limits (for example, /personal/client-info is one
 // call per 60 s); without a limiter the SDK relies solely on
@@ -577,10 +593,10 @@ func publicAuth() *auth.Authorizer {
 func New(opts ...Option) Client {
 	base, _ := url.Parse(defaultBaseURL)
 	c := Client{
-		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
+		http:    &http.Client{Transport: transport.Default, CheckRedirect: noRedirect, Timeout: transport.Timeout},
 		auth:    publicAuth(),
 		baseURL: base,
-		retry:   defaultRetry,
+		retry:   retry.Default,
 	}
 	// First pass: discover allowInsecureBaseURL on a throwaway probe
 	// so the real apply can already see it when WithBaseURL fires.
@@ -594,5 +610,7 @@ func New(opts ...Option) Client {
 	for _, opt := range opts {
 		opt(&c)
 	}
+	c.connections = notsent.Reports(c.http)
+
 	return c
 }

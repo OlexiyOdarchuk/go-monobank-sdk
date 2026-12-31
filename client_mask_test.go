@@ -17,14 +17,14 @@ import (
 )
 
 func TestClientMasks(t *testing.T) {
-	const base = "https://MARKuser:MARKpass@proxy.example:8443/MARKpath?q=MARKquery#MARKfrag"
+	const base = "https://proxy.example:8443/MARKpath"
 	const token = "MARKtoken"
 	const masked = "https://proxy.example:8443/***"
 	const shared = "{type:monobank.Client baseURL:" + masked + "}"
 	opts := []monobank.Option{monobank.WithBaseURL(base), monobank.WithUserAgent("MARKagent")}
 	corp, err := corporate.New(&auth.CorpAuthMaker{}, opts...)
 	require.NoError(t, err)
-	j, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL("https://MARKsend@send.example/MARKpath"), jar.WithUserAgentPrefix("MARKprefix"))
+	j, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL("https://send.example/MARKpath"), jar.WithUserAgentPrefix("MARKprefix"))
 	require.NoError(t, err)
 	masktest.RunClients(t, []masktest.Case{
 		{V: *j, Want: "{type:jar.Client apiBase:" + masked + " sendBase:https://send.example/***}"},

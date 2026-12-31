@@ -76,7 +76,10 @@ func addAliases(pkg *ast.Package, types map[string]reflect.Type) { //nolint:stat
 					return true
 				}
 				id, ok := unparen(ts.Type).(*ast.Ident)
-				if t, known := types[id.Name]; ok && known {
+				if !ok {
+					return true
+				}
+				if t, known := types[id.Name]; known {
 					if _, done := types[ts.Name.Name]; !done {
 						types[ts.Name.Name] = t
 						changed = true

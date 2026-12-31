@@ -97,19 +97,9 @@ func TestGrantsDates(t *testing.T) {
 		page, err := grants(t, `"grantedAt":"2026-05-01T09:00:00Z"`)
 		require.NoError(t, err)
 		require.Len(t, page.Grants, 1)
-		assert.Nil(t, page.Grants[0].ExpiresAt)
+		require.NotNil(t, page.Grants[0].ExpiresAt, "only null means no expiry")
+		assert.True(t, page.Grants[0].ExpiresAt.IsZero())
 	})
-	for name, dates := range map[string]string{
-		"malformed expiresAt": `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":"2026-11-01"`,
-		"empty expiresAt":     `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":""`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			page, err := grants(t, dates)
-			var parseErr *time.ParseError
-			require.ErrorAs(t, err, &parseErr)
-			assert.Nil(t, page)
-		})
-	}
 }
 
 // The time of the grant is for display, so a value that cannot be read must
@@ -145,6 +135,7 @@ func TestGrantsUnreadableGrantedAt(t *testing.T) {
 				Permissions:   "pj",
 				SendIDs:       []string{"id"},
 				ExpiresAt:     new(time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)),
+				ExpiresAtText: "2026-11-01T09:00:00Z",
 			}, page.Grants[0])
 			assert.True(t, page.Grants[0].GrantedAt.IsZero())
 			second := page.Grants[1]
@@ -155,33 +146,56 @@ func TestGrantsUnreadableGrantedAt(t *testing.T) {
 	}
 }
 
-// Only GrantedAt is read leniently.
-func TestGrantInfoOtherFieldsStayStrict(t *testing.T) {
-	for name, body := range map[string]string{
-		"name":      `{"name":1}`,
-		"sendIds":   `{"sendIds":"id"}`,
-		"expiresAt": `{"grantedAt":1,"expiresAt":1}`,
-		"grant":     `"grant"`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			var g GrantInfo
-			assert.Error(t, json.Unmarshal([]byte(body), &g))
-		})
-	}
+// One field of another type does not cost the caller the grant.
+func TestGrantsFieldsOfOtherTypes(t *testing.T) {
+	c := answering(t, `{"grants":[{"requestIdMask":{},"name":1,"permissions":["p"],"sendIds":"id","grantedAt":1,"expiresAt":null},
+		{"requestIdMask":"m","name":"n","permissions":"p","sendIds":["a",7],"expiresAt":null}],"nextCursor":"next"}`)
+	page, err := c.Grants(t.Context(), 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, GrantList{
+		{Name: "1"},
+		{RequestIDMask: "m", Name: "n", Permissions: "p", SendIDs: []string{"a", "7"}},
+	}, page.Grants)
+	assert.Equal(t, new("next"), page.NextCursor)
 }
 
-// A decode error is read by the user of the SDK, so it names only what they
-// can see.
-func TestGrantInfoDecodeErrorNames(t *testing.T) {
-	var g GrantInfo
-	err := json.Unmarshal([]byte(`{"name":1}`), &g)
-	var typeErr *json.UnmarshalTypeError
-	require.ErrorAs(t, err, &typeErr)
-	assert.Equal(t, "GrantInfo", typeErr.Struct)
-	assert.Equal(t, "name", typeErr.Field)
-	for _, private := range []string{"raw", "struct {", "lenient"} {
-		assert.NotContains(t, err.Error(), private)
+// A row that is not an object is not a grant, least of all one without an end.
+func TestGrantsUnreadableRows(t *testing.T) {
+	for _, row := range []string{`null`, `"secret"`, `1`, `[]`, `true`} {
+		page, err := answering(t, `{"grants":[{"name":"a","expiresAt":null},`+row+`,{"name":"c","expiresAt":null}],"nextCursor":"next"}`).Grants(t.Context(), 0, "")
+		require.ErrorIs(t, err, ErrGrantsUnreadable, row)
+		assert.ErrorContains(t, err, "row 2 of 3", row)
+		assert.NotContains(t, err.Error(), "secret")
+		require.NotNil(t, page)
+		assert.Equal(t, GrantList{{Name: "a"}, {Name: "c"}}, page.Grants)
+		assert.Equal(t, new("next"), page.NextCursor)
 	}
+	_, err := answering(t, `{"grants":[null,{},null]}`).Grants(t.Context(), 0, "")
+	require.ErrorContains(t, err, "row 1 of 3")
+	require.ErrorContains(t, err, "row 3 of 3")
+}
+
+// Taken for the last page, such a page would hide the rest of the list.
+func TestGrantsUnreadableCursor(t *testing.T) {
+	page, err := answering(t, `{"grants":[{"name":"a","expiresAt":null}],"nextCursor":["secret"]}`).Grants(t.Context(), 0, "")
+	require.ErrorIs(t, err, ErrGrantsUnreadable)
+	assert.ErrorContains(t, err, "nextCursor")
+	assert.NotContains(t, err.Error(), "secret")
+	require.NotNil(t, page)
+	assert.Equal(t, GrantList{{Name: "a"}}, page.Grants)
+	assert.Nil(t, page.NextCursor)
+}
+
+// The spec requires the list; an empty one is [].
+func TestGrantsWithoutAList(t *testing.T) {
+	for _, body := range []string{`null`, `{}`, `{"grants":null}`, `{"nextCursor":"next"}`} {
+		page, err := answering(t, body).Grants(t.Context(), 0, "")
+		require.ErrorIs(t, err, monobank.ErrEmptyResponse, body)
+		assert.Nil(t, page)
+	}
+	page, err := answering(t, `{"grants":[]}`).Grants(t.Context(), 0, "")
+	require.NoError(t, err)
+	assert.Empty(t, page.Grants)
 }
 
 // The loop from the README ends on a blank cursor as it does on null.

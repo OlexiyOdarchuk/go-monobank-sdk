@@ -1,8 +1,8 @@
 // Package corporate is the client for monobank's Corporate Open API,
 // including monoKEP (digital document signatures). Every request is
-// ECDSA-signed with X-Time and X-Sign. The SDK also sends X-Key-Id on
-// every call, including the registration endpoints, where the spec
-// says it is not needed: there is no approved key id yet, and the bank
+// ECDSA-signed with X-Time and X-Sign, and carries X-Key-Id. Only the
+// registration calls go without X-Key-Id, as the spec says: there is no
+// approved key id yet, and the bank
 // checks X-Sign with the public key from the request body. Calls about
 // an approved client also carry its request-id in X-Request-Id; the
 // initial /personal/auth/request carries the requested permissions in
@@ -16,9 +16,9 @@
 //     cabinet at https://api.monobank.ua/, then wait for manual
 //     approval.
 //  2. [Client.RegistrationStatus] — poll periodically until
-//     [RegistrationState.IsTerminal], checking Status, not KeyID: the
-//     spec returns keyId with every state, and it works as X-Key-Id
-//     only after [RegistrationApproved].
+//     [RegistrationState.IsTerminal], checking Status, not KeyID: only
+//     after [RegistrationApproved] is KeyID sure to be there and does it
+//     work as X-Key-Id.
 //  3. [Client.Auth] — request access to a specific client's data,
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
@@ -49,22 +49,27 @@
 //     reviews; [Client.RenameCancel] withdraws that request.
 //   - [Client.RegistrationCancel] cancels an application that is not
 //     approved yet.
-//   - [Client.Grants] lists active grants with masked request IDs.
+//   - [Client.Grants] lists active grants with masked request IDs, one
+//     page per call; [Client.GrantsIter] reads all pages within the bank's
+//     limit.
 //   - [Client.RevokeGrant] takes back a client's access by its
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
 //     [Client.SignatureCancel] — create a deeplink that the signer
 //     opens in the Mono mobile app to sign documents. Set
 //     [Document.HashType] to [HashDstu256]: the spec calls Gost
-//     deprecated and the bank reads an omitted hashType as Gost.
+//     outdated and the bank reads an omitted hashType as Gost, so the SDK
+//     refuses an empty one. [SignatureStatusResponse.IsFinished] says when
+//     to stop polling.
 //   - Webhook events the bank sends to you carry the bank's X-Key-Id
 //     and X-Sign: check them with [VerifyBankSignature] or serve them
-//     with [BankRequestHandler]. The spec (v261113) does not say
-//     whether the request to a monoKEP callbackUrl is signed, so
-//     [BankRequestHandler] is not meant for it (it answers 401 without
-//     X-Sign): take that callback on your own endpoint as a hint and
-//     confirm the state with [Client.SignatureStatus]
-//     ([SignatureCreateRequest.CallbackURL]).
+//     with [BankRequestHandler].
+//   - The request to a monoKEP callbackUrl
+//     ([SignatureCreateRequest.CallbackURL]) goes to
+//     [SignatureCallbackHandler]. The spec (v261113) does not mention a
+//     signature; monobank staff said in the developer chat on 2026-12-14
+//     that the callback carries no X-Key-Id or X-Sign. The handler passes
+//     on only the request id; read the state with [Client.SignatureStatus].
 //
 // [AuthOptions.DisableDeeplink] of [Client.AuthWithOptions] stops the
 // bank from sending the client back to your app after the client
@@ -73,7 +78,14 @@
 // [Client.SignatureCancel], [Client.RegistrationCancel],
 // [Client.RenameCancel], [Client.Rename] and [Client.RevokeGrant] are
 // sent once, even with monobank.WithUnsafeRetries: a retry after a lost
-// answer would report work that was done as a failure.
+// answer would report work that was done as a failure. So are
+// [Client.Auth], [Client.Register] and [Client.SignatureCreate], where a
+// repeat could make a second request. [Client.RegistrationStatus] is a POST
+// that only reads and is retried like a GET.
+//
+// An answer without an id, a link or a status that the call is made for is an
+// error wrapping monobank.ErrEmptyResponse. After a create call it says that
+// the request may have been created.
 package corporate
 
 import (
@@ -97,11 +109,10 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 // and [Client.TransactionsRangeIter] when the account id is empty or blank.
 // No request is sent. The error text names the argument: "corporate: empty identifier:
 // accountID".
-// [Client.MonoID], [Client.RevokeGrant], [Client.SignatureStatus] and
-// [Client.SignatureCancel] return the same error for an empty or blank
-// request ID, and its text ends with ": requestID". [Client.RevokeGrant]
-// also returns it for a request ID with spaces at its ends or a control
-// character, and says so in the text.
+// Every call that takes a request ID returns the same error for an empty or
+// blank one, and its text ends with ": requestID". It also returns it for a
+// request ID with spaces at its ends or a control character, and says so in
+// the text.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the
@@ -112,9 +123,13 @@ var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
 type Client struct {
 	c         monobank.Client
 	authMaker auth.CorpAuthMakerAPI
-	// allowInsecureCallback bypasses the https check for X-Callback
-	// in [Client.Auth]. Default false.
+	// allowInsecureCallback bypasses the https check for X-Callback and
+	// the monoKEP callbackUrl. Default false.
 	allowInsecureCallback bool
+
+	// grantsPace counts the requests of Grants and GrantsIter, which share
+	// one limit. A pointer, so copies of the client share it too.
+	grantsPace *grantsPace
 
 	// now is a test seam for the range helpers; nil means time.Now.
 	now func() time.Time
@@ -149,8 +164,9 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 		return nil, ErrEmptyAuthMaker
 	}
 	return &Client{
-		c:         monobank.New(opts...),
-		authMaker: authMaker,
+		c:          monobank.New(opts...),
+		authMaker:  authMaker,
+		grantsPace: &grantsPace{},
 	}, nil
 }
 

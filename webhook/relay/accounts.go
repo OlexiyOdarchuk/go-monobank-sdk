@@ -9,6 +9,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 )
 
 const (
@@ -147,7 +148,9 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time)
 		// A client that was waiting to retry returns the deadline together
 		// with the bank's answer; the answer is the reason to report.
 		var apiErr *monobank.APIError
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil && !errors.As(err, &apiErr) {
+		late := errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil && !errors.As(err, &apiErr)
+		// The SDK's limiter refuses a wait past the deadline at once.
+		if late || retrywait.OnlyPastDeadline(err) {
 			return false, errors.New("relay: reading the owner's accounts from client-info took too long; " +
 				"events of accounts not known yet are not relayed until a later read")
 		}

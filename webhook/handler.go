@@ -8,10 +8,17 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
 // DefaultMaxBodyBytes is the cap on webhook body size used when
@@ -25,7 +32,7 @@ const DefaultMaxBodyBytes = 1 << 20
 // request, so a client that hangs up right after OnEvent does not
 // cancel the record; the bound keeps a stuck store from holding the
 // request indefinitely.
-const dedupAddTimeout = 2 * time.Second
+const dedupAddTimeout = dedupclaim.Timeout
 
 // defaultEventTimeout is [Options.EventTimeout] when it is not set. It
 // is below the 60 s after which Mono delivers a failed event again, so
@@ -34,11 +41,15 @@ const defaultEventTimeout = 30 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys of events that
 // were handled (OnEvent or OnUnparsed succeeded, or OnUnparsed is not
-// set) but whose DedupContext.Add or DedupClaim.Complete failed. This
-// process does not try to record such a key again while it is in the
-// set: a repeat is answered from memory, without asking the store. A
-// full set forgets the least recently used key.
+// set) but whose DedupContext.Add, DedupClaim.Complete or DedupToken.Complete
+// failed. This process does not try to record such a key again while it is in
+// the set: a repeat is answered from memory, without asking the store. A full
+// set forgets the least recently used key.
 const unrecordedCapacity = 1024
+
+// repeatWindow is how long a repeat of a delivery can come: the spec
+// names retries after 60 and 600 s.
+const repeatWindow = 11 * time.Minute
 
 // KeyProvider is anything that knows how to return the bank's current
 // public key. [bank.Client] implements it; in tests, plug in a fake.
@@ -56,12 +67,14 @@ type Options struct {
 	// once in all time, recently; expect another change and keep
 	// checking.
 	//
-	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 5 s after the
-	// last call, whether it succeeded or failed. Each call is bounded
-	// by 3 s and is not cancelled when the request that started it goes
-	// away; a request stops waiting for it when the request's own
-	// context ends.
+	// Fetches are coalesced (one call for a burst of concurrent requests) and
+	// throttled: the next refresh may start 30 s after a successful call and
+	// 5 s after a failed one. A request waits for a call until 3 s after it
+	// arrived, or until its own context ends, and is then answered 503; the
+	// call goes on, for up to 45 s, and its key serves the next delivery.
+	// These calls do not wait for a slot of the client's rate limiter
+	// (monobank.WithRateLimiter) and do not take one, their retries included;
+	// a direct call of the client does.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -86,7 +99,7 @@ type Options struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -108,11 +121,11 @@ type Options struct {
 	// (three failed deliveries switch the webhook off) unless relaying it
 	// fails, as for any event, without the deduper and without OnEvent,
 	// and is passed to OnOtherAccount. The check runs after the signature
-	// and before the deduper. A payload of an unknown type goes to
-	// OnUnknownType whatever its account.
+	// and before the deduper. An event of an unknown type is not filtered:
+	// see OnUnknownType.
 	//
-	// A signed event [Parse] refuses is filtered too when its account can
-	// be read from the body as the relay reads it (a single "type"
+	// A signed event for OnUnparsed is filtered too when its account can be
+	// read from the body as the relay reads it (a single "type"
 	// "StatementItem" and a non-empty string data.account, keys spelled
 	// exactly): one on another account is answered 200 without the
 	// deduper and without OnUnparsed, relayed by the relay's own rule, and
@@ -127,65 +140,116 @@ type Options struct {
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the events that Accounts
-	// leaves out, before the handler answers 200, on the request's
-	// context, like OnUnknownType; keep it quick. Without Accounts it is
-	// never called. A signed event [Parse] refuses that Accounts leaves out
-	// does not reach it, as there is no [Response] to give: it is reported
-	// to OnError ([ErrUnparsedOtherAccount]).
+	// leaves out, before the handler answers 200, on the request's context;
+	// keep it quick. Without Accounts it is never called. An event for
+	// OnUnparsed that Accounts leaves out does not reach it, as there is no
+	// whole [Response] to give: it is reported to OnError
+	// ([ErrUnparsedOtherAccount]).
 	OnOtherAccount func(ctx context.Context, event *Response)
 
-	// EventTimeout bounds the handling of a delivery once the handler
-	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
-	// 0 or a negative value means 30 s.
+	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// That context, which OnEvent receives, keeps the request's values
-	// but does not end when the request does: Mono hangs up after 5 s,
-	// and a slow database write in OnEvent still finishes and is
-	// recorded by the deduper, so the redelivery 60 s later is
-	// acknowledged without running OnEvent again. Keep EventTimeout
-	// below those 60 s, and make the lease of a [ClaimDeduper] longer
-	// than EventTimeout plus 2 s. The timeout only ends the context: an
-	// OnEvent that ignores ctx runs on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does: Mono hangs up after 5 s, and a slow database write in
+	// OnEvent still finishes and is recorded by the deduper, so the redelivery
+	// 60 s later is acknowledged without running OnEvent again. Keep
+	// EventTimeout below those 60 s. With DedupClaim or DedupToken the lease
+	// of a claim has to fit under them too ([ClaimDeduper]), so keep
+	// EventTimeout under 56 s, and under 51 s with Relay. The timeout only
+	// ends the context: an OnEvent that ignores ctx runs on.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish, and a container a grace period longer than
-	// that. The defaults are too short: Docker gives 10 s (docker stop
+	// The time before OnEvent is not part of it: up to 3 s after the
+	// delivery arrived for the wait for the bank's key and for a concurrent
+	// duplicate (see Dedup), then 2 s for the deduper's check (Has or
+	// Claim), and with Relay up to 2 s more for each of the two calls of
+	// its record store. When one of the first two or the record's check
+	// takes longer, the answer is 503. The deduper's record gets 2 s after
+	// OnEvent.
+	//
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
+	// context that lasts 10 s longer than EventTimeout, to let
+	// deliveries finish, and give a container a grace period longer
+	// than that. The defaults are too short: Docker gives 10 s (docker stop
 	// --timeout, stop_grace_period), Kubernetes 30 s
 	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
-	// hanging up only means the answer does not arrive. A delivery still
-	// waiting for a concurrent duplicate (see Dedup) waits on its own
-	// request and gets 503 when that ends.
+	// hanging up only means the answer does not arrive.
 	EventTimeout time.Duration
 
-	// OnUnknownType is optional. It is invoked for payloads that
-	// pass signature verification but have an unknown "type" (not
-	// in the Type* constants). When nil, the handler silently acks
-	// with 200. The payload is authentic — its type just is not
-	// represented in the SDK yet.
+	// OnUnknownEvent is optional. It receives the raw body of a signed
+	// event whose "type" is not one of the Type* constants, or that has
+	// none: the event is authentic, the SDK just does not know it yet. A nil
+	// error → 200; an error → 500, and Mono delivers the event again, as
+	// with OnEvent.
+	//
+	// It runs as OnEvent does: on the context of EventTimeout, after the age
+	// check, the deduper and the relay. The deduper's key is "sha256:" and
+	// the hex SHA-256 of the body; a body without "data" has nothing that
+	// tells one event from another, so it is not deduplicated. Accounts does
+	// not apply to it.
+	//
+	// When neither OnUnknownEvent nor OnUnknownType is set, such an event is
+	// answered 200 without asking the deduper, because three failed
+	// deliveries switch the webhook off, and OnError receives an error
+	// wrapping [ErrUnknownType].
+	OnUnknownEvent func(ctx context.Context, raw []byte) error
+
+	// OnUnknownType is the older form of OnUnknownEvent: it cannot return an
+	// error, so an event it could not handle is answered 200 all the same
+	// and does not come again. The deduper does not change that either: when
+	// it fails, or says that another replica holds the event, OnError hears
+	// of it and the function runs. Setting both is an error
+	// ([ErrUnknownTypeConflict]).
 	OnUnknownType func(ctx context.Context, raw []byte)
+
+	// OnPayment is optional. It receives the final state of a payment made
+	// with personal.Client.CreatePayment. The spec (v261218) says that the
+	// bank sends it to the token's webhook when the payment was created
+	// without a callbackUrl. The body is the one of /personal/payment/status
+	// and not an event: it has no "type". The handler recognises it by a
+	// "paymentId" and no "type".
+	//
+	// It is not known whether that request is signed: the spec does not say.
+	// The handler gives OnPayment only a body whose X-Sign verified, like
+	// every other body; an unsigned one is answered 401, and three failed
+	// deliveries can switch the webhook off. A payment with a callbackUrl of
+	// its own avoids that. Compare PaymentID with the ones you stored and
+	// read the state with personal.Client.PaymentStatus before acting on it.
+	//
+	// A nil error → 200; an error → 500, and Mono delivers the body again. It
+	// runs as OnEvent does; the deduper's key is "sha256:" and the hex
+	// SHA-256 of the body. The body has no time that MaxEventAge checks. One
+	// without a paymentId, status, amount or ccy that can be read goes to
+	// OnUnparsed. When OnPayment is not set, the body goes where an event of
+	// an unknown type goes.
+	OnPayment func(ctx context.Context, payment *personal.PaymentStatus) error
 
 	// OnUnparsed is optional. It receives a signed event that [Parse]
 	// refuses (a value of another JSON type than the SDK expects, such as
-	// a fractional amount, or a body that is not JSON): the raw body and
-	// the reason, with a ready report for the SDK's issue tracker (see
-	// [Unparsed]). A nil error → 200; an error → 500, and Mono delivers
-	// the event again, as with OnEvent.
+	// a fractional amount, or a body that is not JSON), and a statement
+	// event without its statementItem.id, time, amount or currencyCode, or,
+	// when Accounts is set, without data.account: OnEvent would get it with
+	// empty fields.
+	//
+	// It gets the raw body and the reason, with a ready report for the SDK's
+	// issue tracker (see [Unparsed]). A nil error → 200; an error → 500, and
+	// Mono delivers the event again, as with OnEvent.
 	//
 	// When OnUnparsed is not set, such an event is answered 200 and
 	// OnError receives an error wrapping [ErrUnparsed] whose text is
 	// [Unparsed.Message]: the reason and a link to report it. Either way
 	// the event is not lost to a 400, which would bring it back and,
-	// after three attempts, switch the webhook off.
+	// after three attempts, switch the webhook off. Set at least one of
+	// OnUnparsed and OnError: without both such an event leaves no trace.
 	//
 	// It runs as OnEvent does: on the context of EventTimeout, after the
 	// age check, the deduper and the relay. The deduper's key is
 	// "sha256:" and the hex SHA-256 of the body, as such a body has no
 	// transaction id that can be read. With Accounts, an event whose
 	// account can be read and is not listed does not reach OnUnparsed (see
-	// Accounts); one whose account cannot be read does. An event whose "type"
-	// is a string other than StatementItem goes to OnUnknownType instead,
-	// whatever the shape of its data.
+	// Accounts); one whose account cannot be read does. An event whose
+	// "type" is a string other than StatementItem goes where unknown types
+	// go, whatever the shape of its data.
 	OnUnparsed func(ctx context.Context, u *Unparsed) error
 
 	// OnError is optional. It is invoked for failures the handler
@@ -194,15 +258,20 @@ type Options struct {
 	// invalid X-Sign (wrapping [ErrBadSignature] or
 	// [ErrBadSignatureEncoding]) and an oversized body
 	// (*http.MaxBytesError), for a signed event the SDK cannot read when
-	// OnUnparsed is not set ([ErrUnparsed]), and for one whose account
+	// OnUnparsed is not set ([ErrUnparsed]), for one of an unknown type when
+	// no function takes it ([ErrUnknownType]), and for one whose account
 	// Accounts leaves out ([ErrUnparsedOtherAccount]). The errors never
 	// include the body or a value from it. Use for logging / metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// Relay is optional: relay.New in the webhook/relay package, which
 	// forwards events to other programs. When set, the handler passes
-	// every verified new event to it before OnEvent, OnUnknownType or
-	// OnOtherAccount; see [Relay] for when it is called and how its
+	// every verified new event to it before OnEvent or any other
+	// function of yours; see [Relay] for when it is called and how its
 	// errors are answered. Accounts does not limit what is relayed: the
 	// relay applies its own account rule. While the relay is stopping
 	// every POST is answered 503. Setting Relay turns the age check on:
@@ -226,11 +295,11 @@ type Options struct {
 	// Dedup is optional. The handler consults it before OnEvent and
 	// skips duplicates (responding 200 so Mono stops retrying): Mono
 	// delivers an event again when it did not get the 200 in time, even
-	// if OnEvent processed it. Set at most one of Dedup, DedupContext
-	// and DedupClaim.
+	// if OnEvent processed it. Set at most one of Dedup, DedupContext,
+	// DedupClaim and DedupToken.
 	//
 	// With none of them the handler uses its own [NewMemoryDeduper] with
-	// the default capacity of 10 000 ids. That memory belongs to this
+	// the default capacity of 100 000 ids. That memory belongs to this
 	// handler in this process: it is empty after a restart, and other
 	// processes do not see it. NoDedup turns it off.
 	//
@@ -243,8 +312,8 @@ type Options struct {
 	//
 	// Concurrent deliveries of the same transaction id are serialized
 	// within this Handler: the second waits for the first to finish,
-	// then checks Has again, so OnEvent runs once. If the second
-	// request's context ends while it waits, it is answered 503 (and
+	// then checks Has again, so OnEvent runs once. 3 s after the second
+	// arrived, or when its request's context ends, it is answered 503 (and
 	// OnError is called), so Mono delivers it again later. This does
 	// not extend across processes: with several
 	// replicas behind a load balancer, two of them can still receive
@@ -263,8 +332,9 @@ type Options struct {
 	// is 503 and not 500 because the failure is temporary: nothing is
 	// wrong with the event, only the store cannot answer now. When Add
 	// fails after OnEvent succeeded, the handler still responds 200
-	// and reports the error. Add runs on a context that the request
-	// ending does not cancel, bounded by 2 s.
+	// and reports the error. Has and Add each run on a context that the
+	// request ending does not cancel, bounded by 2 s: a Has that takes
+	// longer has failed.
 	//
 	// After a failed Add the handler remembers the key in memory (the
 	// last 1024 such keys), so later deliveries of it to this handler,
@@ -290,7 +360,8 @@ type Options struct {
 	// so Mono delivers the event again 60 s later, by when the holder
 	// has completed or released it or its lease has run out; like any
 	// non-200 answer this counts toward the webhook being disabled. A
-	// Claim error → 503 without OnEvent, as a failed Has of DedupContext;
+	// Claim error → 503 without OnEvent, as a failed Has of DedupContext,
+	// also when Claim's 2 s run out;
 	// an unknown state, a mistake in the ClaimDeduper that waiting does
 	// not mend → 500 without OnEvent. After
 	// ClaimAcquired, an OnEvent error releases the id and answers 500; a
@@ -302,6 +373,13 @@ type Options struct {
 	// other replicas see the id as busy. A failed Release is reported to
 	// OnError; the id is then busy until its lease runs out.
 	DedupClaim ClaimDeduper
+
+	// DedupToken is DedupClaim for a store that can tell one claim of an id
+	// from another: Complete and Release get the token that Claim returned, so
+	// a claim that expired and now belongs to another replica stays as it is
+	// (see [TokenDeduper]). The answers are those of DedupClaim. Set at most
+	// one of the four.
+	DedupToken TokenDeduper
 
 	// NoDedup turns deduplication off, for an application whose OnEvent
 	// recognises repeats itself: every delivery that verifies runs
@@ -326,8 +404,9 @@ type Options struct {
 //     pings the URL with a GET on subscription to verify it, requiring
 //     "строго HTTP статус-кодом 200". monobank support (December 2026)
 //     said no test request is sent when the personal address is set; the
-//     handler still answers a GET with 200, which is harmless. Other
-//     methods than GET and POST get 405. Neither needs the bank key.
+//     handler still answers a GET, and a HEAD, with 200, which is
+//     harmless. Other methods get 405 with Allow. Neither needs the bank
+//     key.
 //   - A POST with an empty body (zero bytes) gets 200 before the
 //     signature is checked, and does not reach the deduper, the relay, any
 //     function of the caller or OnError. The corporate spec (v261113)
@@ -342,14 +421,21 @@ type Options struct {
 //   - POST reads the body, rejects a missing X-Sign, loads the bank
 //     key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
-//     payload and runs OnEvent. Missing or bad signature → 401, but
+//     payload and runs OnEvent. Missing or bad signature → 401, without
+//     a key fetch for one that is not base64, or neither 64 bytes nor DER;
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     body too large → 413; a read timeout → 408, other read errors
-//     → 400; an account outside [Options.Accounts] → 200 without
-//     OnEvent or OnUnparsed; OnEvent returned an error → 500; otherwise 200. A signed body [Parse]
-//     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
-//     500 when it returns an error.
+//     body too large → 413, at once when Content-Length says so; a body
+//     that did not arrive whole or in time → 408; an account outside [Options.Accounts] → 200 without
+//     OnEvent or OnUnparsed; OnEvent returned an error → 500;
+//     otherwise 200. A signed body [Parse] refuses, or one without an id, a
+//     time, an amount or a currency, goes to [Options.OnUnparsed] in place
+//     of OnEvent: 200, or 500 when it returns an error.
+//   - The final state of a payment goes to [Options.OnPayment], with the
+//     same answers, and an event of a type the SDK does not know to
+//     [Options.OnUnknownEvent].
+//   - Nothing but [Options.OnError] is called, asked or queued for before
+//     the signature is verified.
 //   - An event already processed → 200 without OnEvent, OnUnparsed or
 //     the relay. The handler deduplicates by default, in the memory of
 //     this process ([Options.Dedup]; [Options.NoDedup] turns it off). A
@@ -359,22 +445,22 @@ type Options struct {
 //     503; an event older than [Options.MaxEventAge] → 200 and nothing
 //     else; the relay could not take the event → 500 (503 when it
 //     started stopping meanwhile, when its Record store could not be
-//     asked, or when the delivery's context ended while it waited for a
-//     concurrent delivery of the same event). A body the bank signed
+//     asked, or when a concurrent delivery of the same event was still
+//     being relayed 3 s after this one arrived). A body the bank signed
 //     that Parse refuses is relayed too.
 //
-// The key is loaded lazily: [NewHandler] does no network I/O, and the
-// first POST that needs the key fetches it (one fetch for concurrent
-// first requests, bounded by 3 s, retried no sooner than 5 s after a
-// failure). Calling [Handler.Warm] at startup is recommended: it fails
-// early when the bank is unreachable, and it keeps the key fetch out of
-// the first delivery's 5 s.
+// The key is loaded lazily: [NewHandler] does no network I/O, and the first
+// POST that needs the key fetches it (one fetch for concurrent first requests,
+// each waiting until 3 s after it arrived, retried no sooner than 5 s after a
+// failure). Calling [Handler.Warm] at startup is recommended: it fails early
+// when the bank is unreachable, and it keeps the key fetch out of the first
+// delivery's 5 s.
 //
 // When X-Key-Id differs from the cached key's id and the signature does
 // not verify, the answer is 401 only after the key was fetched after the
 // request arrived; the request that loads the key lazily gets 401
 // straight away. Otherwise the handler refetches the key, at most once
-// per 5 s. Within 5 s after any key fetch, including [Handler.Warm] and
+// per 30 s. Within 30 s after a key was fetched, including [Handler.Warm] and
 // a lazy load by an earlier request, and while the key provider fails,
 // it cannot, and the answer is 503: Mono delivers the event again after
 // 60 s, when a newer key can be fetched. So right after Warm, a request
@@ -395,12 +481,12 @@ type Options struct {
 type Handler struct {
 	opts         Options
 	maxBodyBytes int64
-	dedup        ClaimDeduper // from the options or the default; nil with NoDedup
+	dedup        TokenDeduper // from the options or the default; nil with NoDedup
 	// unrecorded holds keys of events that were handled (OnEvent or
 	// OnUnparsed succeeded, or OnUnparsed is not set) but whose
-	// DedupContext.Add or DedupClaim.Complete failed, so this process does
-	// not handle them again. Nil with Dedup, the default deduper and
-	// NoDedup, which cannot fail.
+	// DedupContext.Add, DedupClaim.Complete or DedupToken.Complete failed, so
+	// this process does not handle them again. Nil with Dedup, the default
+	// deduper and NoDedup, which cannot fail.
 	unrecorded *MemoryDeduper
 	// accounts is the set from Options.Accounts; nil delivers every event.
 	accounts     map[string]struct{}
@@ -412,6 +498,10 @@ type Handler struct {
 	// inflight serializes deliveries that share a transaction id, so
 	// the Dedup check, OnEvent and the Dedup record run as a unit.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
+	// memory is the set of the deduper when that is a MemoryDeduper.
+	memory *memdedup.Set
 }
 
 // Handler configuration errors.
@@ -421,8 +511,12 @@ var (
 	// ErrNilOnEvent indicates that Options.OnEvent is not set.
 	ErrNilOnEvent = errors.New("webhook.Options.OnEvent is required")
 	// ErrDedupConflict indicates that more than one of Options.Dedup,
-	// Options.DedupContext, Options.DedupClaim and Options.NoDedup is set.
-	ErrDedupConflict = errors.New("webhook.Options: set at most one of Dedup, DedupContext, DedupClaim and NoDedup")
+	// Options.DedupContext, Options.DedupClaim, Options.DedupToken and
+	// Options.NoDedup is set.
+	ErrDedupConflict = errors.New("webhook.Options: set at most one of Dedup, DedupContext, DedupClaim, DedupToken and NoDedup")
+	// ErrUnknownTypeConflict indicates that both Options.OnUnknownEvent and
+	// Options.OnUnknownType are set.
+	ErrUnknownTypeConflict = errors.New("webhook.Options: set at most one of OnUnknownEvent and OnUnknownType")
 	// ErrInvalidAccounts indicates that Options.Accounts is an empty
 	// non-nil list or contains an empty id.
 	ErrInvalidAccounts = errors.New("webhook.Options.Accounts: want nil or a list of non-empty ids")
@@ -451,13 +545,16 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 		return nil, ErrNilOnEvent
 	}
 	set := 0
-	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.NoDedup} {
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.DedupToken != nil, opts.NoDedup} {
 		if ok {
 			set++
 		}
 	}
 	if set > 1 {
 		return nil, ErrDedupConflict
+	}
+	if opts.OnUnknownEvent != nil && opts.OnUnknownType != nil {
+		return nil, ErrUnknownTypeConflict
 	}
 	accounts, err := accountSet(opts.Accounts)
 	if err != nil {
@@ -482,14 +579,24 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 	switch {
 	case opts.Dedup != nil:
 		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+		h.memory = memorySet(opts.Dedup)
 	case opts.DedupContext != nil:
 		h.dedup = recordOnly{opts.DedupContext}
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case opts.DedupClaim != nil:
-		h.dedup = opts.DedupClaim
+		h.dedup = untokened{opts.DedupClaim}
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupToken != nil:
+		h.dedup = opts.DedupToken
+		h.memory = memorySet(opts.DedupToken)
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case !opts.NoDedup:
-		h.dedup = recordOnly{legacyDeduper{NewMemoryDeduper(0)}}
+		own := NewMemoryDeduper(0)
+		h.dedup = recordOnly{legacyDeduper{own}}
+		h.memory = memorySet(own)
+	}
+	if h.memory != nil {
+		h.memory.Watch(repeatWindow)
 	}
 
 	return h, nil
@@ -515,7 +622,7 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 	return set, nil
 }
 
-// eventContext returns the context for the deduper's check and OnEvent:
+// eventContext returns the context for OnEvent:
 // it keeps the request's values, but not its cancellation, so the bank
 // hanging up does not stop an event halfway through.
 func (h *Handler) eventContext(r *http.Request) (context.Context, context.CancelFunc) {
@@ -531,10 +638,10 @@ func (h *Handler) eventContext(r *http.Request) (context.Context, context.Cancel
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
 // fetch: it is an explicit call and always tries. Warm usually runs
-// at startup, outside any webhook's 5 s budget, so its fetch is bounded
-// by ctx's deadline, or by 10 s when ctx has none. A webhook request
-// that arrives meanwhile shares the fetch but waits for it no longer
-// than 3 s.
+// at startup, outside any webhook's 5 s budget, so it waits
+// until ctx's deadline, or 10 s when ctx has none. The fetch goes on after
+// that, for up to 45 s, and still loads the key. A webhook request that
+// arrives meanwhile shares the fetch but waits for it no longer than 3 s.
 func (h *Handler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -559,21 +666,48 @@ func (h *Handler) KeyID() string {
 }
 
 func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
-	return h.opts.Keys.ServerKey(ctx)
+	return h.opts.Keys.ServerKey(keyfetch.With(ctx))
+}
+
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. With a relay, call its
+// Shutdown before both. Give both a context that lasts 10 s longer than
+// EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *Handler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "webhook")
 }
 
 // ServeHTTP implements http.Handler — the full webhook-ingest logic:
 // GET confirmation, POST with verification + parsing + dedup +
 // OnEvent.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "webhook", func() { h.serve(w, r, reader) })
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		// Mono pings the URL with GET to verify the subscription.
 		w.WriteHeader(http.StatusOK)
 		return
 	case http.MethodPost:
 		// fall through
 	default:
+		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -586,7 +720,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.opts.Relay != nil && h.opts.Relay.Stopping() {
 		// The process is stopping: the bank delivers the event again,
 		// to the next instance, after 60 s.
-		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 
 		return
@@ -601,16 +735,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
-		h.reportError(fmt.Errorf("webhook: rejected delivery: read body: %w", err))
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", err))
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", bodyread.Status(err))
+		// 408, and not 400: the body can arrive whole the next time.
+		http.Error(w, "read body", http.StatusRequestTimeout)
 		return
 	}
 
@@ -638,8 +773,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	// The same for one that no key can verify.
+	if _, serr := decodeSignature(sign); serr != nil {
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
 
-	key, err := h.keys.Load(r.Context(), h.fetchKey)
+		return
+	}
+
+	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		h.reportError(fmt.Errorf("load ServerKey: %w", err))
 		http.Error(w, "key not ready", http.StatusServiceUnavailable)
@@ -651,7 +793,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if incomingKeyID != "" && incomingKeyID != key.ID {
 		// A key fetched after mark, including one loaded just above,
 		// is not fetched again.
-		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
+		rerr = h.keys.Refresh(r.Context(), mark, arrived, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		}
@@ -674,81 +816,150 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defer h.running.Begin()()
+	h.handle(w, r, h.read(body), body, arrived)
+}
+
+// delivery is what a verified body turned out to be.
+type delivery struct {
+	// event is the body as Parse reads it, also when the handler finds it
+	// incomplete; nil for a body Parse refuses and for the other kinds.
+	event *Response
+	// unparsed is set for a body no typed function may get: Parse refused
+	// it, or it lacks a field that tells one payment from another.
+	unparsed *Unparsed
+	// payment is the final state of a payment, when OnPayment is set.
+	payment *personal.PaymentStatus
+}
+
+// read says what a verified body is. The zero delivery is an event of a type
+// the SDK does not know.
+func (h *Handler) read(body []byte) delivery {
 	event, err := Parse(body)
-	// A type the SDK does not know may carry data of any shape, which
-	// Parse refuses before it looks at the type.
-	unknown := errors.Is(err, ErrUnknownType) || (err != nil && otherType(body))
-	if err != nil {
-		event = nil
+	switch {
+	case err == nil:
+		if reason := missingField(body, h.accounts != nil); reason != "" {
+			return delivery{event: event, unparsed: &Unparsed{Body: body, Reason: reason}}
+		}
+
+		return delivery{event: event}
+	case h.opts.OnPayment != nil && isPayment(body):
+		payment, reason := readPayment(body)
+		if reason != "" {
+			return delivery{unparsed: &Unparsed{Body: body, Reason: reason}}
+		}
+
+		return delivery{payment: payment}
+	// A type the SDK does not know may carry data of any shape, which Parse
+	// refuses before it looks at the type.
+	case errors.Is(err, ErrUnknownType) || otherType(body):
+		return delivery{}
+	default:
+		return delivery{unparsed: newUnparsed(body)}
 	}
-	if h.tooOld(event, body) {
+}
+
+// handle answers a verified delivery.
+func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, body []byte, arrived time.Time) {
+	switch {
+	case h.tooOld(d.event, body):
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
-		h.reportRelayError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
+		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
-
-		return
-	}
-	if err != nil && !unknown && h.otherAccountUnparsed(body) {
-		// As for a parsed event of another account: relayed by the relay's
+	case d.unparsed != nil && h.otherAccountUnparsed(body):
+		// As for a whole event of another account: relayed by the relay's
 		// own rule, without the deduper, so it is not recorded as handled.
-		if !h.relayDetached(w, r, nil, body, arrived) {
+		if !h.relay(w, r, d.event, body, arrived) {
 			return
 		}
-		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, unparsedReason(body)))
+		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, d.unparsed.Reason))
 		w.WriteHeader(http.StatusOK)
-
-		return
-	}
-	if err != nil && !unknown {
+	case d.unparsed != nil:
 		// The bank signed it: an error answer would only bring it back
 		// and, after three, switch the webhook off. The relay selects by
 		// the body, not by what Parse makes of it, so the targets whose
 		// filter does not test the broken key still get it. Its account is
 		// in Accounts, cannot be read, or Accounts is not set.
-		u := newUnparsed(body)
-		h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
-			if h.opts.OnUnparsed == nil {
-				h.reportError(u.err())
+		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
+			h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
+				if h.opts.OnUnparsed == nil {
+					h.reportError(d.unparsed.err())
 
-				return nil
+					return nil
+				}
+
+				return h.opts.OnUnparsed(ctx, d.unparsed)
+			}, d.event, body, arrived)
+		})
+	case d.payment != nil:
+		h.delivered(r, body).Values(*d.payment).Serve(w, func(w http.ResponseWriter) {
+			h.process(w, r, unparsedKey(body), "OnPayment", func(ctx context.Context) error {
+				return h.opts.OnPayment(ctx, d.payment)
+			}, nil, body, arrived)
+		})
+	case d.event == nil:
+		// Without data nothing in the body tells one event from the next,
+		// and a repeat cannot be told from a new one. Without a function
+		// there is nothing a repeat could run twice.
+		id := ""
+		if h.opts.OnUnknownEvent != nil || h.opts.OnUnknownType != nil {
+			if hasKey(body, "data") || isPayment(body) {
+				id = unparsedKey(body)
 			}
-
-			return h.opts.OnUnparsed(ctx, u)
-		}, nil, body, arrived)
-
-		return
-	}
-	if unknown {
-		if !h.relayDetached(w, r, nil, body, arrived) {
+		}
+		dedup := h.dedup
+		if dedup != nil && h.opts.OnUnknownEvent == nil {
+			dedup = &optionalClaim{TokenDeduper: dedup, report: h.reportError}
+		}
+		h.delivered(r, body).UnknownType(typeOf(body), undoc.Answered200ToOnUnknownType).Serve(w, func(w http.ResponseWriter) {
+			h.processWith(dedup, w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
+				return h.unknown(ctx, body)
+			}, nil, body, arrived)
+		})
+	case h.otherAccount(d.event):
+		// Accounts limits what OnEvent gets, not what the relay passes
+		// on: that has its own rule.
+		if !h.relay(w, r, d.event, body, arrived) {
 			return
 		}
-		if h.opts.OnUnknownType != nil {
-			h.opts.OnUnknownType(r.Context(), body)
+		if h.opts.OnOtherAccount != nil {
+			h.opts.OnOtherAccount(r.Context(), d.event)
 		}
 		w.WriteHeader(http.StatusOK)
-		return
+	default:
+		h.deliver(w, r, d.event, body, arrived)
 	}
-	if h.accounts != nil {
-		if _, ok := h.accounts[event.Data.AccountID]; !ok {
-			// Accounts limits what OnEvent gets, not what the relay
-			// passes on: that has its own rule.
-			if !h.relayDetached(w, r, event, body, arrived) {
-				return
-			}
-			if h.opts.OnOtherAccount != nil {
-				h.opts.OnOtherAccount(r.Context(), event)
-			}
-			w.WriteHeader(http.StatusOK)
-
-			return
-		}
-	}
-
-	h.deliver(w, r, event, body, arrived)
 }
 
-// otherAccountUnparsed reports whether a body Parse refused has a
+// unknown gives an event of an unknown type to the function that takes it,
+// or reports that there is none.
+func (h *Handler) unknown(ctx context.Context, body []byte) error {
+	switch {
+	case h.opts.OnUnknownEvent != nil:
+		return h.opts.OnUnknownEvent(ctx, body)
+	case h.opts.OnUnknownType != nil:
+		h.opts.OnUnknownType(ctx, body)
+	case isPayment(body):
+		h.reportError(fmt.Errorf("webhook: the final state of a payment was not handled, OnPayment is not set: %w", ErrUnknownType))
+	default:
+		h.reportError(fmt.Errorf("webhook: an event was not handled, OnUnknownEvent is not set: %w", ErrUnknownType))
+	}
+
+	return nil
+}
+
+// otherAccount reports whether Options.Accounts leaves event out.
+func (h *Handler) otherAccount(event *Response) bool {
+	if h.accounts == nil {
+		return false
+	}
+	_, mine := h.accounts[event.Data.AccountID]
+
+	return !mine
+}
+
+// otherAccountUnparsed reports whether a body for OnUnparsed has a
 // readable data.account that Options.Accounts leaves out. An account that
 // cannot be read gives false, so the application's own events are never
 // dropped.
@@ -765,20 +976,6 @@ func (h *Handler) otherAccountUnparsed(body []byte) bool {
 	return !mine
 }
 
-// relayDetached is relay on a context of its own, for the events that do
-// not go through deliver.
-func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *Response, body []byte,
-	arrived time.Time,
-) bool {
-	if h.opts.Relay == nil {
-		return true
-	}
-	ctx, cancel := h.eventContext(r)
-	defer cancel()
-
-	return h.relay(ctx, w, r, event, body, arrived)
-}
-
 // deliver runs OnEvent for a verified event, consulting the deduper
 // around it. Unless NoDedup is set, deliveries that share a transaction
 // id are serialized within this process: a duplicate that arrives while
@@ -787,22 +984,13 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 // duplicate runs it; if only recording the id failed, the duplicate
 // still acks without running it (see unrecorded).
 //
-// Waiting for the id runs on the request's context, so a delivery the
-// bank gave up on stops waiting. From the deduper's check on it runs on
-// eventContext: once a delivery holds the id, the bank hanging up
-// cannot leave it claimed but neither completed nor released.
+// Waiting for the id ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery the bank gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// id, the bank hanging up cannot leave it claimed but neither completed nor
+// released.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
-	id := event.Data.Transaction.ID
-	if id == "" {
-		// The spec gives every statement item an id, but nothing
-		// guarantees it is non-empty on the wire. Without an ID dedup
-		// is a no-op, so every Mono retry of the same body would fire
-		// OnEvent again. Warn the caller — they can decide whether to
-		// write to a fallback dedup key based on a hash of the body —
-		// and continue as for any other event.
-		h.reportError(errors.New("webhook: empty Transaction.ID, dedup skipped"))
-	}
-	h.process(w, r, id, "OnEvent", func(ctx context.Context) error {
+	h.process(w, r, event.Data.Transaction.ID, "OnEvent", func(ctx context.Context) error {
 		return h.opts.OnEvent(ctx, event)
 	}, event, body, arrived)
 }
@@ -813,16 +1001,22 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name string,
 	run func(ctx context.Context) error, event *Response, body []byte, arrived time.Time,
 ) {
-	dedup := h.dedup
+	h.processWith(h.dedup, w, r, id, name, run, event, body, arrived)
+}
+
+// processWith is process with a deduper of the caller's choice.
+func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http.Request, id, name string,
+	run func(ctx context.Context) error, event *Response, body []byte, arrived time.Time,
+) {
 	if id == "" {
 		dedup = nil
 	}
 	if dedup == nil {
-		ctx, cancel := h.eventContext(r)
-		defer cancel()
-		if !h.relay(ctx, w, r, event, body, arrived) {
+		if !h.relay(w, r, event, body, arrived) {
 			return
 		}
+		ctx, cancel := h.eventContext(r)
+		defer cancel()
 		if err := run(ctx); err != nil {
 			h.reportError(fmt.Errorf("%s: %w", name, err))
 			// Non-200 → Mono retries (after 60 s and 600 s, then
@@ -836,7 +1030,7 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 		return
 	}
 
-	unlock, err := h.inflight.Lock(r.Context(), id)
+	unlock, err := h.inflight.LockWithin(r.Context(), id, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("wait for a concurrent delivery of the same event: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
@@ -851,9 +1045,8 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 
 		return
 	}
-	ctx, cancel := h.eventContext(r)
-	defer cancel()
-	if !h.claim(ctx, w, dedup, id) {
+	token, acquired := h.claim(r.Context(), w, dedup, id)
+	if !acquired {
 		return
 	}
 
@@ -862,15 +1055,18 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	// after unlock, so it runs first and a waiter here sees it released.
 	defer func() {
 		if !completed {
-			h.releaseClaim(ctx, dedup, id)
+			h.releaseClaim(r.Context(), dedup, id, token)
 		}
 	}()
 	// After the claim, so a delivery already processed is not passed on;
 	// a failure releases the claim (above), so the bank's redelivery is
 	// processed.
-	if !h.relay(ctx, w, r, event, body, arrived) {
+	if !h.relay(w, r, event, body, arrived) {
 		return
 	}
+	// Made here, so the function has all of EventTimeout.
+	ctx, cancel := h.eventContext(r)
+	defer cancel()
 	if err = run(ctx); err != nil {
 		h.reportError(fmt.Errorf("%s: %w", name, err))
 		// Non-200 → Mono retries (after 60 s and 600 s, then disables
@@ -885,7 +1081,7 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	// deliver the event again. Complete gets its own bound, not what is
 	// left of EventTimeout, so an OnEvent that used it up is recorded.
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
-	err = dedup.Complete(rctx, id)
+	err = dedup.Complete(rctx, id, token)
 	rcancel()
 	if err != nil {
 		// The id is kept before the report, in case OnError panics.
@@ -894,13 +1090,15 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 		}
 		h.reportError(fmt.Errorf("webhook: dedup record: %w", err))
 	}
+	h.reportForgotten()
 	w.WriteHeader(http.StatusOK)
 }
 
-// claim claims id in dedup. It returns true when the caller now holds
+// claim claims id in dedup. acquired is true when the caller now holds
 // the id and runs OnEvent; otherwise it has answered the request.
-func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimDeduper, id string) bool {
-	st, err := dedup.Claim(ctx, id)
+func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenDeduper, id string,
+) (token string, acquired bool) {
+	st, token, err := dedupclaim.Claim(ctx, dedup, id)
 	if err != nil {
 		// Fail closed: a retry from Mono later is better than a second run of a
 		// payment event. 503, because a store that cannot answer now is a
@@ -908,11 +1106,11 @@ func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimD
 		h.reportError(fmt.Errorf("webhook: dedup check: %w", err))
 		http.Error(w, "dedup check failed", http.StatusServiceUnavailable)
 
-		return false
+		return "", false
 	}
 	switch st {
 	case ClaimAcquired:
-		return true
+		return token, true
 	case ClaimDone:
 		w.WriteHeader(http.StatusOK)
 	case ClaimBusy:
@@ -923,21 +1121,71 @@ func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimD
 		http.Error(w, "dedup check failed", http.StatusInternalServerError)
 	}
 
-	return false
+	return "", false
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, with its
 // own bound like Complete, so a timed-out OnEvent is still released.
-func (h *Handler) releaseClaim(ctx context.Context, dedup ClaimDeduper, id string) {
+func (h *Handler) releaseClaim(ctx context.Context, dedup TokenDeduper, id, token string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
 	defer cancel()
-	if err := dedup.Release(ctx, id); err != nil {
+	if err := dedup.Release(ctx, id, token); err != nil {
 		h.reportError(fmt.Errorf("webhook: dedup release: %w", err))
 	}
 }
 
 func (h *Handler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
+	apphook.Report(h.opts.OnError, err)
+}
+
+// reportForgotten tells OnError when the MemoryDeduper forgot a key that a
+// repeat may still need.
+func (h *Handler) reportForgotten() {
+	if h.memory != nil && h.memory.ForgotTooEarly() {
+		h.reportError(errors.New("webhook: the in-memory deduper is full and forgot a key used less than 11 minutes ago, " +
+			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
 	}
+}
+
+// optionalClaim lets an event run when the deduper cannot say that it was
+// handled: [Options.OnUnknownType] cannot ask for another delivery. It serves
+// one delivery.
+type optionalClaim struct {
+	TokenDeduper
+	report func(error)
+	held   bool
+}
+
+func (c *optionalClaim) Claim(ctx context.Context, id string) (ClaimState, string, error) {
+	state, token, err := dedupclaim.Claim(ctx, c.TokenDeduper, id)
+	switch {
+	case err != nil:
+		c.report(fmt.Errorf("webhook: dedup check: %w", err))
+	case state == ClaimDone:
+		return state, "", nil
+	case state == ClaimAcquired:
+		c.held = true
+
+		return state, token, nil
+	default:
+		c.report(fmt.Errorf("webhook: dedup check: the event is not free, state %d", state))
+	}
+
+	return ClaimAcquired, "", nil
+}
+
+func (c *optionalClaim) Complete(ctx context.Context, id, token string) error {
+	if !c.held {
+		return nil
+	}
+
+	return c.TokenDeduper.Complete(ctx, id, token)
+}
+
+func (c *optionalClaim) Release(ctx context.Context, id, token string) error {
+	if !c.held {
+		return nil
+	}
+
+	return c.TokenDeduper.Release(ctx, id, token)
 }

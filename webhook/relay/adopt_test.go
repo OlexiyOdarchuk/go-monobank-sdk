@@ -427,7 +427,9 @@ func TestAdoptionReportIsMatchedByIdentity(t *testing.T) {
 		"a timeout of http.Client": {context.DeadlineExceeded, func(ctx context.Context, _ error) error {
 			return timedOut(ctx)
 		}},
-		"not comparable": {uncomparableError{[]int{1}}, func(_ context.Context, refusal error) error { return refusal }},
+		"not comparable": {uncomparableError{[]int{1}}, func(context.Context, error) error {
+			return uncomparableError{[]int{1}}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := personal.New("token", monobank.WithBaseURL("https://bank.example"),
@@ -453,7 +455,7 @@ func TestAdoptionReadThatWasSentAndSetThatWasNot(t *testing.T) {
 			posts.Add(1)
 		}
 		gets.Add(1)
-		_, _ = io.WriteString(w, `{"webHookUrl":"`+adoptedURL+`"}`)
+		_, _ = io.WriteString(w, `{"clientId":"c1","webHookUrl":"`+adoptedURL+`"}`)
 	}))
 	defer srv.Close()
 	r := newAPIRelay(t, APIOptions{
@@ -561,7 +563,7 @@ func TestAdoptionRefusedInAClientThatRepeats(t *testing.T) {
 			sent := 0
 			c := personal.New("token", monobank.WithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodGet {
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"clientId":"c1"}`))}, nil
 				}
 				status := tt.answers[sent]
 				sent++

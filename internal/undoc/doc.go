@@ -12,10 +12,21 @@
 // report can be checked by [Validate] against the vocabulary shared with
 // monobank-rs and the report server; one that fails is never sent.
 //
-// The package starts no goroutine. Its process state is one per process,
-// because a warn is given once per process: the [Settings] that the
-// public package undocumented stores, the bounded sets of reports
-// already warned about and sent under one mutex, and a flag that stops
-// detection after a panic in report code ([Guard]) or when a set is
-// full. A [Registry] is a value its owner fills and keeps.
+// A hook fills an [Answer] and calls one of its methods, which decides
+// whether there is something to report, builds the report and gives it to
+// [Publish], inside [Guard]. A behaviour the bank repeats is passed over
+// before its report is built, when there is nothing to do for it now. Publish
+// logs the warn and, when the application asked for it, starts a goroutine
+// that sends the report and calls OnReport: at most two at a time, none
+// otherwise.
+//
+// A webhook receiver fills a [Delivery] after it has verified the signature,
+// and never before. The delivery is looked at before the application's
+// function gets it, and reported when the answer to the bank is known.
+//
+// The process state is one per process, because a warn is given once per
+// process: the [Settings] that the public package undocumented stores, the
+// bounded sets of reports already warned about, sent and given to OnReport
+// and of the behaviours reports were built for, under one mutex, and a flag that stops detection after a panic in report
+// code or when a set is full. A [Registry] is a value its owner fills and keeps.
 package undoc

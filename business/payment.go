@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
-
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
@@ -20,10 +18,11 @@ import (
 // counting from 1. The calls that return it are the payment instruction
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
-// empty and is not a UUID; the amount of a recipient),
+// empty and is not a UUID; the amount of a recipient; a required field that
+// is empty or blank; the dates; the tax number and the document),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
-// not a UUID), the payslip calls [Client.UploadPayslips],
+// not a UUID; no registry; the tax number and the document), the payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
@@ -32,10 +31,12 @@ import (
 // [Client.SearchContacts] (the same, and a query of 1 or 2 characters),
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
 // [Client.ContactByID], [Client.DeleteContact] and
-// [Client.DeleteContactsBatch] (an id that is not a UUID), and
-// [Client.Statement] (a limit above 500); for [Client.PreparePayment] also
-// an Idempotency-Key that is not empty and is outside 3 to 256 characters.
-// Each one lists its limits.
+// [Client.DeleteContactsBatch] (an id that is not a UUID),
+// [Client.CreateContact] (the tax number and the document),
+// [Client.Statement] (a limit above 500) and [Client.AccountBalances] (the
+// dates). [Client.PreparePayment] also returns it for an Idempotency-Key
+// outside 3 to 256 characters, or with whitespace at its ends or control
+// characters. Each one lists its limits.
 //
 // The SDK also returns this error for an empty or blank path id in
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
@@ -50,6 +51,8 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // returned [PaymentPrepared.ID] is the key for polling the state via
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
+// An error that says that an earlier attempt may have done the operation, a 4xx
+// after a 502 for example, is to be repeated only with that key.
 // An empty key is [ErrIdempotencyKeyRequired].
 //
 // A 200 without an id, or with one of whitespace only, is an error
@@ -62,9 +65,12 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
-//   - idempotencyKey: 3 to 256, when not empty
+//   - idempotencyKey: 3 to 256, when not empty, without whitespace at its
+//     ends (a header loses it, so two keys could become the same one) and
+//     without control characters; any other key is sent as it is
 //   - Destination: 6 to 420 and not blank
 //   - Amount: 1 to 10000000000 minor units
+//   - Currency: 980, the only one the spec allows; "UAH" is refused
 //   - PayCode: exactly 3, when set
 //   - AdditionalInfo: 6 to 130 without a line break, when set
 //   - ExternalReference: 3 to 256 and not blank, when set
@@ -86,6 +92,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := checkLength("Idempotency-Key", idempotencyKey, minPaymentKeyLength, maxPaymentKeyLength); err != nil {
 		return nil, err
 	}
+	if err := checkHeaderValue("Idempotency-Key", idempotencyKey); err != nil {
+		return nil, err
+	}
 	if err := checkPaymentRequest(in); err != nil {
 		return nil, err
 	}
@@ -105,20 +114,11 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noFieldError("id")
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
 }
-
-// noFieldError reports a missing or blank field in a 200 response.
-// It wraps [monobank.ErrEmptyResponse] but gives its own message
-// because the response may have a body.
-type noFieldError string
-
-func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
-
-func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
 // of the prepare operation (minLength 3, maxLength 256).
@@ -128,6 +128,10 @@ const (
 	minPaymentKeyLength = 3
 	maxPaymentKeyLength = 256
 )
+
+// paymentCurrency is "the only possible currency" of CreatePaymentRequest:
+// the numeric ISO 4217 code of the hryvnia.
+const paymentCurrency = "980"
 
 // lineTerminators are the characters that "." does not match in an
 // ECMA 262 pattern, the dialect OpenAPI uses.
@@ -147,6 +151,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
 			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
+	}
+	if in.Currency != paymentCurrency {
+		return fmt.Errorf("%w: currency must be %s", ErrInvalidRequest, paymentCurrency)
 	}
 	if err := checkPaymentNames(in); err != nil {
 		return err

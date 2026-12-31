@@ -495,20 +495,20 @@ var psuIPCalls = map[string]func(t *testing.T, ip string) (*capture, error){
 		return createConsent(t, validConsent(), InitiationOptions{PSU: PSU{IPAddress: ip}})
 	},
 	"Accounts": func(t *testing.T, ip string) (*capture, error) {
-		cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Accounts(context.Background(),
 			AccountsOptions{AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}})
 
 		return last(), err
 	},
 	"Balances": func(t *testing.T, ip string) (*capture, error) {
-		cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Balances(context.Background(), "a1", AccountOptions{ConsentID: "c1", PSUIPAddress: ip})
 
 		return last(), err
 	},
 	"Transactions": func(t *testing.T, ip string) (*capture, error) {
-		cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}, BookingStatus: BookingBooked,
 		})

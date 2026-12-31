@@ -28,11 +28,8 @@ type idCall struct {
 func idCalls() []idCall {
 	return []idCall{
 		{"PreparePayment", func(t *testing.T, c *Client) (string, bool, error) {
-			out, err := c.PreparePayment(t.Context(), testSalaryKey,
-				&PaymentRequest{
-					SenderIBAN: "UA-from", Receiver: PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
-					Destination: "test payment", Amount: 100,
-				})
+			in := validPayment()
+			out, err := c.PreparePayment(t.Context(), testSalaryKey, &in)
 			if out == nil {
 				return "", false, err
 			}
@@ -40,8 +37,8 @@ func idCalls() []idCall {
 			return out.ID, true, err
 		}},
 		{"CreateSalaryRegistry", func(t *testing.T, c *Client) (string, bool, error) {
-			out, err := c.CreateSalaryRegistry(t.Context(), testSalaryKey,
-				&CreateSalaryRegistryRequest{Recipients: SalaryRecipients{{Amount: 1}}})
+			in := validRegistry()
+			out, err := c.CreateSalaryRegistry(t.Context(), testSalaryKey, &in)
 			if out == nil {
 				return "", false, err
 			}
@@ -49,9 +46,8 @@ func idCalls() []idCall {
 			return out.ID, true, err
 		}},
 		{"SubmitSalaryRegistryBatch", func(t *testing.T, c *Client) (string, bool, error) {
-			out, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &SubmitSalaryRegistryBatchRequest{
-				RegistryReference: testRegistryReference, Recipients: SalaryRecipients{{Amount: 1}},
-			})
+			in := validBatch()
+			out, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &in)
 			if out == nil {
 				return "", false, err
 			}
@@ -81,7 +77,12 @@ func TestResponseWithoutIDIsAnError(t *testing.T) {
 			t.Run(call.name+"/"+body, func(t *testing.T) {
 				_, got, err := call.do(t, clientAnswering(t, body))
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-				assert.EqualError(t, err, "business: the response has no id")
+				if body == "null" {
+					assert.ErrorContains(t, err, "the answer is null")
+				} else {
+					assert.EqualError(t, err, "business: the response has no id; "+
+						"the operation may have been done: repeat it only with the same Idempotency-Key")
+				}
 				assert.False(t, got, "no result comes with the error")
 				var apiErr *monobank.APIError
 				assert.NotErrorAs(t, err, &apiErr)
@@ -129,12 +130,13 @@ func TestSubmitSalaryRegistryBatch_registryReference(t *testing.T) {
 			requests++
 			_, _ = w.Write([]byte(`{"id":"id-1"}`))
 		})
-		_, err = c.SubmitSalaryRegistryBatch(t.Context(), key,
-			&SubmitSalaryRegistryBatchRequest{RegistryReference: reference, Recipients: rs})
+		in := validBatch()
+		in.RegistryReference, in.Recipients = reference, rs
+		_, err = c.SubmitSalaryRegistryBatch(t.Context(), key, &in)
 
 		return requests, err
 	}
-	one := SalaryRecipients{{Amount: 1}}
+	one := SalaryRecipients{validRecipient()}
 
 	t.Run("empty", func(t *testing.T) {
 		requests, err := submit(t, testSalaryKey, "", one)

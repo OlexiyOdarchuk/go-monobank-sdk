@@ -12,7 +12,7 @@ import (
 func TestStatement(t *testing.T) {
 	s := monobanktest.NewServer(t)
 	s.Handle("GET", "/personal/client-info", monobanktest.JSON(
-		`{"accounts":[{"id":"demo","currencyCode":980,"balance":5000}]}`))
+		`{"clientId":"demo-client","accounts":[{"id":"demo","currencyCode":980,"balance":5000}]}`))
 	s.Handle("GET", "/personal/statement/demo/1700000000/1700003600", monobanktest.JSON(
 		`[{"id":"tx","time":1700000100,"amount":-4100,"operationAmount":-100,"currencyCode":840}]`))
 

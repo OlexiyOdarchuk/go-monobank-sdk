@@ -32,6 +32,11 @@ const otherOne other = "one"
 
 type colorAlias = color
 
+// An alias of a type of another package names no enum of this one.
+type foreignAlias = reflect.Type
+
+var _ foreignAlias
+
 const (
 	colorParen               = (color)("paren")
 	colorViaAlias colorAlias = "viaAlias"

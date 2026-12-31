@@ -584,16 +584,42 @@ func TestRetry_200AnswersAreNotRetried(t *testing.T) {
 	}
 }
 
-// A failure of the transport is returned as before, without a retry.
-func TestRetry_transportFailureIsNotRetried(t *testing.T) {
+// A failure of the transport is retried like a 5xx: a lookup changes nothing.
+func TestRetry_transportFailure(t *testing.T) {
+	reset := errors.New("connection reset")
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{err: errors.New("connection reset")}, {status: 200}}}
+		s := &scriptedBank{steps: []bankStep{{err: reset}, {status: 200}}}
+
+		info, err := lookUp(t.Context(), clientOver(t, s))
+
+		require.NoError(t, err)
+		assert.Equal(t, "abc123", info.JarID)
+		assert.Equal(t, 2, s.count())
+		assert.GreaterOrEqual(t, s.pauses()[0], 250*time.Millisecond)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{err: reset}}}
 
 		_, err := lookUp(t.Context(), clientOver(t, s))
 
-		require.ErrorContains(t, err, "connection reset")
-		assert.Equal(t, 1, s.count())
+		require.ErrorIs(t, err, reset)
+		require.ErrorContains(t, err, "jar: do request: ")
+		assert.Equal(t, 3, s.count())
+
+		_, err = lookUp(t.Context(), clientOver(t, s, jar.WithRetry(1, 0, 0)))
+		require.ErrorIs(t, err, reset)
+		assert.Equal(t, 4, s.count())
 	})
+}
+
+// The answer's text names the field that cannot be read, not its value.
+func TestDecodeErrorNamesTheField(t *testing.T) {
+	const value = "48150000999"
+	s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId":"a","amount":"` + value + `","jarAmount":"` + value + `"}`}}}
+	_, err := lookUp(t.Context(), clientOver(t, s))
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number`)
+	_, err = clientOver(t, s).ByShortID(t.Context(), "x")
+	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number`)
 }
 
 // The answer's status is what decides, not whether its body arrived whole:
@@ -632,18 +658,30 @@ func TestRetry_brokenBodyOfTransientStatus(t *testing.T) {
 	}
 }
 
-// A 200 whose body breaks off has no jar to return: it is a failed read,
-// and it is not retried, as before.
+// A 200 whose body breaks off has no jar to return: it is a failed read, and
+// is repeated as one without an answer.
 func TestRetry_brokenBodyOf200IsAFailedRead(t *testing.T) {
+	broken := bankStep{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}
+	for name, look := range map[string]func(context.Context, *jar.Client) error{
+		"ByLongID":  func(ctx context.Context, c *jar.Client) error { _, err := lookUp(ctx, c); return err },
+		"ByShortID": func(ctx context.Context, c *jar.Client) error { _, err := c.ByShortID(ctx, "abc123"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{broken, broken, broken, {status: 200}}}
+				err := look(t.Context(), clientOver(t, s))
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				require.ErrorContains(t, err, "jar: read response body")
+				assert.Equal(t, 3, s.count())
+			})
+		})
+	}
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}, {status: 200}}}
-
+		s := &scriptedBank{steps: []bankStep{broken, {status: 200}}}
 		info, err := lookUp(t.Context(), clientOver(t, s))
-
-		assert.Nil(t, info)
-		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-		require.ErrorContains(t, err, "jar: read response body")
-		assert.Equal(t, 1, s.count())
+		require.NoError(t, err)
+		assert.NotNil(t, info)
+		assert.Equal(t, 2, s.count())
 	})
 }
 
@@ -869,6 +907,7 @@ func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {
 
 					require.ErrorIs(t, err, tc.want)
 					require.NotErrorIs(t, err, tc.not)
+					assert.NotContains(t, err.Error(), "retry", "no pause was begun")
 					assert.EqualValues(t, 1, h.calls.Load())
 					assert.Equal(t, 2*time.Second, time.Since(start))
 				})

@@ -172,7 +172,7 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
-	h.keys.Timeout = 20 * time.Millisecond
+	h.keys.Wait = 20 * time.Millisecond
 
 	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()
@@ -285,7 +285,7 @@ func TestHandler_emptyIDNotAddedToDedup(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, signedPOST(body, signWith(t, priv, body), "k"))
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Empty(t, dedup.adds, "an empty id must not be recorded")
+	assert.Equal(t, []string{unparsedKey([]byte(body))}, dedup.adds, "an empty id must not be recorded")
 }
 
 // dupHarness runs two deliveries of the same event so that the second

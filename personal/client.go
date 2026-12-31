@@ -50,6 +50,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
@@ -59,7 +60,9 @@ import (
 // ErrInvalidWebHook is returned by [Client.SetWebHook] and
 // [Client.SetWebHookWithFilter] when the address is empty or blank, cannot
 // be parsed, is not an absolute http(s) URL with a host, or contains
-// userinfo or a fragment. [Client.SetWebHookWithFilter] returns it also
+// whitespace, userinfo, a fragment, or a host or port that cannot be, or
+// may be read as another address (see [Client.SetWebHook]).
+// [Client.SetWebHookWithFilter] returns it also
 // when the filter is empty, blank, null or not valid JSON. The error text
 // does not contain the address or the filter.
 var ErrInvalidWebHook = errors.New("personal: invalid webhook address")
@@ -148,7 +151,9 @@ func (c *Client) Close() error { return c.c.Close() }
 
 // ClientInfo returns what the bank knows about the authorized user
 // (name, accounts, jars). Rate limit per the spec: "не частіше ніж 1
-// раз у 60 секунд".
+// раз у 60 секунд". An answer without clientId, {} and null included, is
+// an error wrapping [monobank.ErrEmptyResponse]; the [bank.ClientInfo]
+// beside it holds what could be read.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
@@ -159,7 +164,37 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	// Here and not in bank.ClientInfo: the corporate API leaves clientId
+	// out under some permissions.
+	if strings.TrimSpace(out.ID) == "" {
+		return &out, nofield.Error("personal: the response has no clientId")
+	}
+
 	return &out, nil
+}
+
+// maxStatementPeriod is the longest period of one call: "31 доба + 1 година
+// (2682000 секунд)".
+const maxStatementPeriod = 2_682_000
+
+// checkPeriod refuses a period that the bank does not serve in one call, in
+// the whole seconds that are sent. A zero to is the bank's clock, so only
+// the bank can check that one.
+func checkPeriod(from, to time.Time) error {
+	if to.IsZero() {
+		return nil
+	}
+	lo, hi := from.Unix(), to.Unix()
+	if hi <= lo {
+		return fmt.Errorf("%w: to (%d) is not after from (%d)", bank.ErrInvalidTimeRange, hi, lo)
+	}
+	// Unsigned, because the difference may not fit int64.
+	if uint64(hi)-uint64(lo) > maxStatementPeriod { //nolint:gosec // G115: the wraparound is intended
+		return fmt.Errorf("%w: %d..%d is longer than %d s, the most one call covers; TransactionsRange reads longer periods",
+			bank.ErrInvalidTimeRange, lo, hi, maxStatementPeriod)
+	}
+
+	return nil
 }
 
 // Transactions returns statement entries for account accountID
@@ -173,6 +208,15 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // [Client.TransactionsRange] to read all pages, even for a short but
 // busy period. Rate limit: 1 call per 60 s per token.
 //
+// A to that is not after from in whole seconds, or is more than
+// 2682000 s after it, is an error matching [bank.ErrInvalidTimeRange], and
+// nothing is sent. A period with a zero to is not checked: it ends by the
+// bank's clock.
+//
+// An answer of null, not a list, is an error wrapping
+// [monobank.ErrEmptyResponse]. A row without id, time or amount is an error
+// that names its place in the answer.
+//
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.
@@ -180,6 +224,9 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
+	}
+	if err := checkPeriod(from, to); err != nil {
+		return nil, err
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
@@ -192,11 +239,12 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	req = req.WithContext(limitkey.With(ctx, "/personal/statement"))
-	var out bank.Transactions
+	var out statement.Page
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return out, nil
+
+	return out.Rows, nil
 }
 
 // TransactionsRange returns the statement for an arbitrary range,
@@ -229,7 +277,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // together with the error, so a caller can keep them. Rows come newest
 // first, so only rows at the time of the last one or older are missing:
 // call again with the same from and with to set to the time of the last
-// row, and drop the duplicates by [bank.Transaction.ID]. Wait at least
+// row, and drop the rows of that second you already have. Wait at least
 // 60 s first: pacing works within one call, so a new one sends its first
 // request at once and can get 429.
 //
@@ -277,11 +325,19 @@ type webhookRequest struct {
 // SetWebHook subscribes the given URI to StatementItem events.
 //
 // uri must be https, or http on localhost or a loopback IP, without
-// userinfo or a fragment. Otherwise nothing is sent and the error matches
+// userinfo, a fragment or whitespace. Otherwise nothing is sent and the error matches
 // [ErrInsecureWebHook] (http on another host) or [ErrInvalidWebHook].
 // Neither error contains the uri, whose path may hold a secret. An empty
 // or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
 // the webhook", which is [Client.DeleteWebHook].
+//
+// uri is sent as it is written. One that may be read as another address is
+// an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
+// % in the host, or a character outside ASCII there that is not a letter, a
+// digit or a mark, or is invisible or full-width; with a part of the host that
+// mixes left-to-right and right-to-left scripts; or with a path segment "."
+// or ".." (also written with %2e). A name that is refused, or that has a
+// letter clients read differently (ß), can be given in its xn-- form.
 //
 // Per the spec, Mono first sends a GET to the URI and the server must
 // answer "строго HTTP статус-кодом 200"; only then do POST events
@@ -320,10 +376,8 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // first to learn of a mistake before the relay does. A filter the relay does
 // not accept is answered with 400 BAD_FILTER, and one outside the key's
 // scope with 403 OUT_OF_SCOPE. Both come back as a [*monobank.APIError]
-// with the status and the code in [monobank.APIError.ErrorCode]. The
-// relay's body, {"errCode", "errText"}, is in [monobank.APIError.Body] and
-// in the text of the error; [monobank.APIError.ErrorDescription] stays
-// empty, because it reads "errorDescription", which the bank's API uses.
+// with the status, the code in [monobank.APIError.ErrorCode] and the text in
+// [monobank.APIError.ErrorDescription].
 //
 //	filter, err := json.Marshal(relay.Filter{Direction: relay.Credit})
 //	if err != nil { return err }
@@ -425,5 +479,5 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }

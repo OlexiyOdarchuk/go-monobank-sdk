@@ -57,6 +57,13 @@
 //
 // # Unknown outcomes
 //
+// The client sends the calls that charge, refund, capture, create or
+// close an invoice once, whatever the retry options. A retry layer of
+// your own (a retrying round tripper, [monobank.WithHTTPDoer], a proxy)
+// can still repeat one. If you have such a layer, any error after sending
+// means unknown, and neither a 4xx, a [StatusFailure] answer nor a
+// [StatusFailure] entry closes an attempt: go to rule 4.
+//
 //  1. One open attempt. Before a new charge for an order, every earlier
 //     invoice whose ID you know must be closed: [InvoiceFailure],
 //     [InvoiceExpired], [InvoiceReversed] with the whole amount returned
@@ -66,31 +73,68 @@
 //     be paid. The docs do not say this about [InvoiceFailure], so call
 //     [Client.RemoveInvoice] for it too if the buyer has its page, then
 //     check the status again.
-//  2. A lost response (no answer, 408, 429, 5xx; with
-//     [monobank.WithUnsafeRetries], any error) means unknown, not failed.
-//     Give every attempt a new Reference, stored with the order before
-//     sending. Look at all rows with that Reference in [Client.Statement],
-//     from before the first attempt until now, with the code the invoice
-//     was created with; for a QR cash desk read [Client.QRDetails] first,
-//     or a payment made between the two reads shows in neither.
-//     [StatusSuccess] proves a payment, [StatusHold] and [StatusProcessing]
-//     are followed by invoice ID, [StatusFailure] closes the attempt only
-//     if its Reference was sent once, without [monobank.WithUnsafeRetries].
-//     Nothing found, or a failed read, is still unknown: do not charge
-//     again, look later, then rule 4.
-//  3. Refunds. One ExtRef per refund, every attempt recorded before
-//     sending. [StatusSuccess] with it in CancelList of
-//     [Client.InvoiceStatus]: never send it again; [StatusProcessing]:
-//     wait. Otherwise send again only when every attempt has failed: by its
-//     own 4xx other than 408 and 429, or by a [StatusFailure] entry, one
-//     entry for one attempt. With [monobank.WithUnsafeRetries] neither is
-//     proof, since one attempt may be several requests: go to rule 4.
+//  2. A lost response (no answer, 408, 429, 5xx) means unknown, not
+//     failed. The exception is an error for which [monobank.NotSent] is
+//     true: the request certainly did not reach the bank, and the attempt
+//     is closed. Give every attempt a new Reference, stored with the order
+//     before sending. Look at all rows with that Reference in
+//     [Client.Statement], from before the first attempt until now, with
+//     the code the invoice was created with; for a QR cash desk read
+//     [Client.QRDetails] first, or a payment made between the two reads
+//     shows in neither. [StatusSuccess] proves a payment, [StatusHold] and
+//     [StatusProcessing] are followed by invoice ID, [StatusFailure]
+//     closes the attempt only if its Reference was sent once. Nothing
+//     found, or a failed read, is still unknown: do not charge again, look
+//     later, then rule 4.
+//  3. Refunds. Give every attempt of a refund its own new ExtRef, stored
+//     before sending together with your own ID of that refund. Look up all
+//     its attempts in CancelList of [Client.InvoiceStatus]. A
+//     [StatusSuccess] entry for any of them: the refund is done, send
+//     nothing more for it. [StatusProcessing]: wait. Send a new attempt
+//     only when every earlier one has failed: by its own answer (status
+//     [StatusFailure], or a 4xx other than 408 and 429), or by a
+//     [StatusFailure] entry with its ExtRef, if that ExtRef was sent once.
+//     The bank documents no deduplication by ExtRef. An attempt in
+//     [StatusProcessing], or one that none of this explains, blocks every
+//     new refund of that invoice, partial ones included: look later; if it
+//     stays unknown, rule 4.
 //  4. Way out. A person checks an attempt that stays unknown in the
-//     merchant cabinet or with the bank's support. Exception: after a lost
+//     merchant cabinet or with the bank's support. Record the answer: the
+//     attempt then counts as done or failed. Exception: after a lost
 //     [Client.CreateInvoice] without QrID you can create a new invoice,
 //     since the buyer never got the lost PageURL. This does not apply to
 //     [Client.PaymentDirect], [Client.WalletPayment] or
 //     [Client.SyncPayment]: they charge at once.
+//
+// # Unusable answers
+//
+// A 200 can still lack what the caller needs. A call checks that and
+// returns an error that matches [monobank.ErrEmptyResponse] when a field is
+// absent, null or blank; the text names the field.
+//
+//   - A write needs the ID and the status it returns, or the ID and the
+//     PageURL. Its error says that the operation may have been done, names
+//     its ID if it is known, and comes with what could be read of the
+//     answer. Treat it as a lost response, see "Unknown outcomes". The
+//     same goes for an answer that broke off, or was longer than
+//     [monobank.WithMaxResponseSize], unless a whole JSON object, list
+//     or string came before that.
+//   - A write whose 200 has no body in the docs, such as
+//     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
+//     success. An errCode in the body is an error with the same text and
+//     sentinel. So is a body that broke off, even before its first byte,
+//     since it could have held one; that error matches the cause.
+//   - A row with money needs its ID, status, amount and currency, as far as
+//     the docs require them there. [Client.Statement],
+//     [Client.SubscriptionList], [Client.SubscriptionPayments],
+//     [Client.Wallet] (a card needs its token and masked number) and the
+//     refund history of [Client.InvoiceStatus] leave out a row that cannot
+//     be read and return the others together with an error.
+//   - A FinalAmount of [Client.InvoiceStatus], and a ProfitAmount or an
+//     AgentFee of a statement row, may be absent, but one that cannot be
+//     read is such an error too.
+//   - Any other field may be absent or unreadable, dates included, and is
+//     then empty.
 //
 // # Helpers
 //
@@ -131,6 +175,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -212,14 +257,17 @@ type TokenAuth struct {
 }
 
 // SetAuth adds X-Token to the outgoing request. A nil request is a
-// no-op. It also sets Accept: application/json so the bank returns
+// no-op. An empty token is [auth.ErrEmptyToken], one that cannot be sent
+// [auth.ErrInvalidToken]. It also sets Accept: application/json so the bank returns
 // JSON even when content negotiation would otherwise default to
 // HTML (the standard library does not send Accept by default).
 func (a TokenAuth) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
-	r.Header.Set("X-Token", a.Token)
+	if err := auth.NewPersonal(a.Token).SetAuth(r); err != nil {
+		return err
+	}
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/json")
 	}
@@ -241,7 +289,10 @@ var cmsPaths = []string{
 // headers, which the docs ask for when you build a payment module for
 // a CMS. They are added only to the endpoints that document them:
 // invoice create, payment-direct, wallet/payment and sync-payment
-// ([Client.SyncPayment]). Empty values are not sent.
+// ([Client.SyncPayment]). The docs require neither, so a value that is empty
+// or has only whitespace is left out, and the other one is sent. With a value
+// that no header can carry, such as one with a line break, these four calls
+// return an error and send nothing.
 //
 //	cli := acquiring.New(token, acquiring.WithCMS("WooCommerce", "8.9"))
 //
@@ -250,17 +301,18 @@ var cmsPaths = []string{
 // hook chain.
 func WithCMS(name, version string) monobank.Option {
 	return func(c *monobank.Client) {
-		if name == "" && version == "" {
+		hasName, hasVersion := strings.TrimSpace(name) != "", strings.TrimSpace(version) != ""
+		if !hasName && !hasVersion {
 			return
 		}
 		c.ChainRequestHook(func(r *http.Request) {
 			if r.URL == nil || !isCMSPath(r.URL.Path) {
 				return
 			}
-			if name != "" {
+			if hasName {
 				r.Header.Set("X-Cms", name)
 			}
-			if version != "" {
+			if hasVersion {
 				r.Header.Set("X-Cms-Version", version)
 			}
 		})
@@ -290,6 +342,10 @@ func (a TokenAuth) LogValue() slog.Value {
 type heldToken struct{ token *string }
 
 func (h heldToken) SetAuth(r *http.Request) error { return TokenAuth{Token: *h.token}.SetAuth(r) }
+
+// OnlySetsToken lets the root client check the token before it asks the rate
+// limiter.
+func (h heldToken) OnlySetsToken() {}
 
 // String returns the masked form, without the token. An empty token
 // prints as empty, so a missing setting stays visible.

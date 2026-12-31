@@ -117,12 +117,21 @@ func TestSaveWebhookInvalidSettings(t *testing.T) {
 	}
 }
 
-// A 2xx answer other than the documented 200 is not a saved webhook.
-func TestSaveWebhookOnlyOKIsSuccess(t *testing.T) {
-	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	in := testWebhook()
-	err := c.SaveWebhook(context.Background(), &in)
-	var apiErr *monobank.APIError
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusNoContent, apiErr.StatusCode)
+// A 2xx answer other than the documented 200 does not say that the webhook is
+// saved; a 204 says it without a body.
+func TestSaveWebhook_otherSuccess(t *testing.T) {
+	for status, saved := range map[int]bool{http.StatusNoContent: true, http.StatusAccepted: false} {
+		c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		in := testWebhook()
+		err := c.SaveWebhook(context.Background(), &in)
+		if saved {
+			require.NoError(t, err)
+
+			continue
+		}
+		var apiErr *monobank.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, status, apiErr.StatusCode)
+		assert.ErrorContains(t, err, "may have been done")
+	}
 }

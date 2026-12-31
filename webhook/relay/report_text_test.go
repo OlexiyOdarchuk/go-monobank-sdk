@@ -13,30 +13,32 @@ import (
 )
 
 func TestReportText(t *testing.T) {
-	target, err := newTarget(Target{URL: "https://a\u0085b.example/path"})
+	target, err := newTarget(Target{URL: "https://a.example/path"})
 	require.NoError(t, err)
-	require.Contains(t, queueFullError(target).Error(), `a\u{85}b.example`)
+	target.host = "a\u0086b.example" // New does not take such a host
+	require.Contains(t, queueFullError(target).Error(), `a\u{86}b.example`)
 	code := "a\nb\u202e" + strings.Repeat("z", 509)
 	e := &bankError{cause: &monobank.APIError{StatusCode: 400, ErrorCode: code}}
 	require.Equal(t, "the bank answered HTTP 400", e.Error())
 }
 
-// Every report that names a target's host shows it escaped.
+// Every report that names a target's host shows it escaped. The host is set
+// after New, which does not take it.
 func TestReportsEscapeTheHost(t *testing.T) {
-	const raw, escaped = "a\u0085b.example", `a\u{85}b.example`
+	const raw, escaped = "a\u0086b.example", `a\u{86}b.example`
 	for name, tt := range map[string]struct {
 		cause func(t *testing.T, onError func(error))
 		want  string
 	}{
 		"dropped after an attempt": {func(t *testing.T, onError func(error)) {
 			l := &attemptLog{answer: answerWith(classify(400))}
-			r := newRelay(t, Options{Targets: []Target{{URL: "https://" + raw + "/path"}}, OnError: onError}, l)
+			r := newRelay(t, Options{Targets: []Target{{URL: "https://a.example/path"}}, OnError: onError}, l)
+			r.targets[0].host = raw
 			require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("a", "tx1", 1))))
 			synctest.Wait()
 		}, "relay: an event was dropped for the target at " + escaped + " after 1 attempts: HTTP 400"},
 		"removed after FailureTTL": {func(t *testing.T, onError func(error)) {
 			r, _, _ := failingTarget(t)
-			// The API does not register such a host.
 			tg := r.registrations(false)[0].target
 			tg.host = raw
 			r.onError = onError
@@ -46,7 +48,8 @@ func TestReportsEscapeTheHost(t *testing.T) {
 		}, "relay: the target at " + escaped + " was removed: every delivery failed for 24h0m0s"},
 		"left at Shutdown": {func(t *testing.T, onError func(error)) {
 			l := &attemptLog{answer: answerWith(classify(503))}
-			r := newRelay(t, Options{Targets: []Target{{URL: "https://" + raw + "/path"}}, OnError: onError}, l)
+			r := newRelay(t, Options{Targets: []Target{{URL: "https://a.example/path"}}, OnError: onError}, l)
+			r.targets[0].host = raw
 			require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("a", "tx1", 1))))
 			synctest.Wait()
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
