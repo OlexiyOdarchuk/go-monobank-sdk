@@ -291,8 +291,8 @@ func TestWriteWithoutAResult_foreignErrEmptyResponse(t *testing.T) {
 }
 
 // The id came before the answer broke off, or before text that is no JSON.
-func TestRegistry_idBeforeTheBreak(t *testing.T) {
-	for _, call := range idCalls()[1:] {
+func TestWrite_idBeforeTheBreak(t *testing.T) {
+	for _, call := range idCalls() {
 		for body, want := range map[string]string{
 			`{"id":"id-1","state":`: "id-1", `{"id":"id-1"} MARK`: "id-1", `{"state":"MARK","id":"id-1"`: "id-1",
 			`{"id":"id-`: "", `{"id":" ","state":`: "", `{"state":`: "", `<html>MARK`: "",

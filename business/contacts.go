@@ -140,6 +140,9 @@ func checkSearchQuery(query string) error {
 // limit and a negative offset are refused with [ErrInvalidRequest] before
 // any request is made, and a limit of 0 or less is left out of the
 // request. For free-form search use [Client.SearchContacts].
+//
+// An answer without contacts, or with null for it, is an error wrapping
+// [monobank.ErrEmptyResponse], and not an empty list.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
 	answer, err := c.contacts(ctx, limit, offset)
@@ -172,11 +175,7 @@ func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnsw
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out contactsAnswer
-	if err := c.do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.readContacts(req)
 }
 
 // SearchContacts performs a full-text search across the payroll-
@@ -190,6 +189,8 @@ func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnsw
 // offset are refused with [ErrInvalidRequest] before any request is made.
 // An empty query is not refused: the spec makes it optional, and it is
 // left out of the request, as is a limit of 0 or less.
+//
+// An answer without contacts is an error, as in [Client.Contacts].
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	answer, err := c.searchContacts(ctx, query, limit, offset)
@@ -228,10 +229,21 @@ func (c *Client) searchContacts(ctx context.Context, query string, limit, offset
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	return c.readContacts(req)
+}
+
+// readContacts sends req and reads the page of its answer.
+func (c *Client) readContacts(req *http.Request) (*contactsAnswer, error) {
+	ctx, seen := undocopt.Watch(req.Context())
+	defer seen.Done()
 	var out contactsAnswer
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req.WithContext(ctx), &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.Contacts == nil {
+		return nil, seen.Missing("contacts", noFieldError("contacts"))
+	}
+
 	return &out, nil
 }
 
@@ -270,9 +282,10 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 // INN or the pair (DocumentType + DocumentNumber) is enough to
 // identify the person. The spec requires neither and does not forbid both, so
 // such a request goes to the bank. An INN, DocumentType or DocumentNumber of
-// whitespace only, or a document without its type or number and without an
-// INN, is refused with [ErrInvalidRequest] before any request is made; the
-// error never repeats a value.
+// whitespace only, an INN that is not 10 digits, a document without its type or
+// number and without an INN, an IBAN that has not the form of one, and a control
+// character in any field are refused with [ErrInvalidRequest] before any request
+// is made; the error never repeats a value.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-contact
 func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) error {
 	if in == nil {
@@ -280,6 +293,21 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	}
 	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
 		return err
+	}
+	for _, f := range []struct{ name, value string }{
+		{"firstName", in.FirstName},
+		{"lastName", in.LastName},
+		{"middleName", in.MiddleName},
+		{"pan", in.PAN},
+	} {
+		if err := checkNoControl(f.name, f.value); err != nil {
+			return err
+		}
+	}
+	if in.IBAN != "" {
+		if err := checkIBAN("iban", in.IBAN); err != nil {
+			return err
+		}
 	}
 	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {

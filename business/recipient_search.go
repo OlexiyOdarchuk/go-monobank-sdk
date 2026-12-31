@@ -179,7 +179,8 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // by the INN or by DocumentType and DocumentNumber, not by both. The spec
 // answers 400 to a request without a registry, without a recipient, with an
 // INN and any document field, or with half a document; the SDK refuses these,
-// and a value of whitespace only, with [ErrInvalidRequest] too.
+// a value of whitespace only and an INN that is not 10 digits, with
+// [ErrInvalidRequest] too.
 //
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
@@ -198,8 +199,8 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // validation on upload is stored without it, so searching for that
 // identifier gives RECIPIENT_NOT_FOUND as well.
 //
-// A 200 without a registryState, or with a blank one, is an error wrapping
-// [monobank.ErrEmptyResponse].
+// A 200 without a registryState, or with a blank one, or without recipients, is
+// an error wrapping [monobank.ErrEmptyResponse]. An empty list is not.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
 	if in == nil {
@@ -233,6 +234,9 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	}
 	if blank(string(out.RegistryState)) {
 		return nil, seen.Missing("registryState", noFieldError("registryState"))
+	}
+	if out.Recipients == nil {
+		return nil, seen.Missing("recipients", noFieldError("recipients"))
 	}
 
 	return &out, nil

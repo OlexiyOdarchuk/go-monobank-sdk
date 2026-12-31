@@ -478,7 +478,9 @@ duplicating the operation. An empty key is refused locally with
 For the salary registry calls (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
 the key must be a UUID, and so must the `id` of `SalaryRegistryStatus` and a
 non-empty `RegistryID` of `SearchSalaryRegistryRecipients`: any other value is
-refused locally (`ErrInvalidRequest`) and no request is sent.
+refused locally (`ErrInvalidRequest`) and no request is sent. So are an account that
+has not the form of an IBAN (29 characters for `UA`), a tax number that is not 10
+digits, control characters, and a receiver's code and name that are swapped.
 
 ### Payment webhooks
 

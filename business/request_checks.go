@@ -2,6 +2,7 @@ package business
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -10,6 +11,66 @@ import (
 // The checks below are shared by several calls. Their errors name the field
 // and, for a row of a list, its position counting from 1, never a value: the
 // requests carry names, tax numbers and IBANs.
+
+// ibanPattern is the form of an IBAN, as package openbanking has it from its
+// spec; the corp-api spec only says "IBAN".
+var ibanPattern = regexp.MustCompile(`^[A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}$`)
+
+// ukrainianIBANLength is the length of every IBAN of Ukraine.
+const ukrainianIBANLength = 29
+
+// checkIBAN checks the form only: whether the check digits are right is left
+// to the bank.
+func checkIBAN(field, value string) error {
+	if err := checkNotBlank(field, value); err != nil {
+		return err
+	}
+	if !ibanPattern.MatchString(value) || strings.HasPrefix(value, "UA") && len(value) != ukrainianIBANLength {
+		return fmt.Errorf("%w: %s must be an IBAN: 2 capital letters, 2 digits and up to 30 Latin letters or digits, "+
+			"without spaces; %d characters for UA", ErrInvalidRequest, field, ukrainianIBANLength)
+	}
+
+	return nil
+}
+
+// innLength is from the spec's recipient search: "РНОКПП (ІПН) одержувача, 10
+// цифр".
+const innLength = 10
+
+func onlyDigits(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+}
+
+// checkNoControl refuses control characters in a name, a code or an id. The
+// spec does not speak of them, and none has one.
+func checkNoControl(field, value string) error {
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return fmt.Errorf("%w: %s must not have control characters", ErrInvalidRequest, field)
+	}
+
+	return nil
+}
+
+// checkText is checkNoControl for a text that may have lines and tabs.
+func checkText(field, value string) error {
+	return checkNoControl(field, strings.NewReplacer("\n", "", "\r", "", "\t", "").Replace(value))
+}
+
+// checkReceiver catches a code and a name that are swapped: both are plain
+// text, so nothing else tells. The spec gives neither a form. A passport
+// number may be Latin letters only (ICAO Doc 9303), and a name may be a number.
+func checkReceiver(code, name string) error {
+	code, name = strings.TrimSpace(code), strings.TrimSpace(name)
+	notLatin := func(r rune) bool { return (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') }
+	if !strings.ContainsAny(code, "0123456789") && strings.ContainsFunc(code, notLatin) {
+		return fmt.Errorf("%w: receiver.edrpou has no digit: is it the name?", ErrInvalidRequest)
+	}
+	if len(name) >= 8 && len(name) <= 10 && onlyDigits(name) {
+		return fmt.Errorf("%w: receiver.name is only a number of 8 to 10 digits: is it the code?", ErrInvalidRequest)
+	}
+
+	return nil
+}
 
 // checkDate checks "format: date" of the spec: YYYY-MM-DD, a day that
 // exists. The layout takes exactly four, two and two ASCII digits. The year
@@ -61,8 +122,9 @@ func checkPerson(row, inn string, docType DocumentType, number, series string) e
 
 // checkPersonValues is the check for [Client.CreateContact] and
 // [Client.CreateSalaryRegistry], where the spec has no rule for both or
-// neither. It refuses only what names nobody: a blank value, and a document
-// without its type or number when there is no tax number.
+// neither. It refuses only what names nobody: a blank value, a tax number that
+// is not 10 digits, a control character, and a document without its type or
+// number when there is no tax number.
 func checkPersonValues(row, inn string, docType DocumentType, number, series string) error {
 	documentOnly := inn == "" && (docType != "" || number != "" || series != "")
 	for _, f := range []struct {
@@ -79,18 +141,30 @@ func checkPersonValues(row, inn string, docType DocumentType, number, series str
 		if err := checkNotBlank(row+f.name, f.value); err != nil {
 			return err
 		}
+		if err := checkNoControl(row+f.name, f.value); err != nil {
+			return err
+		}
+	}
+	if inn != "" && (len(inn) != innLength || !onlyDigits(inn)) {
+		return fmt.Errorf("%w: %sinn must be %d digits", ErrInvalidRequest, row, innLength)
 	}
 
-	return nil
+	return checkNoControl(row+"documentSeries", series)
 }
 
 // checkRegistry checks what both registry calls require of the registry
 // itself.
-func checkRegistry(senderIBAN, registryType, from, to string) error {
-	if err := checkNotBlank("senderIban", senderIBAN); err != nil {
+func checkRegistry(name, senderIBAN, registryType, from, to string) error {
+	if err := checkNoControl("registryName", name); err != nil {
+		return err
+	}
+	if err := checkIBAN("senderIban", senderIBAN); err != nil {
 		return err
 	}
 	if err := checkNotBlank("salaryRegistryType", registryType); err != nil {
+		return err
+	}
+	if err := checkNoControl("salaryRegistryType", registryType); err != nil {
 		return err
 	}
 
@@ -104,7 +178,7 @@ func checkRecipients(recipients SalaryRecipients, batch bool) error {
 	for i := range recipients {
 		r := &recipients[i]
 		prefix := fmt.Sprintf("recipient %d: ", i+1)
-		if err := checkNotBlank(prefix+"iban", r.IBAN); err != nil {
+		if err := checkIBAN(prefix+"iban", r.IBAN); err != nil {
 			return err
 		}
 		check := checkPerson
@@ -113,6 +187,12 @@ func checkRecipients(recipients SalaryRecipients, batch bool) error {
 				return err
 			}
 			check = checkPersonValues
+		}
+		if err := checkNoControl(prefix+"fullName", r.FullName); err != nil {
+			return err
+		}
+		if err := checkNoControl(prefix+"additionalPurpose", r.AdditionalPurpose); err != nil {
+			return err
 		}
 		if err := check(prefix, r.INN, r.DocumentType, r.DocumentNumber, r.DocumentSeries); err != nil {
 			return err
@@ -129,9 +209,6 @@ func checkHeaderValue(field, value string) error {
 	if strings.TrimSpace(value) != value {
 		return fmt.Errorf("%w: %s must not have whitespace at its ends", ErrInvalidRequest, field)
 	}
-	if strings.ContainsFunc(value, unicode.IsControl) {
-		return fmt.Errorf("%w: %s must not have control characters", ErrInvalidRequest, field)
-	}
 
-	return nil
+	return checkNoControl(field, value)
 }

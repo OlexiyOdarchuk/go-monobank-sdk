@@ -233,7 +233,7 @@ func TestUnusableAnswersOfOtherCallsAnswer502(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				for _, err = range client.StatementAll(r, "UA1", from, to, 100) {
+				for _, err = range client.StatementAll(r, "UA293220010000026000000000001", from, to, 100) {
 					if err != nil {
 						return err
 					}

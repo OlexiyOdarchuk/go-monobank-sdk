@@ -188,11 +188,10 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 		where, request, response string
 		path                     string // of what differs
 	}{
-		// An id with a slash is one segment of the path.
 		"GET with a query": {
 			body: `[{"date":"SECRET","balance":true,"SECRET":1}]`,
 			call: func(t *testing.T) error {
-				_, err := business.New("SECRET", quiet).AccountBalances(t.Context(), "SECRET/1", "2026-01-01", "2026-01-02")
+				_, err := business.New("SECRET", quiet).AccountBalances(t.Context(), "UA00SECRET0000000000000000000", "2026-01-01", "2026-01-02")
 				return err
 			},
 			where:    "GET /ext/v1/accounts/{iban}/balances",

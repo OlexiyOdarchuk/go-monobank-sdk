@@ -165,7 +165,7 @@ func TestWebhookPayment_Accepted(t *testing.T) {
 	} {
 		assert.Equal(t, p, whRead(t, body), body)
 	}
-	for _, code := range []string{"980", "uah", "", "гривня"} {
+	for _, code := range []string{"980", "uah", "гривня"} {
 		assert.Equal(t, code, whRead(t, whReplace(t, `UAH`, code)).CurrencyCode)
 	}
 }
@@ -187,6 +187,18 @@ func TestWebhookPayment_OptionalFields(t *testing.T) {
 	assert.Equal(t, want, whRead(t, `{"payment":{`+required+`,"ultimateDebit":{"name":null,"idCode":null}}}`))
 }
 
+// The first of the empty fields is named: id, currencyCode, status.
+func TestUnparsedWebhook_orderOfEmptyFields(t *testing.T) {
+	body := whReplace(t, `"UAH"`, `" "`)
+	body = strings.Replace(body, `"PENDING"`, `""`, 1)
+	assert.Equal(t, "payment.currencyCode: empty", whRefused(t, body).Reason)
+	assert.Equal(t, "payment.id: empty", whRefused(t, strings.Replace(body, `"pay"`, `""`, 1)).Reason)
+	// An unknown code is still a payment's.
+	e, u := parseWebhookEvent(whHeaders(whType), []byte(whReplace(t, `"UAH"`, `"XYZ"`)))
+	require.Nil(t, u)
+	assert.Equal(t, "XYZ", e.Payment.CurrencyCode)
+}
+
 // The bodies and the reasons of monobank-rs, tests.rs.
 func TestUnparsedWebhook_RustCases(t *testing.T) {
 	for _, c := range []struct{ body, want string }{
@@ -204,6 +216,7 @@ func TestUnparsedWebhook_RustCases(t *testing.T) {
 		{whReplace(t, `"reverse":false`, `"reverse":"PRIVATE"`), "payment.reverse: expected a boolean, got a string"},
 		{whReplace(t, `"PENDING"`, `null`), "payment.status: expected a string, got null"},
 		{whReplace(t, `"PENDING"`, `""`), "payment.status: empty"},
+		{whReplace(t, `"UAH"`, `""`), "payment.currencyCode: empty"},
 		{whReplace(t, `{"name":"PRIVATE"}`, `{"name":7}`), "payment.ultimateDebit.name: expected a string, got an integer"},
 		{`{"version":1e400}`, "payment: missing"},
 		{whReplace(t, `1789043696`, `1e400`), "payment.time: expected an integer, got a number with a fraction or an exponent"},
@@ -309,6 +322,7 @@ func TestUnparsedWebhook_MoreReasons(t *testing.T) {
 		{amount, `"\ud800"`, "payment.amount: expected a number, got a string"},
 		{`"pay"`, `" \t\u00a0"`, "payment.id: empty"},
 		{`"PENDING"`, `" \t"`, "payment.status: empty"},
+		{`"UAH"`, `" \t\u00a0"`, "payment.currencyCode: empty"},
 		{`"pay"`, `"\ud800"`, "payment.id: expected a string, got a string that is not valid Unicode"},
 		{`"externalReference":null`, `"externalReference":7`, "payment.externalReference: expected a string, got an integer"},
 		{`"externalReference":null`, `"completedTime":"PRIVATE"`, "payment.completedTime: expected an integer, got a string"},
@@ -583,7 +597,7 @@ var whReason = func() *regexp.Regexp {
 	return regexp.MustCompile(`^(the body is not JSON|the body holds bytes that are not UTF-8|` +
 		`body: expected an object, got ` + got + `|` +
 		`payment(\.` + field + `)?: (missing|duplicate field|expected ` + want + `, got ` + got + `)|` +
-		`payment\.(id|status): empty|payment\.(time|completedTime): an integer out of range|` +
+		`payment\.(id|currencyCode|status): empty|payment\.(time|completedTime): an integer out of range|` +
 		`payment\.amount: a number out of range)$`)
 }()
 

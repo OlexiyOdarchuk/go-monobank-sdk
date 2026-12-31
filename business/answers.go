@@ -112,6 +112,12 @@ func (a accountAnswer) account() (out Account, missing string) {
 	return out, ""
 }
 
+type paymentPreparedAnswer struct{ PaymentPrepared }
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *paymentPreparedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
 // The timestamps of a salary registry are for information, so one of another
 // type than the spec's string does not cost the rest of the answer: a number is
 // kept as text, anything else is left out.

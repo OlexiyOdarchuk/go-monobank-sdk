@@ -22,8 +22,8 @@ func TestPreparePayment_ultimateDebitOmittedWhenUnset(t *testing.T) {
 	})
 
 	_, err := c.PreparePayment(context.Background(), "key-1", &PaymentRequest{
-		SenderIBAN:  "UA-from",
-		Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+		SenderIBAN:  "UA293220010000026000000000001",
+		Receiver:    PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
 		Destination: "test payment",
 		Amount:      100,
 		Currency:    "980",
@@ -41,8 +41,8 @@ func TestPreparePayment_sendsUltimateDebit(t *testing.T) {
 	})
 
 	_, err := c.PreparePayment(context.Background(), "key-1", &PaymentRequest{
-		SenderIBAN:    "UA-from",
-		Receiver:      PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+		SenderIBAN:    "UA293220010000026000000000001",
+		Receiver:      PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
 		Destination:   "budget",
 		Amount:        100,
 		Currency:      "980",

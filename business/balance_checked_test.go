@@ -113,7 +113,7 @@ func TestAccount_BalanceMoneyChecked_fromServer(t *testing.T) {
 	t.Cleanup(srv.Close)
 	cli := business.New("t", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
 
-	acc, err := cli.Account(context.Background(), "UA1")
+	acc, err := cli.Account(context.Background(), "UA293220010000026000000000001")
 	require.NoError(t, err)
 	m, err := acc.BalanceMoneyChecked()
 	require.NoError(t, err)
