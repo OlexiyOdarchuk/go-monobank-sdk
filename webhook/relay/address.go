@@ -19,6 +19,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
+// dialStagger is how long an address may take to connect before the next one
+// is tried beside it: the default of net.Dialer.FallbackDelay.
+const dialStagger = 300 * time.Millisecond
+
 // The address rules of relay/1 for targets registered over HTTP and for
 // their validation GET. Targets from code are trusted and skip them.
 
@@ -318,6 +322,9 @@ type targetDialer struct {
 	// lookup resolves a host; a field so tests can answer.
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	dialer net.Dialer
+	// dial connects to one address: dialer's DialContext; a field so tests
+	// can answer.
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 func newTargetDialer(allowPrivate bool) *targetDialer {
@@ -333,6 +340,9 @@ func newTargetDialer(allowPrivate bool) *targetDialer {
 		return addrs, err
 	}
 	d.dialer = net.Dialer{Timeout: deliveryTimeout, Control: d.control}
+	d.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return d.dialer.DialContext(ctx, network, address)
+	}
 
 	return d
 }
@@ -349,8 +359,11 @@ func (d *targetDialer) control(_, address string, _ syscall.RawConn) error {
 }
 
 // DialContext resolves and checks the host of address, then connects to
-// the first of its addresses that answers.
+// the first of its addresses that answers. It ends within deliveryTimeout:
+// http.Transport gives it a context without the request's deadline.
 func (d *targetDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	defer cancel()
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errBadURL, err)
@@ -374,14 +387,60 @@ func (d *targetDialer) DialContext(ctx context.Context, network, address string)
 			}
 		}
 	}
-	var firstErr error
-	for _, a := range addrs {
-		conn, err := d.dialer.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
-		if err == nil {
-			return conn, nil
+
+	return d.race(ctx, network, port, addrs)
+}
+
+// race connects to addrs, all checked before, in their order: the next one
+// begins when one fails, or dialStagger after the last one began. The first
+// connection wins. The others are cancelled, and closed if they were made
+// all the same; race returns only when they have ended. If all fail, the
+// error is the first address's.
+func (d *targetDialer) race(ctx context.Context, network, port string, addrs []netip.Addr) (net.Conn, error) {
+	type result struct {
+		i    int
+		conn net.Conn
+		err  error
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	results := make(chan result)
+	begun, running := 0, 0
+	defer func() {
+		cancel()
+		for ; running > 0; running-- {
+			if r := <-results; r.err == nil {
+				_ = r.conn.Close()
+			}
 		}
-		if firstErr == nil {
-			firstErr = err
+	}()
+	begin := func() {
+		i := begun
+		begun++
+		running++
+		go func() {
+			conn, err := d.dial(ctx, network, net.JoinHostPort(addrs[i].String(), port))
+			results <- result{i: i, conn: conn, err: err}
+		}()
+	}
+	begin()
+	timer := time.NewTimer(dialStagger)
+	defer timer.Stop()
+	var firstErr error
+	for running > 0 {
+		select {
+		case r := <-results:
+			running--
+			if r.err == nil {
+				return r.conn, nil
+			}
+			if r.i == 0 {
+				firstErr = r.err
+			}
+		case <-timer.C:
+		}
+		if begun < len(addrs) && ctx.Err() == nil {
+			begin()
+			timer.Reset(dialStagger)
 		}
 	}
 

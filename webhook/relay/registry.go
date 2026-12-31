@@ -335,10 +335,10 @@ func (a *api) closeQueue(t *target, removed bool, why string) {
 	a.warnings = append(a.warnings, t.close(removed, why)...)
 }
 
-// forgive forgets since when t has failed.
+// forgive forgets since when t has failed, and what it lost.
 func (t *target) forgive() {
 	t.mu.Lock()
-	t.failingSince = time.Time{}
+	t.failingSince, t.lost = time.Time{}, 0
 	t.mu.Unlock()
 }
 
@@ -463,7 +463,8 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 	a.targets = next
 }
 
-// removeFailing removes t if it has not had a success for FailureTTL.
+// removeFailing removes t if it has had no success for FailureTTL and has
+// lost lostToRemove events.
 func (r *Relay) removeFailing(t *target) {
 	a := r.api
 	if err := a.lockChanges(r.ctx); err != nil {

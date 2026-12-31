@@ -71,13 +71,59 @@ func (s *shared) current() http.RoundTripper {
 }
 
 // RoundTrip implements [http.RoundTripper].
-func (s *shared) RoundTrip(r *http.Request) (*http.Response, error) { return s.current().RoundTrip(r) }
+func (s *shared) RoundTrip(r *http.Request) (*http.Response, error) {
+	return readableLocation{s.current()}.RoundTrip(r)
+}
 
 // CloseIdleConnections is what [http.Client.CloseIdleConnections] calls.
 func (s *shared) CloseIdleConnections() {
 	if c, ok := s.current().(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
+}
+
+// Do sends req with h, a client that does not follow redirects. An answer that
+// is a redirect is returned also when its Location cannot be parsed, without
+// that header: [http.Client] would drop such an answer, and quote the header
+// in the error.
+func Do(h *http.Client, req *http.Request) (*http.Response, error) {
+	if _, ok := h.Transport.(*shared); ok {
+		return h.Do(req) // it does this itself
+	}
+	c := *h
+	if c.Transport == nil {
+		c.Transport = http.DefaultTransport
+	}
+	c.Transport = readableLocation{c.Transport}
+
+	return c.Do(req)
+}
+
+// readableLocation is the transport next, but for a Location that cannot be
+// parsed, which it leaves out.
+type readableLocation struct{ next http.RoundTripper }
+
+func (l readableLocation) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := l.next.RoundTrip(r)
+	if resp == nil || err != nil {
+		return resp, err
+	}
+	switch resp.StatusCode { // those that http.Client reads the header of
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return resp, nil
+	}
+	if _, bad := r.URL.Parse(resp.Header.Get("Location")); bad != nil {
+		// A copy: the answer may be one that the caller's transport keeps.
+		answer := *resp
+		answer.Header = resp.Header.Clone()
+		answer.Header.Del("Location")
+
+		return &answer, nil
+	}
+
+	return resp, nil
 }
 
 // Limit makes tr give up connecting after [ConnectTimeout] and returns it. It

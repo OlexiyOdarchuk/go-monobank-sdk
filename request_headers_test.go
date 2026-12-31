@@ -142,9 +142,10 @@ func TestInvalidRequestHeaderStopsBeforeAttempt(t *testing.T) {
 func TestRefusalAfterHookCompletesAttempt(t *testing.T) {
 	srv, got := userAgentServer(t)
 	var hookErr error
+	var hooked *http.Request
 	c := New(
 		WithBaseURL(srv.URL),
-		WithRequestHook(func(r *http.Request) { r.Header.Set("X-From-Hook", "MARK\n") }),
+		WithRequestHook(func(r *http.Request) { hooked = r; r.Header.Set("X-From-Hook", "MARK\n") }),
 		WithResponseHook(func(_ *http.Response, e error) { hookErr = e }),
 	)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil)
@@ -162,7 +163,7 @@ func TestRefusalAfterHookCompletesAttempt(t *testing.T) {
 	assert.True(t, bodies[0].closed)
 	var failed interface{ Request() *http.Request }
 	require.ErrorAs(t, hookErr, &failed)
-	assert.Same(t, req, failed.Request())
+	assert.Same(t, hooked, failed.Request())
 	assert.Empty(t, *got)
 }
 

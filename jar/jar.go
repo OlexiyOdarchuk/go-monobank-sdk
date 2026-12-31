@@ -308,7 +308,7 @@ func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 	}
 	r := strings.NewReplacer(pairs...)
 
-	return redact.Error(err, r.Replace)
+	return redact.Cut(redact.Error(err, r.Replace))
 }
 
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
@@ -523,7 +523,6 @@ func WithUserAgentPrefix(app string) Option {
 // Build one via [New]. No authorization — both endpoints are public.
 type Client struct {
 	h                    *http.Client
-	connections          func() bool // whether h reports its connections, see [notsent.Reports]
 	apiBase              string
 	sendBase             string
 	baseURLSet           bool // by the application, for the reports
@@ -570,7 +569,6 @@ func New(opts ...Option) (*Client, error) {
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
-	c.connections = notsent.Reports(c.h)
 
 	return c, nil
 }
@@ -659,7 +657,7 @@ func (c *Client) byLongID(
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := call.Do(c.h.Do, c.connections, req)
+	resp, err := call.Do(c.h, req)
 	if err != nil {
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL, longJarID))
 	}
@@ -865,7 +863,7 @@ func (c *Client) byShortID(
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := call.Do(c.h.Do, c.connections, req)
+	resp, err := call.Do(c.h, req)
 	if err != nil {
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL))
 	}

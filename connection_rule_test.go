@@ -90,6 +90,31 @@ func TestCouldNotConnect_standardTransport(t *testing.T) {
 	try(1, d, nil)
 }
 
+// The transport of the moment is asked, also one put in after New.
+func TestCouldNotConnect_optionAfterNew(t *testing.T) {
+	d := &flakyDial{fail: 1 << 30, err: connectFailures["refused"]}
+	tr := &http.Transport{DialContext: d.dial}
+	cc := callClass{method: http.MethodPost, body: true, marked: true}
+	for name, tc := range map[string]struct {
+		first, then http.RoundTripper
+		want        int
+		notSent     bool
+	}{
+		"another one after the standard one": {tr, roundTripFunc(tr.RoundTrip), 1, false},
+		"the standard one after another":     {roundTripFunc(tr.RoundTrip), tr, 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d.calls.Store(0)
+			c := cc.client(WithBaseURL(localBase), WithRoundTripper(tc.first))
+			WithRoundTripper(tc.then)(&c)
+			err := c.Do(cc.request(t, t.Context()), nil)
+			require.Error(t, err)
+			assert.EqualValues(t, tc.want, d.calls.Load())
+			assert.Equal(t, tc.notSent, NotSent(err))
+		})
+	}
+}
+
 // With another transport a write has one attempt.
 func TestCouldNotConnect_anotherTransport(t *testing.T) {
 	for _, cc := range callClasses {
