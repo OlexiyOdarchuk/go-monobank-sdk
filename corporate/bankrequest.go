@@ -396,8 +396,11 @@ var (
 // A POST with an empty body gets 200 whatever its headers are and
 // without OnRequest: the spec says the bank sends such a request when
 // the webhook is set, and does not say it is signed. If the headers are
-// missing or malformed, a body without a Content-Length is waited for up to
-// 1 s, to tell an empty one from another. Other methods get
+// missing or malformed, the handler waits for a body without a
+// Content-Length, to tell an empty one from another: up to 1 s, or less under a
+// shorter [BankRequestOptions.BodyTimeout] or server ReadTimeout. Behind a
+// ResponseWriter without SetReadDeadline and Unwrap only the server's
+// ReadTimeout limits this wait. Other methods get
 // 405 with Allow.
 //
 // [NewBankRequestHandler] does no network I/O; call

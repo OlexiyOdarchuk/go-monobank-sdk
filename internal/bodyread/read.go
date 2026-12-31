@@ -13,7 +13,7 @@ import (
 // defaultTimeout is the limit when the application sets none.
 const defaultTimeout = 10 * time.Second
 
-// emptyWait is how long [Body.Empty] waits for a chunked body to end or to
+// emptyWait is how long at most [Body.Empty] waits for a chunked body to end or to
 // begin. An empty one ends in the packet of the headers or right after it.
 const emptyWait = time.Second
 
@@ -22,9 +22,11 @@ type Body struct {
 	w          http.ResponseWriter
 	r          *http.Request
 	ctl        *http.ResponseController
-	limited    bool     // this package set the read deadline
-	closing    bool     // this package set Connection
-	connection []string // Connection before that
+	limited    bool          // this package set the read deadline
+	until      time.Time     // the end of the application's own limit, if any
+	server     time.Duration // ReadTimeout of the server, if any
+	closing    bool          // this package set Connection
+	connection []string      // Connection before that
 }
 
 // Begin sets the limits of r's body: call it before the first answer.
@@ -47,10 +49,13 @@ func Begin(w http.ResponseWriter, r *http.Request, timeout time.Duration) *Body 
 	}
 	// SetReadDeadline replaces the server deadline. Preserve a shorter
 	// or equal server timeout, which may already include header read time.
-	srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
-	if timeout > 0 && (srv == nil || srv.ReadTimeout <= 0 || srv.ReadTimeout > timeout) {
+	if srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server); srv != nil {
+		b.server = srv.ReadTimeout
+	}
+	if timeout > 0 && (b.server <= 0 || b.server > timeout) {
+		b.until = time.Now().Add(timeout)
 		// An error is no reason to refuse the request.
-		b.limited = b.ctl.SetReadDeadline(time.Now().Add(timeout)) == nil
+		b.limited = b.ctl.SetReadDeadline(b.until) == nil
 	}
 	if r.ProtoMajor == 1 {
 		b.closing, b.connection = true, w.Header()["Connection"]
@@ -83,8 +88,10 @@ func (b *Body) Read(maxBytes int64) ([]byte, error) {
 
 // Empty reports whether the request has no body, for a handler that refuses it
 // for its headers unless it has none. A body with a Content-Length is not
-// touched. Of another one at most a byte is read, within a second: a body that
-// neither ends nor begins by then, or breaks off, is not empty. After false
+// touched. Of another one at most a byte is read, within a second, or within a
+// shorter limit of the application or the server: a body that neither ends nor
+// begins by then, or breaks off, is not empty. Where the deadline cannot be
+// set, only the server's own timeouts bound the wait. After false
 // the body is not to be read, and an answer closes an HTTP/1 connection.
 func (b *Body) Empty() bool {
 	switch {
@@ -93,7 +100,10 @@ func (b *Body) Empty() bool {
 	case b.r.ContentLength > 0:
 		return false
 	}
-	if b.ctl.SetReadDeadline(time.Now().Add(emptyWait)) == nil {
+	// A shorter limit is in force already; this one must not extend it.
+	end := time.Now().Add(emptyWait)
+	shorter := !b.until.IsZero() && !b.until.After(end) || b.server > 0 && b.server <= emptyWait
+	if !shorter && b.ctl.SetReadDeadline(end) == nil {
 		b.limited = true
 	}
 	if _, err := io.ReadFull(b.r.Body, make([]byte, 1)); !errors.Is(err, io.EOF) {

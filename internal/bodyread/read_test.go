@@ -267,3 +267,67 @@ func TestEmpty(t *testing.T) {
 		require.False(t, Begin(httptest.NewRecorder(), r, 0).Empty())
 	})
 }
+
+// Empty never waits past a shorter limit: that of the application, counted
+// from Begin, or the server's own, whose deadline stays in force.
+func TestEmptyKeepsAShorterLimit(t *testing.T) {
+	for _, tc := range []struct {
+		own, server, before time.Duration
+		want                time.Duration // from Begin, 0 for the server's deadline
+	}{
+		{own: 200 * time.Millisecond, want: 200 * time.Millisecond},
+		{own: 200 * time.Millisecond, server: time.Minute, want: 200 * time.Millisecond},
+		{own: 5 * time.Second, before: 4500 * time.Millisecond, want: 5 * time.Second},
+		{own: 5 * time.Second, before: time.Second, want: 2 * time.Second},
+		{want: time.Second},
+		{own: -1, want: time.Second},
+		{server: 200 * time.Millisecond},
+		{own: -1, server: 200 * time.Millisecond},
+		{own: 200 * time.Millisecond, server: 100 * time.Millisecond},
+		{server: 5 * time.Second, want: time.Second},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			w := &writer{ResponseRecorder: httptest.NewRecorder()}
+			r := httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader("x")))
+			r.ContentLength = -1
+			r = r.WithContext(context.WithValue(r.Context(), http.ServerContextKey, &http.Server{ReadTimeout: tc.server}))
+			start := time.Now()
+			b := Begin(w, r, tc.own)
+			time.Sleep(tc.before)
+			require.False(t, b.Empty())
+			if tc.want == 0 {
+				require.Empty(t, w.deadlines, "%+v", tc)
+				return
+			}
+			require.Equal(t, tc.want, w.deadlines[len(w.deadlines)-1].Sub(start), "%+v", tc)
+		})
+	}
+}
+
+// The same on a connection, for a body that does not come.
+func TestEmptyAnswersWithinAShorterLimit(t *testing.T) {
+	for _, tc := range []struct{ own, server time.Duration }{
+		{200 * time.Millisecond, 0}, {-1, 200 * time.Millisecond},
+	} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !Begin(w, r, tc.own).Empty() {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}))
+		srv.Config.ReadTimeout = tc.server
+		srv.Start()
+		c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), time.Second)
+		require.NoError(t, err)
+		t.Cleanup(srv.Close)
+		defer c.Close()
+		require.NoError(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+		start := time.Now()
+		_, err = fmt.Fprint(c, "POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n")
+		require.NoError(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		require.Less(t, time.Since(start), 900*time.Millisecond, "%+v", tc)
+	}
+}
