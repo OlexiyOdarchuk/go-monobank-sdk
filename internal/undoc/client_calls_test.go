@@ -170,6 +170,7 @@ type answerer struct {
 	where string
 	trace []string
 	warns []string
+	sent  bool // the last request had a JSON body
 }
 
 // answerFunc makes the answer of attempt out of a good one.
@@ -183,6 +184,11 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 	a.note("send %s %s", req.Method, req.URL)
 	path := req.URL.EscapedPath()
 	a.where = undoc.EndpointOf(a.client, req.Method, path).Where().String()
+	a.sent = false
+	if req.Body != nil {
+		sent, _ := io.ReadAll(req.Body)
+		a.sent = json.Valid(sent)
+	}
 	body, status := goodBody(a.by, a.where), http.StatusOK
 	switch openBanking := a.client == undoc.ClientOpenBanking; {
 	case openBanking && req.Method == http.MethodPost && !strings.HasSuffix(path, "/status"):
@@ -259,6 +265,7 @@ func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
 type outcome struct {
 	where   string
 	trace   []string
+	sent    bool // a JSON body, with the last request
 	results []any
 	err     string
 	causes  []error
@@ -301,7 +308,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				cancel()
 				synctest.Wait()
 				stop()
-				got.where, got.trace, got.results, got.warns = a.where, a.trace, results, a.warns
+				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
 					got.err = err.Error()
 				}
@@ -428,6 +435,7 @@ func TestClientCalls(t *testing.T) {
 					if request := requestPart.FindString(report); name != "personal.Client.SetWebHookWithFilter" {
 						assert.NotContains(t, request, `"?"`, "%s: a name that the request's type lacks", name)
 					}
+					assert.Equal(t, got.sent, !strings.Contains(requestPart.FindString(report), `"body":null`), "%s: %s needs its type in Requests", name, got.where)
 					if tc.local {
 						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
 

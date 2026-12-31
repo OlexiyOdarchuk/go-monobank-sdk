@@ -89,6 +89,16 @@ func TestAnswer_Missing_WithoutPositions(t *testing.T) {
 	assert.Contains(t, h.warns[0], ", and list[].amount was missing")
 }
 
+// A type may be described after the registry was used.
+func TestReadsLike_afterASchema(t *testing.T) {
+	r := undoc.NewRegistry()
+	body, row := []byte(`{"ccy":"UAH"}`), reflect.TypeFor[payRow]()
+	r.Mismatch(body, row)
+	r.ReadsLike(reflect.TypeFor[currencyCode](), reflect.TypeFor[wireCurrency]())
+	_, ok := r.Mismatch(body, row)
+	assert.False(t, ok)
+}
+
 // A type that is read like another takes what that one takes.
 func TestReadsLike(t *testing.T) {
 	for body, want := range map[string]bool{`1`: false, `"UAH"`: false, `null`: false, `"two"`: true, `1.5`: true, `true`: true} {

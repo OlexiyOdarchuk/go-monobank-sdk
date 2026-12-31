@@ -40,6 +40,12 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 			"DELETE /ext/v1/payslips/batch":                             reflect.TypeFor[DeletePayslipsRequest](),
 			"POST /ext/v1/salary-contacts":                              reflect.TypeFor[CreateContactRequest](),
 			"POST /ext/v1/webhooks":                                     reflect.TypeFor[WebhookRequest](),
+			"POST /ext/v2/payments/salary/registries/finalize": reflect.TypeFor[struct {
+				RegistryReference string `json:"registryReference"`
+			}](),
+			"DELETE /ext/v1/salary-contacts/batch": reflect.TypeFor[struct {
+				IDs []string `json:"ids"`
+			}](),
 		},
 	}
 })

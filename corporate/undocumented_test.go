@@ -90,6 +90,7 @@ func TestBankRequestHandler_ReportsVia(t *testing.T) {
 	}
 }
 
+// A monoKEP callback is not signed, so nothing of it is looked at.
 func TestSignatureCallbackHandler_ReportsNothing(t *testing.T) {
 	h, err := NewSignatureCallbackHandler(SignatureCallbackOptions{
 		OnRequestID: func(context.Context, string) error { return nil },

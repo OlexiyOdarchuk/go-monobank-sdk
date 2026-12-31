@@ -36,6 +36,9 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 			"POST /v2/consents/account-access":    reflect.TypeFor[CreateConsentRequest](),
 			"POST /v2/payments/{paymentProduct}":  reflect.TypeFor[CreatePaymentRequest](),
 			"POST /test-integration/cert-request": reflect.TypeFor[CertificateRequest](),
+			"POST /test-integration/cert-request/status": reflect.TypeFor[struct {
+				CSRPEM string `json:"csrPem"`
+			}](),
 		},
 	}
 })
