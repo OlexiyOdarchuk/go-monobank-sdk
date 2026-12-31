@@ -210,8 +210,8 @@ func TestRepeatedKey_isLinear(t *testing.T) {
 	deep := strings.Repeat(`{"a":[`, 4_900) + strings.Repeat(`]}`, 4_900)
 	start := time.Now()
 	for body, want := range map[string]string{
-		`{` + wide.String() + `"k":0}`:                         "",
-		`{` + wide.String() + `"k0":0}`:                        "?",
+		`{` + wide.String() + `"k":0}`:                        "",
+		`{` + wide.String() + `"k0":0}`:                       "?",
 		`[` + strings.Repeat(deep+",", 30) + `{"a":0,"a":0}]`: "[].?",
 	} {
 		got, isJSON := NewRegistry().RepeatedKey([]byte(body), reflect.TypeFor[repeatBody](), FoldedKeys)
