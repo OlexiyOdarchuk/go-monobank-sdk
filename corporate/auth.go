@@ -15,8 +15,8 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -118,6 +118,9 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // no tokenRequestId or acceptUrl, is an error that says that the
 // request may have been created; it is of no use without them, so create a
 // new one. The bank deletes an unapproved request after 24 hours.
+//
+// An answer with an errCode is an error. If it has the tokenRequestId too, the result comes
+// with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
 	return c.AuthWithOptions(ctx, callbackURL, AuthOptions{}, permissions...)
@@ -164,6 +167,9 @@ type authBody struct {
 // permissions, given explicitly, do not include "j". With no
 // permissions the bank requests all of the company's, so SendIDs is
 // sent as is and the bank decides.
+//
+// An answer with an errCode is an error. If it has the tokenRequestId too, the result comes
+// with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) AuthWithOptions(
 	ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission,
@@ -203,6 +209,10 @@ func (c *Client) AuthWithOptions(
 	var out TokenRequest
 	seen, err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out)
 	if err != nil {
+		if nofield.Beside(err, &out) && strings.TrimSpace(out.RequestID) != "" {
+			return &out, err
+		}
+
 		return nil, err
 	}
 	if err := requireField(seen, "tokenRequestId", out.RequestID); err != nil {
@@ -348,7 +358,6 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	}
 	// The body is read raw so that a 200 that does not decode can be
 	// told apart from a request the bank refused.
-	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var body []byte
 	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
 		return nil, err

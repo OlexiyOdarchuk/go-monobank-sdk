@@ -109,7 +109,7 @@ type ConsentStatusResponse struct {
 // consent may replace the first ([ConsentReplacedByTPP]). After a timeout or
 // a 5xx the consent may be registered.
 //
-// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// After a 201 whose answer cannot be used or has an errCode the error is an [AcceptedError],
 // and the result has what could be read. Do not repeat the call then.
 //
 // opts.PSU.IPAddress is mandatory. Identify the customer through
@@ -177,7 +177,7 @@ func (c *Client) CreateConsent(
 // a repeat could start a second process. After a timeout or a 5xx the
 // process may be started: read [Client.ConsentStatus].
 //
-// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// After a 201 whose answer cannot be used or has an errCode the error is an [AcceptedError],
 // and the result has what could be read. Do not repeat the call then.
 //
 // Track the outcome with [Client.ConsentStatus] — the consent becomes

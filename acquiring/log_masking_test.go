@@ -111,9 +111,9 @@ func maskCases() []maskCase {
 		{acquiring.PartialFinalizeRequest{InvoiceID: "inv-1", Amount: 100, Items: []acquiring.CancelItem{item}},
 			"{invoiceId:inv-1 amount:100 items:1}"},
 		{acquiring.PaymentDirectResponse{
-			InvoiceID: "inv-1", TDSUrl: markURL + "tds", Status: acquiring.StatusFailure, FailureReason: "reason",
+			InvoiceID: "inv-1", TDSUrl: markURL + "tds", Status: acquiring.StatusFailure, FailureReason: "reason", ErrCode: "59",
 			Amount: uahMoney(4200), Currency: currency.UAH, CreatedDate: "c-1", ModifiedDate: "m-1",
-		}, "{invoiceId:inv-1 tdsUrl:https://pay.example:8443/*** status:failure failureReason:reason amount:42.00 UAH " +
+		}, "{invoiceId:inv-1 tdsUrl:https://pay.example:8443/*** status:failure failureReason:reason errCode:59 amount:42.00 UAH " +
 			"ccy:UAH createdDate:c-1 modifiedDate:m-1}"},
 		{acquiring.FiscalCheck{
 			ID: "check-1", Type: acquiring.FiscalSale, Status: acquiring.FiscalDone, StatusDescription: "desc",
