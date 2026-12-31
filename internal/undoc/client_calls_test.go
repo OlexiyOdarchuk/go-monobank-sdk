@@ -321,7 +321,9 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 
 var (
 	enumValue = regexp.MustCompile(`ENUM\((\w*)\)`)
-	envField  = regexp.MustCompile(`"sdk":"[^"]*"(.*"date":")[^"]*"`)
+	// requestPart is the request of a report.
+	requestPart = regexp.MustCompile(`"request":.*?"attempt"`)
+	envField    = regexp.MustCompile(`"sdk":"[^"]*"(.*"date":")[^"]*"`)
 )
 
 // Each method of the clients does the same with and without reports, whatever
@@ -423,6 +425,9 @@ func TestClientCalls(t *testing.T) {
 					report := string(got.reports[0].JSON())
 					assert.Contains(t, report, `"kind":"`+tc.kind+`"`, name)
 					assert.Contains(t, report, `"where":"`+got.where+`"`, name)
+					if request := requestPart.FindString(report); name != "personal.Client.SetWebHookWithFilter" {
+						assert.NotContains(t, request, `"?"`, "%s: a name that the request's type lacks", name)
+					}
 					if tc.local {
 						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
 

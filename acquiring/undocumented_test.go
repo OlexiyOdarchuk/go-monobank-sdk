@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,7 @@ func TestUndocumented_Answers(t *testing.T) {
 		"ccy is 0":               {call: statement, body: row(`"amount":1,"ccy":0`), missing: "list[].ccy", fails: true},
 		"another field, ccy":     {call: statement, body: row(`"amount":"x","ccy":"UAH"`), want: []string{"list[].amount", "integer", "string"}, fails: true},
 		"not the first that is":  {call: statement, body: row(`"maskedPan":5,"amount":"x","ccy":980`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"two rows, the first":    {call: statement, body: `{"list":[{"status":"success","amount":1,"ccy":980,"invoiceId":5},{"invoiceId":"a","status":"success","amount":"x","ccy":980}]}`, want: []string{"list[].invoiceId", "string", "integer"}, fails: true},
 		"a refund's ccy":         {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980},{"amount":1,"ccy":"zz"}]`), want: []string{"list[].cancelList[].ccy", "integer", "string"}, fails: true},
 		"a refund without ccy":   {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1}]`), missing: "list[].cancelList[].ccy", fails: true},
 		"a receiver's amount":    {call: statement, body: row(`"amount":1,"ccy":980,"splitReceiverList":[{"amount":"x"}]`), want: []string{"list[].splitReceiverList[].amount", "integer", "string"}, fails: true},
@@ -129,6 +131,7 @@ func TestUndocumented_Answers(t *testing.T) {
 		"a number for a code":    {call: statement, body: row(`"rrn":5,"amount":1,"ccy":980`)},
 		"invoice's ccy":          {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
 		"finalAmount":            {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x"}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
+		"finalAmount, a refund":  {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x","cancelList":[{"status":"success","amount":true,"ccy":980}]}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
 		"T2P, a number for ccy":  {call: payment, body: `{"status":"success","ccy":980}`},
 		"T2P, a type for status": {call: payment, body: `{"status":5}`, want: []string{"status", "string", "integer"}, fails: true},
 		"T2P, nothing":           {call: payment, body: `{"bank":"x"}`, missing: "status", fails: true},
@@ -161,18 +164,64 @@ func TestUndocumented_Answers(t *testing.T) {
 	}
 }
 
-// A code sent as a number is read, so it is not what the webhook's report
-// is about.
+// A code sent as a number is read, so a report is about the field after it.
 func TestUndocumented_LenientFields(t *testing.T) {
 	models := undocumented().Models
-	for path, body := range map[string]string{
-		"amount":              `{"errCode":5,"ccy":"UAH","amount":"x"}`,
-		"paymentInfo.fee":     `{"paymentInfo":{"rrn":5,"approvalCode":5,"tranId":5,"terminal":5,"country":804,"fee":"x"}}`,
-		"cancelList[].extRef": `{"cancelList":[{"ccy":"980","rrn":5,"approvalCode":5,"extRef":5}]}`,
+	codes := `"rrn":5,"approvalCode":5`
+	for _, tt := range []struct {
+		model      reflect.Type
+		body, path string
+	}{
+		{reflect.TypeFor[InvoiceStatusResponse](), `{"errCode":5,"ccy":"UAH","destination":[]}`, "destination"},
+		{reflect.TypeFor[InvoiceStatusResponse](), `{"paymentInfo":{` + codes + `,"tranId":5,"terminal":5,"country":804,"agentFee":"x"}}`, "paymentInfo.agentFee"},
+		{reflect.TypeFor[InvoiceStatusResponse](), `{"cancelList":[{"ccy":"980",` + codes + `,"extRef":[]}]}`, "cancelList[].extRef"},
+		{reflect.TypeFor[StatementResponse](), `{"list":[{"ccy":"980",` + codes + `,"destination":[]}]}`, "list[].destination"},
+		{reflect.TypeFor[StatementResponse](), `{"list":[{"cancelList":[{"ccy":"UAH",` + codes + `,"maskedPan":[]}]}]}`, "list[].cancelList[].maskedPan"},
+		{reflect.TypeFor[T2PPaymentStatusResponse](), `{"terminal":5,"ccy":980,"transactionId":5,` + codes + `,"dataTime":[]}`, "dataTime"},
 	} {
-		m, ok := models.Mismatch([]byte(body), reflect.TypeFor[InvoiceStatusResponse]())
-		assert.True(t, ok, path)
-		assert.Equal(t, path, m.Path().String())
+		m, ok := models.Mismatch([]byte(tt.body), tt.model)
+		assert.True(t, ok, tt.path)
+		assert.Equal(t, tt.path, m.Path().String())
+	}
+}
+
+// Of an answer that did not come whole nothing is said, unless all of its
+// JSON did.
+func TestUndocumented_NotWhole(t *testing.T) {
+	bad := `{"invoiceId":"a","status":"success","amount":"x","ccy":980}`
+	for name, tt := range map[string]struct {
+		body, want string
+		length     int // how much the answer promises
+	}{
+		"empty":             {body: ""},
+		"blank":             {body: " \n"},
+		"cut":               {body: bad[:len(bad)-3], length: len(bad)},
+		"cut after a field": {body: `{"invoiceId":"a"`, length: 99},
+		"cut after the end": {body: bad, length: len(bad) + 1, want: "and amount was a string"},
+		"over the limit":    {body: `{"invoiceId":"a","reference":"` + strings.Repeat("a", 1<<10) + `"}`},
+		"text":              {body: "<html>", want: "and the body is not JSON the SDK can read"},
+		"two values":        {body: bad + bad, want: "and the body is not JSON the SDK can read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			undoc.ResetForTests()
+			t.Cleanup(undoc.ResetForTests)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.length > 0 {
+					w.Header().Set("Content-Length", strconv.Itoa(tt.length))
+				}
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			var log strings.Builder
+			c := New("t", monobank.WithBaseURL(srv.URL), monobank.WithLogger(slog.New(slog.NewTextHandler(&log, nil))),
+				monobank.WithRetry(1, 0, 0), monobank.WithMaxResponseSize(1<<10))
+			require.Error(t, invoiceStatus(t.Context(), c))
+			if tt.want == "" {
+				assert.NotContains(t, log.String(), "undocumented API behaviour")
+			} else {
+				assert.Contains(t, log.String(), tt.want)
+			}
+		})
 	}
 }
 

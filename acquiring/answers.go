@@ -117,10 +117,10 @@ func withNote(err error, note string) error {
 		return nil
 	}
 
-	return (&answerError{
+	return &answerError{
 		text:   "acquiring: " + strings.TrimPrefix(err.Error(), "acquiring: ") + "; " + note,
 		causes: []error{err},
-	}).at(fieldOf(err))
+	}
 }
 
 // object is a JSON object of an answer with its fields not decoded yet.
@@ -178,19 +178,13 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 // off is passed over, and so is an errCode that explains why the call cannot
 // use it.
 func report[T any](a answer, out *T, err error) {
-	body := a.body
-	if err != nil {
-		switch {
-		case len(bytes.TrimSpace(body)) == 0, a.cut != nil && !jsonfield.Whole(body), lenient.ErrCode(body) != "":
-			return
-		case !json.Valid(body):
-			body = nil
-		}
+	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ErrCode(a.body) != "") {
+		return
 	}
 	if out == nil {
 		out = new(T)
 	}
-	a.seen.Decoded(out, body, err)
+	a.seen.Decoded(out, a.body, err)
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
@@ -560,7 +554,7 @@ func readList[T, Row any](c *Client, req *http.Request, name string, required bo
 		}
 		if raw := o.field(name); raw != nil {
 			if err := jsonfield.Unmarshal(raw, &out); err != nil {
-				return nil, undecodable(err).at(name, false)
+				return nil, undecodable(err)
 			}
 		}
 
@@ -650,12 +644,7 @@ func both(a, b error) error {
 		return cmp.Or(a, b)
 	}
 
-	path, missing := fieldOf(a)
-	if path == "" {
-		path, missing = fieldOf(b)
-	}
-
-	return (&answerError{text: a.Error() + "; " + strings.TrimPrefix(b.Error(), "acquiring: "), causes: []error{a, b}}).at(path, missing)
+	return (&answerError{text: a.Error() + "; " + strings.TrimPrefix(b.Error(), "acquiring: "), causes: []error{a, b}}).at(fieldOf(a))
 }
 
 // readRefunds reads the cancelList of an invoice or of a statement row; an
