@@ -251,9 +251,8 @@ type Relay struct {
 	record webhook.ContextDeduper
 	memory *webhook.MemoryDeduper
 	// held are the record keys of events not passed on because of their
-	// counter. The handler's deduper knows such an event as processed; one
-	// that comes again with a smaller counter is still passed on, and its key
-	// is removed once memory has it.
+	// counter. Such an event is passed on, once, when it comes again with a
+	// smaller one; its key is removed once the event is recorded.
 	held *memdedup.Set
 	// recordLocks serializes Forward per record key, so two concurrent
 	// deliveries of one event do not both queue it. By design Record and
@@ -432,6 +431,18 @@ var _ webhook.Relay = (*Relay)(nil)
 // this module implements.
 func (*Relay) Sealed(relayseal.Seal) {}
 
+// ForwardRepeat is Forward for an event the handler has processed before. It
+// passes on only one that Forward did not pass on because of its counter of
+// relays, see [HopsHeader]. webhook.Handler calls it; the type of its second
+// parameter keeps it for this module.
+func (r *Relay) ForwardRepeat(ctx context.Context, _ relayseal.Seal, d *webhook.RelayDelivery) error {
+	if r.held == nil || d == nil || !r.held.Has(recordKey(d)) {
+		return nil
+	}
+
+	return r.Forward(ctx, d)
+}
+
 // Stopping reports whether [Relay.Shutdown] has been called. The handler
 // then answers every POST 503.
 func (r *Relay) Stopping() bool { return r.stopping.Load() }
@@ -465,9 +476,6 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return nil
 	}
 	key := recordKey(d)
-	if relayseal.IsRepeat(ctx) && !r.held.Has(key) {
-		return nil
-	}
 	hops, ok := incomingHops(d.Header)
 	if !ok || hops >= maxHops {
 		if !r.memory.Has(key) {
@@ -514,6 +522,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 	defer unlock()
 	if r.memory.Has(key) {
+		r.held.Remove(key)
+
 		return nil
 	}
 	if r.record != nil {
@@ -526,6 +536,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 			return &relayseal.Temporary{Err: fmt.Errorf("relay: record check: %w", err)}
 		}
 		if seen {
+			r.held.Remove(key)
+
 			return nil
 		}
 	}

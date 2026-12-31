@@ -152,6 +152,67 @@ func TestLoopStillEnds(t *testing.T) {
 	}
 }
 
+// An event that another relay with the same Record has passed on, or that this
+// one has, is no longer one to pass on: its repeats do not ask the Record.
+func TestEventPassedOnElsewhereIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		record := &fakeRecord{}
+		run := newHopsRun(t, Options{Record: record}, nil)
+		other := newHopsRun(t, Options{Record: record}, nil)
+		body := stmt("acc", "tx1", -100)
+		assert.Equal(t, http.StatusOK, run.send(run.h, body, "4"))
+		assert.Equal(t, http.StatusOK, other.send(other.h, body, ""))
+		assert.Equal(t, http.StatusOK, run.send(run.h, body, ""))
+		assert.Zero(t, run.r.held.Len())
+		asked := record.has
+		record.hasErr = errors.New("store down")
+		assert.Equal(t, http.StatusOK, run.send(run.h, body, ""))
+		assert.Equal(t, asked, record.has)
+		synctest.Wait()
+		assert.Zero(t, run.log.count())
+		assert.Equal(t, 1, other.log.count())
+	})
+	synctest.Test(t, func(t *testing.T) {
+		run := newHopsRun(t, Options{}, nil)
+		d := delivery(t, stmt("acc", "tx1", -100))
+		require.NoError(t, run.r.Forward(t.Context(), d))
+		run.r.held.Add(recordKey(d))
+		require.NoError(t, run.r.Forward(t.Context(), d))
+		assert.Zero(t, run.r.held.Len())
+	})
+}
+
+// ownForward is an application's type with a Forward of its own.
+type ownForward struct {
+	*Relay
+	calls int
+}
+
+func (o *ownForward) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
+	o.calls++
+
+	return o.Relay.Forward(ctx, d)
+}
+
+// Such a Forward is called for new events only, and an event it gave to the
+// relay is still passed on once when it comes again with a smaller counter.
+func TestOwnForwardIsCalledForNewEventsOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := newHopsRun(t, Options{}, nil)
+		own := &ownForward{Relay: run.r}
+		h := run.handler(func(o *webhook.Options) { o.Relay = own })
+		for n, counters := range [][]string{{"", "", "1"}, {"4", "4", "", ""}} {
+			for _, hops := range counters {
+				assert.Equal(t, http.StatusOK, run.send(h, stmt("acc", fmt.Sprint("tx", n), -100), hops))
+			}
+			assert.Equal(t, n+1, own.calls)
+		}
+		synctest.Wait()
+		assert.Equal(t, 2, run.log.count())
+		assert.EqualValues(t, 2, run.events.Load())
+	})
+}
+
 // An ordinary repeat is not passed on by a relay that has no memory of the
 // event, such as after a restart.
 func TestRepeatUnknownToTheRelayIsNotPassedOn(t *testing.T) {

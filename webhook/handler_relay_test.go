@@ -37,20 +37,22 @@ func (f *fakeRelay) Stopping() bool { return f.stopping.Load() }
 
 func (*fakeRelay) Sealed(relayseal.Seal) {}
 
-func (f *fakeRelay) Forward(ctx context.Context, d *RelayDelivery) error {
+func (f *fakeRelay) Forward(_ context.Context, d *RelayDelivery) error {
 	f.mu.Lock()
-	if relayseal.IsRepeat(ctx) {
-		defer f.mu.Unlock()
-		f.repeats++
-
-		return f.err
-	}
 	f.calls = append(f.calls, d)
 	f.order = append(f.order, "relay")
 	f.mu.Unlock()
 	if f.onCall != nil {
 		f.onCall(d)
 	}
+
+	return f.err
+}
+
+func (f *fakeRelay) ForwardRepeat(context.Context, relayseal.Seal, *RelayDelivery) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.repeats++
 
 	return f.err
 }

@@ -8,23 +8,7 @@
 // BodyChecker is what webhook.NewHandler asks of a relay that keeps events.
 //
 // Temporary marks an error of Relay.Forward that the handler answers 503.
-//
-// Repeat marks a call of Relay.Forward for an event the handler has processed.
 package relayseal
-
-import "context"
-
-type repeatKey struct{}
-
-// Repeat returns ctx for a call of Forward with an event that the handler has
-// processed before. The relay passes on only one that it did not pass on then
-// because of its counter of relays, and drops any other.
-func Repeat(ctx context.Context) context.Context {
-	return context.WithValue(ctx, repeatKey{}, true)
-}
-
-// IsRepeat reports whether ctx is of Repeat.
-func IsRepeat(ctx context.Context) bool { return ctx.Value(repeatKey{}) != nil }
 
 // Seal is the parameter of webhook.Relay's Sealed method.
 type Seal struct{}

@@ -431,8 +431,11 @@ type Options struct {
 //   - POST checks the form of X-Sign first, then reads the body: a missing
 //     X-Sign, or one that is not base64, or neither 64 bytes nor DER, → 401,
 //     whatever the body is. An answer given before the body is read closes
-//     the connection. A body without a Content-Length is waited for up to
-//     1 s, to tell an empty POST from another one.
+//     the connection. For a body without a Content-Length it
+//     waits first, to tell an empty POST from another one: up to 1 s, or
+//     less under a shorter [Options.BodyTimeout] or server ReadTimeout.
+//     Behind a ResponseWriter without SetReadDeadline and Unwrap only the
+//     server's ReadTimeout limits this wait.
 //   - Then it loads the bank key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
 //     payload and runs OnEvent. Bad signature → 401;
@@ -910,7 +913,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 	case d.unparsed != nil && !(d.repeated && repeatedAccount(body)) && h.otherAccountUnparsed(body):
 		// As for a whole event of another account: relayed by the relay's
 		// own rule, without the deduper, so it is not recorded as handled.
-		if !h.relay(w, r, d.event, body, arrived) {
+		if !h.relay(w, r, d.event, body, arrived, false) {
 			return
 		}
 		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, d.unparsed.Reason))
@@ -966,7 +969,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 	case h.otherAccount(d.event):
 		// Accounts limits what OnEvent gets, not what the relay passes
 		// on: that has its own rule.
-		if !h.relay(w, r, d.event, body, arrived) {
+		if !h.relay(w, r, d.event, body, arrived, false) {
 			return
 		}
 		if h.opts.OnOtherAccount != nil {
@@ -1060,7 +1063,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 		dedup = nil
 	}
 	if dedup == nil {
-		if !h.relay(w, r, event, body, arrived) {
+		if !h.relay(w, r, event, body, arrived, false) {
 			return
 		}
 		ctx, cancel := h.eventContext(r)
@@ -1115,7 +1118,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 	// After the claim, so a delivery already processed is not passed on;
 	// a failure releases the claim (above), so the bank's redelivery is
 	// processed.
-	if !h.relay(w, r, event, body, arrived) {
+	if !h.relay(w, r, event, body, arrived, false) {
 		return
 	}
 	// Made here, so the function has all of EventTimeout.
@@ -1149,10 +1152,10 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 }
 
 // repeated answers a delivery whose event was processed before. The relay
-// still gets it: it may not have passed the event on then, because of its
-// counter of relays, and does so when this delivery has a smaller one.
+// is told of it: an event it did not pass on because of the counter is passed
+// on, once, when it comes again with a smaller one.
 func (h *Handler) repeated(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
-	if h.relay(w, r.WithContext(relayseal.Repeat(r.Context())), event, body, arrived) {
+	if h.relay(w, r, event, body, arrived, true) {
 		w.WriteHeader(http.StatusOK)
 	}
 }
