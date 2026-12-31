@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -416,4 +417,85 @@ func TestUnmarshal_errorOfALongValue(t *testing.T) {
 	err := jsonfield.Unmarshal([]byte(`{"Text":"s3cret `+strings.Repeat("x", 100_000)+`"}`), &out)
 	require.ErrorContains(t, err, `field "Text"`)
 	assert.NotContains(t, err.Error(), "s3cret")
+}
+
+// sums is a type that decodes itself through another one, which has a field
+// more, and whose own error quotes a field beside the one at fault.
+type sums struct {
+	Name string           `json:"name"`
+	Sum  int              `json:"sum"`
+	By   map[string]item  `json:"by"`
+	Rows []map[string]int `json:"rows"`
+	Deep *sums            `json:"deep"`
+}
+
+func (s *sums) UnmarshalJSON(data []byte) error {
+	type plain sums
+	in := struct {
+		*plain
+		Extra struct {
+			Sum int `json:"sum"`
+		} `json:"extra"`
+	}{plain: (*plain)(s)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if s.Sum < 0 {
+		return fmt.Errorf("the sum of %s is negative", s.Name)
+	}
+
+	return nil
+}
+
+// Inside of a type that decodes itself the names come from the answer: only
+// those that the type has are shown, as the type spells them.
+func TestUnmarshal_namesOfTheModel(t *testing.T) {
+	const secret = "48150000999"
+	for in, want := range map[string]string{
+		`{"SUM":"` + secret + `"}`:                             `field "sum" is not a whole number`,
+		`{"by":{"` + secret + `":{"sum":"` + secret + `"}}}`:   `a value inside field "by" has another type`,
+		`{"rows":[{},{"` + secret + `":"` + secret + `"}]}`:    `a value inside field "rows[1]" has another type`,
+		`{"extra":{"sum":"` + secret + `"}}`:                   `a value has another type`,
+		`{"deep":{"deep":{"Extra":{"sum":"` + secret + `"}}}}`: `a value inside field "deep.deep" has another type`,
+		`{"by":{"` + secret + `":{"at":"` + secret + `"}}}`:    `a value inside field "by" is not a date`,
+		`{"name":"` + secret + `","sum":-7}`:                   `field "sum": the sum of *** is negative`,
+		`{"":{"":"` + secret + `"},"extra":{"sum":""}}`:        `a value has another type`,
+	} {
+		err := jsonfield.Unmarshal([]byte(in), new(sums))
+		require.EqualError(t, err, want, in)
+		if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+			assert.NotContains(t, te.Field, secret)
+		}
+	}
+}
+
+// Every error has the mark that laravelmonobank looks for, with its own text.
+func TestErrorsOfAnswersAreMarked(t *testing.T) {
+	for _, in := range []string{
+		`<html>`, `{"rate":"x"}`, `{"phone":"x"}`, `{"items":[{"at":"x"}]}`, `{"rate":"x","rate":1}`, `[]`, `{"strict":[]}`, `{"rate":1`,
+	} {
+		err := jsonfield.Unmarshal([]byte(in), new(answer))
+		var marked interface{ UnusableAnswer() }
+		assert.ErrorAs(t, fmt.Errorf("decode: %w", err), &marked, in)
+	}
+	cut := jsonfield.NotJSON(io.ErrUnexpectedEOF)
+	var marked interface{ UnusableAnswer() }
+	require.ErrorAs(t, cut, &marked)
+	require.ErrorIs(t, cut, io.ErrUnexpectedEOF)
+	require.EqualError(t, cut, io.ErrUnexpectedEOF.Error())
+
+	// A mistake in the call is not the answer's.
+	err := jsonfield.Unmarshal([]byte(`{}`), nil)
+	require.Error(t, err)
+	assert.NotErrorAs(t, err, &marked)
+}
+
+// A field hides one of the same name in an embedded struct.
+func TestUnmarshal_hiddenField(t *testing.T) {
+	var out struct {
+		item
+		Sum string `json:"sum"`
+	}
+	err := jsonfield.Unmarshal([]byte(`{"sum":"s3cret","name":5}`), &out)
+	require.EqualError(t, err, `field "name" is not text`)
 }

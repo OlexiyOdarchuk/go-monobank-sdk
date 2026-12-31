@@ -2651,6 +2651,9 @@
 
 ### Fixed
 
+- **Помилка декодування називає поле так, як воно зветься в моделі SDK, і нічого не цитує з
+  відповіді (#671),** також для типів, що читають себе самі. Де ключа відповіді в моделі немає, шлях
+  закінчується на останньому відомому полі: `a value inside field "…" has another type`.
 - **`webhook.Options`, `webhook.Handler`, `corporate.BankRequestOptions` і
   `corporate.BankRequestHandler` у `fmt` та `slog` показують кількість рахунків, а не їхні ID
   (#671),** як `relay.Options`.

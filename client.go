@@ -1305,7 +1305,7 @@ func (p *progress) decoded(v any, body []byte, err error) {
 // that do not hold the one JSON value the call was made for.
 var (
 	errNullAnswer    = fmt.Errorf("%w: the answer is null", ErrEmptyResponse)
-	errDataAfterJSON = errors.New("data after the JSON value")
+	errDataAfterJSON = jsonfield.Unusable(errors.New("data after the JSON value"))
 )
 
 // defaultMaxResponseSize is the limit of [WithMaxResponseSize] when the
