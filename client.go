@@ -528,12 +528,12 @@ func (c Client) StatementPacing() time.Duration {
 // map, an interface, a type with an UnmarshalJSON of its own, a *[]byte or a
 // Writer. Of these, and of an expected status that is not a 2xx, it is an
 // error only with nothing else beside it: an errText, a trace id and keys
-// with no value but empty ones at any depth do not count. With v == nil it is
-// one also if the answer to a read breaks off after it came whole. The
-// methods of the sub-packages take any errCode for an error, except where it
-// is data, as in acquiring's invoice. A Writer is checked if it has Bytes()
-// []byte, and what the call wrote is then taken back with Len() int and
-// Truncate(int); [bytes.Buffer] has all three.
+// with no value but empty ones at any depth do not count. An errCode of 0 is
+// a code too. With v == nil it is one also if the answer to a read breaks off
+// after it came whole. The methods of the sub-packages take any errCode for
+// an error, except where it is data, as in acquiring's invoice. A Writer is
+// checked if it has Bytes() []byte, and what the call wrote is then taken
+// back with Len() int and Truncate(int); [bytes.Buffer] has all three.
 //
 // Accept is application/json unless req has one of its own.
 //
@@ -1280,7 +1280,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		err := jsonfield.Unmarshal(value, v)
 		p.decoded(v, value, err)
 		if err != nil {
-			return &answerError{doing: doing, cause: err}
+			return &answerError{doing: doing, cause: errcode.In(value, err)}
 		}
 
 		return nil

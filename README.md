@@ -1522,6 +1522,7 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
     }
     if e, ok := acquiring.AsAPIError(err); ok { log.Println(e.Code, e.Text) }
 }
+// Для запису спершу дивіться на StatusCode: після 200 з кодом TMR операція могла виконатися.
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
 // Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.

@@ -733,7 +733,9 @@
   відповіді й кодом (`acquiring.Code` теж його дає, а `monobank.ErrEmptyResponse` у ній уже немає), в
   `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
   запису результат після такої відповіді лишається невідомим. Порожній чи `null` `errCode` — не
-  помилка.
+  помилка, а `0` — це код. Перевірка токена рахунку в relay діє за тим самим правилом.
+  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з `errCode` поруч
+  — ще й `*monobank.APIError`.
   - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
     `acquiring`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
     `errText`, номер трасування, `null`, порожній рядок, а також список чи обʼєкт, де немає нічого

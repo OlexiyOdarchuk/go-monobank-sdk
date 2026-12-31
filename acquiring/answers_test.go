@@ -925,3 +925,18 @@ func TestPaymentAnswers_errCode(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(out), "errCode")
 }
+
+// The status of a refund is not lost beside an errCode; without a status and a
+// tranId there is no result.
+func TestPOSTransactionCancel_besideAnErrCode(t *testing.T) {
+	for body, want := range map[string]*acquiring.POSTransactionCancelResponse{
+		`{"errCode":"Q7","status":"processing"}`: {Status: "processing"},
+		`{"errCode":"Q7","tranId":"T"}`:          {TranID: "T"},
+		`{"errCode":"Q7","status":" "}`:          nil,
+		`{"errCode":"Q7"}`:                       nil,
+	} {
+		out, err := answering(body).POSTransactionCancelWithResponse(t.Context(), &acquiring.POSTransactionCancelRequest{RRN: "r", Amount: 100})
+		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
+		assert.Equal(t, want, out, body)
+	}
+}

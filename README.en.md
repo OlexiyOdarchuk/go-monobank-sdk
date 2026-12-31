@@ -1559,6 +1559,7 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
     }
     if e, ok := acquiring.AsAPIError(err); ok { log.Println(e.Code, e.Text) }
 }
+// For a write look at StatusCode first: after a 200 with the code TMR it may have been done.
 
 // 5. Subscription lifecycle classifier that drives grace logic.
 // Keep access during grace only for subscribers who have paid at least once.

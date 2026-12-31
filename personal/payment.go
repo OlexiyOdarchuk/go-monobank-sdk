@@ -609,6 +609,9 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // cancel, read [Client.PaymentStatus]. For a missing field the error wraps
 // [monobank.ErrEmptyResponse], and the [PaymentStatus] beside it holds what
 // could be read.
+//
+// An answer with an errCode is an error. If it has the paymentId too, the
+// result comes with the error: the payment may be cancelled.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	if strings.TrimSpace(paymentID) == "" {

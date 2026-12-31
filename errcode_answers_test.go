@@ -23,6 +23,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
@@ -217,6 +218,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 	corp, err := corporate.New(publicMaker{}, opts...)
 	require.NoError(t, err)
 	biz, own, shop := business.New("tok", opts...), personal.New("tok", opts...), acquiring.New("tok", opts...)
+	open := openbanking.New(opts...)
 	ctx := t.Context()
 	const (
 		uuid = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -292,6 +294,25 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 
 			return idOf(out, func() string { return out.PaymentID }), err
 		}},
+		"personal.CancelPayment": {`"paymentId":"%s"`, func() (string, error) {
+			out, err := own.CancelPayment(ctx, "p")
+
+			return idOf(out, func() string { return out.PaymentID }), err
+		}},
+		"openbanking.CreatePayment": {`"paymentId":"%s"`, func() (string, error) {
+			account := openbanking.PaymentAccountReference{IBAN: iban, Currency: "UAH"}
+			out, err := open.CreatePayment(ctx, openbanking.InstantCreditTransfers, &openbanking.CreatePaymentRequest{
+				InstructedAmount: openbanking.Amount{Currency: "UAH", Value: "1.00"}, CreditorAccount: account, DebtorAccount: account,
+				Creditor: openbanking.Creditor{Name: "a", CreditorID: "12345678", CreditorIDType: openbanking.CreditorUSRC},
+			}, openbanking.InitiationOptions{PSU: openbanking.PSU{IPAddress: "192.0.2.1"}})
+
+			return idOf(out, func() string { return out.PaymentID }), err
+		}},
+		"acquiring.POSTransactionCancelWithResponse": {`"tranId":"%s"`, func() (string, error) {
+			out, err := shop.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: "r", Amount: 100})
+
+			return idOf(out, func() string { return out.TranID }), err
+		}},
 		"acquiring.MonoPayKeyImport": {`"result":{"keyId":"%s"}`, func() (string, error) {
 			return shop.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "a"})
 		}},
@@ -307,11 +328,13 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 		}},
 	}
 	for name, tc := range calls {
+		created := name == "installment.CreateOrder" || name == "installment.CreateQRCartWithResponse" || name == "openbanking.CreatePayment"
+		status := http.StatusOK
+		if created {
+			status = http.StatusCreated
+		}
 		ask := func(body string, cut bool) (string, error) {
-			bank.sent, bank.list = 0, []reply{{http.StatusOK, body, cut}}
-			if name == "installment.CreateOrder" || name == "installment.CreateQRCartWithResponse" {
-				bank.list[0].status = http.StatusCreated
-			}
+			bank.sent, bank.list = 0, []reply{{status, body, cut}}
 			id, err := tc.call()
 			assert.Equal(t, 1, bank.sent, name)
 			require.Error(t, err, "%s: %s", name, body)
@@ -322,7 +345,11 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 		with := func(id string) string { return strings.Replace(tc.answer, "%s", id, 1) }
 		id, err := ask(`{"errCode":"Q7",`+with("made-1")+`}`, false)
 		assert.Equal(t, "made-1", id, name)
-		again, _ := ask(`{"errCode":"Q7",`+with("made-1")+`,"state":5,"status":5,"message":5,"deeplink":5,"pageUrl":5}`, false)
+		beside := `,"state":5,"status":5,"message":5,"deeplink":5,"pageUrl":5}`
+		if name == "personal.CancelPayment" { // its status is read with the rest or not at all
+			beside = `,"payment":5}`
+		}
+		again, _ := ask(`{"errCode":"Q7",`+with("made-1")+beside, false)
 		assert.Equal(t, "made-1", again, "%s: another field cannot be read", name)
 		assert.Contains(t, err.Error(), "Q7", name)
 		var logged strings.Builder
@@ -336,7 +363,15 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 
 		for _, none := range []string{`{"errCode":"Q7"}`, `{"errCode":"Q7",` + with(" ") + `}`, `{"errCode":"Q7","other":1}`} {
 			id, _ = ask(none, false)
-			assert.Equal(t, "", id, "%s: %s", name, none)
+			assert.Equal(t, "", strings.TrimSpace(id), "%s: %s", name, none)
+		}
+		status = http.StatusAccepted // no method expects it
+		for _, body := range []string{`{` + with("made-1") + `}`, `{"errCode":"Q7",` + with("made-1") + `}`} {
+			id, _ = ask(body, false)
+			assert.Equal(t, "", id, "%s: 202 %s", name, body)
+		}
+		if status = http.StatusOK; created {
+			status = http.StatusCreated
 		}
 		if strings.HasPrefix(name, "installment.") { // without an errCode there is no result
 			id, _ = ask(`{`+with("made-1")+`,"order_id":5,"id":5}`, false)

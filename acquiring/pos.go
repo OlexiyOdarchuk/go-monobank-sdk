@@ -109,7 +109,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // when it was not received.
 //
 // A 200 with no body at all is a success with an empty response. An answer
-// without a status gives an error that says the refund may have been done.
+// without a status, or with an errCode, gives an error that says the refund may
+// have been done, together with what could be read.
 //
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns
@@ -176,7 +177,7 @@ func (c *Client) posTransactionCancel(
 		o.asText("tranId")
 		out, _ := decode[POSTransactionCancelResponse](o)
 		err = noteRefusal(err, operation(in.RRN))
-		if out.Status == "" {
+		if blankID(string(out.Status)) && blankID(out.TranID) {
 			return nil, err
 		}
 

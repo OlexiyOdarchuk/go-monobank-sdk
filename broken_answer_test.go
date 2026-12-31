@@ -454,6 +454,10 @@ func TestDo_errCodeBesideData(t *testing.T) {
 	type base struct {
 		Code string `json:"errcode"`
 	}
+	type (
+		one   struct{ ErrCode string }
+		other struct{ ErrCode string }
+	)
 	bank := answerOf(200, http.Header{}, `{"id":"a","errCode":"X"}`)
 	do := func(out any) error {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
@@ -462,7 +466,13 @@ func TestDo_errCodeBesideData(t *testing.T) {
 		return bank.Do(req, out)
 	}
 	var into *row
-	for _, out := range []any{new(row), &into, new(struct{ Note string }), &struct {
+	var held, holds any = new(row), new(base)
+	for _, out := range []any{new(row), &into, &held, new(struct {
+		base `json:"inner"`
+	}), new(struct { // two for one name: encoding/json takes none
+		one
+		other
+	}), new(struct{ Note string }), &struct {
 		ErrCode string `json:"-"`
 	}{}, &struct{ errCode string }{}} { //nolint:unused // it is not decoded into
 		var answer *APIError
@@ -470,13 +480,39 @@ func TestDo_errCodeBesideData(t *testing.T) {
 		assert.Equal(t, "X", answer.ErrorCode)
 	}
 	for _, out := range []any{
-		new(struct{ ErrCode string }), new(struct {
+		&holds, new(*base), new(struct {
+			*Shows
+		}), new(struct{ ErrCode string }), new(struct {
 			row
 			base
 		}), new(map[string]any), new(any), new(json.RawMessage), new([]byte), new(bytes.Buffer), new(ownDecoder),
 	} {
 		require.NoError(t, do(out), "%T", out)
 	}
+}
+
+// Shows is embedded by its pointer, which encoding/json sets only for an
+// exported type.
+type Shows struct{ ErrCode string }
+
+// A model that shows the code still gets it named when another field cannot be
+// read. A code of 0 is a code.
+func TestDo_errCodeNamedByADecodeError(t *testing.T) {
+	do := func(body string, out any) error {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+		require.NoError(t, err)
+
+		return answerOf(200, http.Header{}, body).Do(req, out)
+	}
+	err := do(`{"errCode":"Q7","A":"bad"}`, &struct {
+		ErrCode string
+		A       int
+	}{})
+	require.ErrorContains(t, err, ", but errCode Q7")
+
+	var answer *APIError
+	require.ErrorAs(t, do(`{"errCode":0,"id":"a"}`, &struct{ ID string }{}), &answer)
+	assert.Equal(t, "0", answer.ErrorCode)
 }
 
 // What an expected error status says is for the caller to read.

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -75,34 +76,67 @@ func Refusal(body []byte, strict bool) string {
 // Shown reports whether v, which a JSON object is decoded into, can show its
 // errCode to the caller.
 func Shown(v any) bool {
-	t := reflect.TypeOf(v)
-	for t != nil {
-		if t.Implements(reflect.TypeFor[json.Unmarshaler]()) {
+	// encoding/json goes on through the pointers like this; the end is for a
+	// pointer to itself.
+	at := reflect.ValueOf(v)
+	for range 100 {
+		if !at.IsValid() {
+			return false
+		}
+		if at.Type().Implements(reflect.TypeFor[json.Unmarshaler]()) {
 			return true
 		}
-		if t.Kind() != reflect.Pointer {
-			break
-		}
-		t = t.Elem()
-	}
-	if t == nil {
-		return false
-	}
-	if t.Kind() == reflect.Interface || t.Kind() == reflect.Map {
-		return true
-	}
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-	for _, f := range reflect.VisibleFields(t) {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "" {
-			name = f.Name
-		}
-		if f.IsExported() && strings.EqualFold(name, "errCode") {
+		switch at.Kind() {
+		case reflect.Pointer:
+			if at.IsNil() {
+				at = reflect.New(at.Type().Elem())
+			}
+			at = at.Elem()
+		case reflect.Interface:
+			// It decodes into a pointer that is there already.
+			if at.Elem().Kind() != reflect.Pointer || at.Elem().IsNil() {
+				return true
+			}
+			at = at.Elem()
+		case reflect.Map:
 			return true
+		case reflect.Struct:
+			return hasCode(at.Type())
+		default:
+			return false
 		}
 	}
 
 	return false
 }
+
+// hasCode reports whether encoding/json finds a field for the errCode in the
+// struct t. It is asked itself, on a new value: which field of an embedded
+// struct counts is not a simple rule.
+func hasCode(t reflect.Type) bool {
+	dec := json.NewDecoder(strings.NewReader(`{"errCode":null}`))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(reflect.New(t).Interface())
+
+	return err == nil || !strings.Contains(err.Error(), "unknown field")
+}
+
+// In adds the errCode of body, if it has one, to the text of err, the error of
+// an answer that cannot be decoded: the code tells why.
+func In(body []byte, err error) error {
+	code := lenient.ErrCode(body)
+	if code == "" {
+		return err
+	}
+
+	return &named{err: err, code: banktext.Escape(banktext.Code(code))}
+}
+
+type named struct {
+	err  error
+	code string
+}
+
+func (e *named) Error() string { return e.err.Error() + ", but errCode " + e.code }
+
+func (e *named) Unwrap() error { return e.err }

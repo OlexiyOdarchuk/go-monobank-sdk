@@ -85,6 +85,9 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // After a lost response see "Unknown outcomes" in the package
 // documentation: with QrID a buyer may already be able to pay the lost
 // invoice.
+//
+// An answer with an errCode is an error. If it has the invoiceId or the pageUrl
+// too, the result comes with the error: something may have been created.
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

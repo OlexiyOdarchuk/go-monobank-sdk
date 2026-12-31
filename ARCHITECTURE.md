@@ -227,8 +227,9 @@ with `Strict`, and `Data` is for the four answers in which the code tells why a 
 error only with nothing else beside it, which `lenient.Refusal` finds out: `errText`, a trace id,
 `null`, a blank string, and a list or an object with nothing but these in it do not count. The same
 holds for a caller's own `Client.Do` into something that can show the code (`errcode.Shown`); into a
-model that cannot, any `errCode` is an error. An error status that the caller expects is the
-caller's to read. `jar` has a rule of its own: any non-empty `errCode` in a 200 is an error.
+model that cannot, any `errCode` is an error, and a decoding error of one that can names the code.
+An error status that the caller expects is the caller's to read. `jar` has a rule of its own: any
+non-empty `errCode` in a 200 is an error.
 
 A write that finds the id of what it made beside the `errCode` returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id

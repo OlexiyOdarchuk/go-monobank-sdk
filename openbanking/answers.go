@@ -31,7 +31,8 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 // [Client.StartConsentAuthorisation], [Client.CreatePayment],
 // [Client.StartPaymentAuthorisation] and [Client.RequestTestCertificate] when
 // the bank answered 201 and the answer cannot be used: a field the spec
-// requires is missing, or the body is not the JSON of the spec or broke off.
+// requires is missing, the body is not the JSON of the spec or broke off, or it
+// has an errCode, whatever stands beside that.
 // What the call creates may exist, so do not repeat the call.
 //
 // The method also returns its result, with the fields that could be read:
