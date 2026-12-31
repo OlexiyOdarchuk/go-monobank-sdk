@@ -80,8 +80,8 @@ func TestNew_ingressHostAndPortAsWritten(t *testing.T) {
 		"https://приклад.укр/s3cret":               ascii,
 		"http://приклад.укр/s3cret":                ascii,
 		"https://relay.bücher.example:8443/s3cret": ascii,
-		"https://e\u212aample.com/s3cret":          ascii, // k in lower case
-		"https://\u0130ngress.example/s3cret":      ascii, // i in lower case
+		"https://e\u212aample.com/s3cret":          ascii,
+		"https://\u0130ngress.example/s3cret":      ascii,
 		"https://[2606:4700:0:0::1111]/s3cret":     ipv6,
 		"https://[2606:4700::0:1111]/s3cret":       ipv6,
 		"http://[0:0:0:0:0:0:0:1]:8080/s3cret":     ipv6,

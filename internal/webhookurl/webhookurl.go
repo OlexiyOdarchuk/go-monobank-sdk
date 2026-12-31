@@ -147,7 +147,8 @@ func misreadHost(host string) string {
 	return ""
 }
 
-// rightToLeft are the scripts whose letters are written from right to left.
+// rightToLeft are the scripts whose letters are written from right to left,
+// those of Unicode 15 (Go 1.26). Later ones are not named.
 var rightToLeft = []*unicode.RangeTable{
 	unicode.Adlam, unicode.Arabic, unicode.Avestan, unicode.Chorasmian, unicode.Cypriot,
 	unicode.Elymaic, unicode.Hanifi_Rohingya, unicode.Hatran, unicode.Hebrew,

@@ -246,7 +246,8 @@ func checkIngressURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("%w: it cannot be parsed", invalid) // the error of url.Parse quotes raw
+		// Check has parsed it. The error of url.Parse quotes raw.
+		return fmt.Errorf("%w: it cannot be parsed", invalid)
 	}
 
 	if _, err := portAsWritten(u, invalid); err != nil {
