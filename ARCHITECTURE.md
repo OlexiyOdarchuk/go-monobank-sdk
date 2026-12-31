@@ -1460,7 +1460,9 @@ the lock, so the state file is not written after it returns.
 
 One relay at a time has a state file (`statelock.go`). `New`, once the options are checked and
 before it reads anything, locks `<StateFile>.lock` (`flock`, or `LockFileEx` on Windows): the
-state file itself is replaced at each save and cannot carry the lock. The path is not cleaned,
+state file itself is replaced at each save and cannot carry the lock. A relative path is made
+absolute before that, once, so a program that changes its working directory later still saves to
+the file it has locked. The path is not cleaned,
 so the system finds the directory as it does for the rename of a save. The attempts do not block and
 are 100 ms apart, on the goroutine that called `New`, so nothing is left behind after the 30 s
 (the same in monobank-rs). `Shutdown` gives the lock up while it holds the change lock, after the

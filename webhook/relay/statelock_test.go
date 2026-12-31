@@ -47,6 +47,11 @@ func requireInUse(t *testing.T, path string) {
 	start := time.Now()
 	_, err := stateRelay(t, path, nil)
 	require.ErrorIs(t, err, ErrStateFileInUse)
+	if !filepath.IsAbs(path) {
+		dir, err := os.Getwd()
+		require.NoError(t, err)
+		path = dir + string(filepath.Separator) + path
+	}
 	assert.Contains(t, err.Error(), strconv.Quote(path+".lock"))
 	assert.Equal(t, 30*time.Second, time.Since(start))
 }
@@ -408,6 +413,54 @@ func TestOneLockForEverySpellingOfThePath(t *testing.T) {
 	for _, path := range spellings {
 		synctest.Test(t, func(t *testing.T) { requireInUse(t, path) })
 	}
+}
+
+// A relative path means the directory New was called in, also when the
+// program changes it later: the saves, their temporary files and the lock
+// stay at one file.
+func TestRelativeStateFileStaysWhereItWas(t *testing.T) {
+	skipWithoutLocks(t)
+	first, later := t.TempDir(), t.TempDir()
+	t.Chdir(first)
+	r, err := stateRelay(t, "relay.json", nil)
+	require.NoError(t, err)
+	t.Chdir(later)
+	_, err = r.IssueKey(t.Context(), KeyRequest{Name: "after the change"})
+	require.NoError(t, err)
+	entries, err := os.ReadDir(later)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	path := filepath.Join(first, "relay.json")
+	synctest.Test(t, func(t *testing.T) { requireInUse(t, path) })
+	require.NoError(t, r.Shutdown(t.Context()))
+	next, err := stateRelay(t, path, nil)
+	require.NoError(t, err)
+	defer crash(next)
+	assert.Equal(t, []string{"after the change"}, keyNames(t, next))
+}
+
+func TestRelativeStateFileWithoutAWorkingDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the working directory cannot be removed")
+	}
+	gone, dir := filepath.Join(t.TempDir(), "gone"), t.TempDir()
+	require.NoError(t, os.Mkdir(gone, 0o700))
+	t.Chdir(gone)
+	require.NoError(t, os.Remove(gone))
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("the system still names the removed directory")
+	}
+	var errs []error
+	_, err := stateRelay(t, "relay.json", &errs)
+	require.ErrorIs(t, err, errState)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.Contains(t, err.Error(), "working directory")
+	assert.Empty(t, errs, "it is no missing lock")
+
+	r, err := stateRelay(t, filepath.Join(dir, "relay.json"), nil)
+	require.NoError(t, err, "an absolute path does not need it")
+	crash(r)
 }
 
 func TestWithoutStateFileNothingIsLocked(t *testing.T) {

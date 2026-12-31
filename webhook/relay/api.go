@@ -97,7 +97,8 @@ type APIOptions struct {
 	// URLs. [New] reads it, makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
-	// path is replaced by a regular file.
+	// path is replaced by a regular file. A relative path is made absolute
+	// once, in [New], which fails if the working directory is unknown.
 	//
 	// One relay at a time has the file: [New] locks the file with the same
 	// name and ".lock" beside it, waits up to 30 s for another process or
