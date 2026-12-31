@@ -1008,11 +1008,14 @@ func FuzzClientCall(f *testing.F) {
 	f.Add(uint8(3), uint16(http.StatusOK), `{"list":[{"invoiceId":"IvanPetrenko","status":"x","amount":1,"ccy":"IvanPetrenko"}]}`)
 	f.Add(uint8(3), uint16(http.StatusOK), `{"list":[{"invoiceId":"a","status":"x","amount":1,"ccy":1,"cancelList":[null]},5]}`)
 	f.Add(uint8(0), uint16(http.StatusOK), `{"clientId":7,"x":"IvanPetrenko"}`)
+	// Two unknown values and a field that is left out give a report each.
+	odd := strings.Replace(enumValue.ReplaceAllString(clientInfoJSON, "newKind"), `"iban":"SECRET"`, `"iban":[7]`, 1)
+	f.Add(uint8(0), uint16(http.StatusOK), odd)
 
 	vocab, words := undoc.SharedVocab(), undoc.Vocabulary()
 	f.Fuzz(func(t *testing.T, call uint8, status uint16, body string) {
 		reports := capture(t)
-		status = 200 + status%400
+		status = 200 + (status-200)%400 // 200 to 599 stay
 		do := func(reporting bool) (any, string) {
 			installed := undocopt.Of
 			defer func() { undocopt.Of = installed }()
@@ -1042,14 +1045,14 @@ func FuzzClientCall(f *testing.F) {
 		if !reflect.DeepEqual(got, want) || gotErr != wantErr {
 			t.Fatalf("with reports %v, %s; without %v, %s", got, gotErr, want, wantErr)
 		}
-		news := 0
+		// Four unknown values, four fields that were left out, and four new ones.
+		kinds := map[undoc.Kind]int{}
 		for _, r := range *reports {
-			if r.Kind() == undoc.NewField {
-				news++
-			}
+			kinds[r.Kind()]++
 		}
-		if len(*reports)-news > 1 || news > 4 || news > 0 && gotErr != "<nil>" {
-			t.Fatalf("%d reports, %d of new fields, %s", len(*reports), news, gotErr)
+		news, unknown := kinds[undoc.NewField], kinds[undoc.UnknownValue]
+		if len(*reports)-news-unknown > 1 || unknown > 8 || news > 4 || news > 0 && gotErr != "<nil>" {
+			t.Fatalf("%v, %s", kinds, gotErr)
 		}
 		for _, r := range *reports {
 			var parts map[string]json.RawMessage
