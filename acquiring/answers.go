@@ -700,7 +700,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
-		_, lost := decodeWrite(o, out)
+		_, lost := decodeInvoiceOr(refusedBody(err), o, out)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
 		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) &&
 			(o == nil || !errcode.DataBeside(req.Context(), refusedBody(err))) {
@@ -719,7 +719,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 
 		return nil, mayBeDone(id, err)
 	}
-	bad, lost := decodeWrite(o, out)
+	bad, lost := decodeInvoiceOr(a.body, o, out)
 	if err == nil {
 		err = asked.check(a.body, o)
 	}
@@ -729,18 +729,19 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
 		err = more.check()
 	}
-	if err == nil {
-		err = lost
+	if err == nil || lost != nil && err.Error() != lost.Error() {
+		err = both(err, lost)
 	}
 	report(a, out, err)
 
 	return out, mayBeDone(id, err)
 }
 
-// decodeWrite is [decode] into out, the answer to a write. The refunds of an
-// invoice are read one by one, as [readInvoice] does: by them a merchant decides
-// whether to refund again, so lost is the error of those that cannot be used.
-func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
+// decodeInvoiceOr is [decode] of o, the fields of body, into out. The refunds of
+// an invoice are read one by one: by them a merchant decides whether to refund
+// again, so lost is the error of those that cannot be used. It goes beside any
+// other error, or CancelList would look complete.
+func decodeInvoiceOr[T any](body []byte, o object, out *T) (bad map[string]error, lost error) {
 	inv, ok := any(out).(*InvoiceStatusResponse)
 	if !ok {
 		*out, bad = decode[T](o)
@@ -751,6 +752,9 @@ func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
 	o.drop(fieldCancelList)
 	*inv, bad = decode[InvoiceStatusResponse](o)
 	inv.CancelList = refunds
+	if _, twice := fieldsUpTo(body, 0); twice[foldedName(fieldCancelList)] {
+		lost = undecodable(lenient.RepeatedError(fieldCancelList))
+	}
 
 	return bad, lost
 }
@@ -873,15 +877,11 @@ func lostRows(name, idName string, lost []rowerr.Lost) error {
 // has no [monobank.RowError]: by this list a merchant decides whether to refund
 // again.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
-	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
-	o.drop(fieldCancelList)
-	out, bad := decode[InvoiceStatusResponse](o)
-	out.CancelList = refunds
-	if err := o.need(bad, fieldInvoiceID, fieldStatus, fieldAmount, fieldCurrency); err != nil {
-		return &out, err
-	}
+	out := new(InvoiceStatusResponse)
+	bad, lost := decodeInvoiceOr(nil, o, out) // a repeated field does not get here
+	lost = both(unreadable(bad, "finalAmount"), lost)
 
-	return &out, both(unreadable(bad, "finalAmount"), refundsErr)
+	return out, both(o.need(bad, fieldInvoiceID, fieldStatus, fieldAmount, fieldCurrency), lost)
 }
 
 // both returns one error of a and b, either of which may be nil.

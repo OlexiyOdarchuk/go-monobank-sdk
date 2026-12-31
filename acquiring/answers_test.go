@@ -700,6 +700,7 @@ func TestPollInvoice_tooManyRequestsWithoutAnInvoice(t *testing.T) {
 		`{"errCode":"TMR","message":"m"}`,
 		`{"errCode":"TMR","status":"failure"}`,
 		`{"errCode":"TMR","failureReason":"r"}`,
+		`{"errCode":"TMR","status":"processing","cancelList":[5]}`,
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			cli, sent := countedPages(t, body, body, `{"invoiceId":"a","status":"success","amount":1,"ccy":980}`)
@@ -1110,6 +1111,9 @@ func TestInvoiceStatus_stateBesideARefusal(t *testing.T) {
 		got, err := answering(body).InvoiceStatus(t.Context(), "a")
 		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
 		assert.Equal(t, want, got, body)
+		if want != nil && want.Status == "" {
+			want = nil // a poll gives a state only with a status
+		}
 		polled, err := answering(body).PollInvoice(t.Context(), "a", acquiring.PollOptions{})
 		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
 		assert.Equal(t, want, polled, body)

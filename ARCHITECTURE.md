@@ -559,7 +559,7 @@ one.
 
   `SyncPayment` reads the refunds one by one, as `InvoiceStatus` does: one that cannot be used is an error
   beside the result, which has the others, because a merchant counts them before the next refund
-  (decision of 2026-12-31, as in monobank-rs).
+  (decision of 2026-12-31, as in monobank-rs). It goes beside another error of the answer too.
 
   The calls read the optional ones so (`lenient.Into`, `withoutOddCurrency` in `acquiring`); the
   `UnmarshalJSON` of the models refuses them, because webhooks decode with it. `undocopt.Answer.Currencies`

@@ -165,7 +165,9 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	out, err := fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice, fieldCancelList)
 	// Without the ID an errCode is a refusal. The state beside it is not lost.
 	if o := beside(err); o != nil && blankID(o.text(fieldInvoiceID)) && errcode.DataBeside(req.Context(), refusedBody(err)) {
-		out, _ = readInvoice(o)
+		out = new(InvoiceStatusResponse)
+		_, lost := decodeInvoiceOr(refusedBody(err), o, out)
+		err = both(err, lost)
 	}
 
 	return out, err

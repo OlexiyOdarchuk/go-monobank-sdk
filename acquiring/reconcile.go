@@ -203,6 +203,10 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool) {
 	var apiErr *monobank.APIError
 	if errors.As(err, &apiErr) {
+		// The error of a lost refund may stand beside the bank's answer.
+		if joined, ok := errors.AsType[*answerError](err); ok {
+			err = joined.causes[0]
+		}
 		// An error with another cause beside the bank's answer is of a retry
 		// that the client gave up, because its limiter failed for example.
 		temporary := onlyCause(err, apiErr) &&

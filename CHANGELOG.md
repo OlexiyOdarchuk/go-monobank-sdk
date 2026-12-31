@@ -777,7 +777,8 @@
     `"amount":"x"` або `ccy` текстом поза 1–999), тепер дає помилку поруч із результатом, як в `InvoiceStatus`:
     вона називає номер запису й поле, а решта повернень на місці. Раніше весь `CancelList` зникав без помилки.
     `monobank.MayHaveBeenDone` для неї `true`: перш ніж платити чи повертати кошти ще раз, прочитайте
-    `InvoiceID`, `Status` і `CancelList` результату (#707);
+    `InvoiceID`, `Status` і `CancelList` результату (#707). Те саме, якщо в цій відповіді чи в `InvoiceStatus`
+    є ще одна помилка (немає `status`, відмова банку): вона більше не ховає втрачене повернення (#711);
   - вебхуки (`webhook`, `acquiring`, `business`): подія йде в `OnUnparsed`, а не в `OnEvent` чи
     `OnPayment`; `webhook.Parse` і `acquiring.ParseWebhook` повертають помилку. Подія `webhook` з кодом 0 —
     теж `OnUnparsed`, як і без коду.
