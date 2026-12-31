@@ -2,6 +2,7 @@ package acquiring_test
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -102,19 +103,23 @@ func TestReconcileStatement_severalRowsOfOneInvoice(t *testing.T) {
 		rows  []acquiring.StatementInvoice
 		clean bool
 	}{
-		"failed, then paid":                  {[]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, true},
-		"the older row first":                {[]acquiring.StatementInvoice{row(failure, nine, 100), row(success, ten, 100)}, true},
-		"a failed attempt takes no money":    {[]acquiring.StatementInvoice{row(failure, ten, 100), row(success, nine, 100)}, true},
-		"held, then captured":                {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, nine, 200)}, true},
-		"held in the later row":              {[]acquiring.StatementInvoice{row(hold, ten, 100), row(success, nine, 100)}, false},
-		"zones are compared as moments":      {[]acquiring.StatementInvoice{row(hold, halfPast, 100), row(success, ten, 100)}, true},
-		"no dates: the statement's order":    {[]acquiring.StatementInvoice{row(success, "", 100), row(hold, "", 100)}, true},
-		"no dates, the other way":            {[]acquiring.StatementInvoice{row(hold, "", 100), row(success, "", 100)}, false},
-		"one date unreadable":                {[]acquiring.StatementInvoice{row(success, "yesterday", 100), row(hold, ten, 100)}, true},
-		"same moment: the statement's order": {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, ten, 100)}, true},
-		"only failures":                      {[]acquiring.StatementInvoice{row(failure, ten, 100), row(failure, nine, 100)}, false},
-		"the same row twice":                 {[]acquiring.StatementInvoice{row(success, ten, 100), row(success, ten, 100)}, true},
-		"the paid amount differs":            {[]acquiring.StatementInvoice{row(success, ten, 90), row(failure, nine, 100)}, false},
+		"failed, then paid":               {[]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, true},
+		"the older row first":             {[]acquiring.StatementInvoice{row(failure, nine, 100), row(success, ten, 100)}, true},
+		"a failed attempt takes no money": {[]acquiring.StatementInvoice{row(failure, ten, 100), row(success, nine, 100)}, true},
+		"held, then captured":             {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, nine, 200)}, true},
+		"held in the later row":           {[]acquiring.StatementInvoice{row(hold, ten, 100), row(success, nine, 100)}, false},
+		"zones are compared as moments":   {[]acquiring.StatementInvoice{row(hold, halfPast, 100), row(success, ten, 100)}, true},
+		"held, no dates":                  {[]acquiring.StatementInvoice{row(success, "", 100), row(hold, "", 100)}, false},
+		"held, no dates, the other way":   {[]acquiring.StatementInvoice{row(hold, "", 100), row(success, "", 100)}, false},
+		"the paid date unreadable":        {[]acquiring.StatementInvoice{row(success, "yesterday", 100), row(hold, ten, 100)}, false},
+		"the held date unreadable":        {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, "yesterday", 100)}, false},
+		"held in year 1":                  {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, "0001-01-01T00:00:00Z", 100)}, false},
+		"held at the same moment":         {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, ten, 100)}, false},
+		"held a second before":            {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, "2026-06-01T09:59:59Z", 100)}, true},
+		"failed, no dates":                {[]acquiring.StatementInvoice{row(failure, "", 100), row(success, "", 100)}, true},
+		"only failures":                   {[]acquiring.StatementInvoice{row(failure, ten, 100), row(failure, nine, 100)}, false},
+		"the same row twice":              {[]acquiring.StatementInvoice{row(success, ten, 100), row(success, ten, 100)}, true},
+		"the paid amount differs":         {[]acquiring.StatementInvoice{row(success, ten, 90), row(failure, nine, 100)}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := reconcileOne(paid, tc.rows...)
@@ -337,12 +342,77 @@ func TestReconcileStatement_equalRowsWithoutADate(t *testing.T) {
 		"failures without a date":   {failure, rows{row(failure, ""), row(failure, "")}, nil},
 		"failures of another state": {paid, rows{row(failure, ""), row(failure, "")}, []string{"status"}},
 		"paid after failures":       {paid, rows{row(paid, ""), row(failure, ""), row(failure, "")}, nil},
-		"paid after holds":          {paid, rows{row(paid, ""), row(hold, ""), row(hold, "")}, nil},
+		"paid after holds":          {paid, rows{row(paid, ""), row(hold, ""), row(hold, "")}, []string{"status"}},
+		"year 1":                    {paid, rows{row(paid, "0001-01-01T00:00:00Z"), row(paid, "0001-01-01T00:00:00Z")}, []string{"extra"}},
+		"year 1 in another zone":    {paid, rows{row(paid, "0001-01-01T00:00:00+02:00"), row(paid, "0001-01-01T00:00:00+02:00")}, []string{"extra"}},
 	} {
 		var got []string
 		for _, m := range reconcileOne(acquiring.LocalPayment{Amount: uah(100), Status: tc.local}, tc.rows...).Mismatches {
 			got = append(got, m.Reason)
 		}
 		assert.Equal(t, tc.want, got, name)
+	}
+}
+
+// Each hold row without a date stands for itself, and so do its refunds.
+func TestReconcileStatement_refundsOfEqualHoldsWithoutADate(t *testing.T) {
+	row := acquiring.StatementInvoice{
+		InvoiceID: reconcileInvoiceID, Status: acquiring.StatusHold, Amount: uah(100), Currency: currency.UAH,
+		CancelList: []acquiring.StatementRefund{refundOf(40, currency.UAH)},
+	}
+	local := func(refunded int64) acquiring.LocalPayment {
+		r := uah(refunded)
+
+		return acquiring.LocalPayment{Amount: uah(100), Status: acquiring.StatusHold, Refunded: &r}
+	}
+	assert.True(t, reconcileOne(local(80), row, row).Clean())
+	assert.Equal(t, []acquiring.Mismatch{{
+		InvoiceID: reconcileInvoiceID, Reason: "refund", LocalRefunded: uah(40), RemoteRefunded: uah(80),
+	}}, reconcileOne(local(40), row, row).Mismatches)
+}
+
+// Rows without a local record follow the same rule for copies.
+func TestReconcileStatement_copiesInOnlyRemote(t *testing.T) {
+	const nine, ten = "2026-06-01T09:00:00Z", "2026-06-01T10:00:00Z"
+	row := func(id, date string, refunds ...acquiring.StatementRefund) acquiring.StatementInvoice {
+		return acquiring.StatementInvoice{InvoiceID: id, Status: acquiring.StatusSuccess, Date: date, Amount: uah(100), CancelList: refunds}
+	}
+	none, bad, year1 := row("a", ""), row("a", "yesterday"), row("a", "0001-01-01T00:00:00Z")
+	refunded := row("a", ten, refundOf(1, currency.UAH))
+	type rows = []acquiring.StatementInvoice
+	assert.Equal(t,
+		rows{row("a", ten), none, row("b", ten), row("a", nine), refunded, none, bad, bad, year1, year1},
+		acquiring.ReconcileStatement(rows{
+			row("a", ten), none, row("b", ten), row("a", ten), row("a", nine), refunded, none, row("b", ten), refunded, bad, bad, year1, year1,
+		}, nil).OnlyRemote)
+}
+
+// The place in the statement decides nothing but which of two paid rows that
+// fit alike is the extra one.
+func TestReconcileStatement_orderOfRows(t *testing.T) {
+	var pool []acquiring.StatementInvoice
+	for _, status := range []acquiring.ProcessingStatus{acquiring.StatusSuccess, acquiring.StatusHold, acquiring.StatusFailure} {
+		for _, date := range []string{"", "2026-06-01T09:00:00Z", "2026-06-01T10:00:00Z"} {
+			for _, minor := range []int64{100, 200} {
+				pool = append(pool, acquiring.StatementInvoice{
+					InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: uah(minor), Currency: currency.UAH,
+				})
+			}
+		}
+	}
+	reasons := func(rows ...acquiring.StatementInvoice) (out []string) {
+		for _, m := range reconcileOne(acquiring.LocalPayment{Amount: uah(100), Status: acquiring.StatusSuccess}, rows...).Mismatches {
+			out = append(out, m.Reason)
+		}
+		slices.Sort(out)
+
+		return out
+	}
+	for _, a := range pool {
+		for _, b := range pool {
+			for _, c := range pool {
+				assert.Equal(t, reasons(a, b, c), reasons(c, b, a), "%v %v %v", a, b, c)
+			}
+		}
 	}
 }

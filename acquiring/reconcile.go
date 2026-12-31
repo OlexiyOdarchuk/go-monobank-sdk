@@ -361,16 +361,20 @@ func (r *Reconciliation) Clean() bool {
 // CancelList counts as refunded.
 //
 // If the statement has several rows of one invoice, a row with
-// [StatusSuccess] explains its rows with [StatusFailure] and the older ones
-// with [StatusHold] or [StatusProcessing]; these are left out. Every other
-// row is compared. The local record stands for one payment, so each further
-// row with [StatusSuccess] is an "extra" mismatch, and the refunds of all the
-// compared rows are added up. Rows that are the same in every field, with a
-// Date that can be read, count as one, so a payment taken twice that the
-// statement shows with two such rows is not found. Without a readable date each
-// row counts, so a second paid one is an "extra" mismatch. OnlyRemote has all the rows. A local Status of
-// "reversed" ([InvoiceReversed]) matches a [StatusSuccess] row whose refunds
-// add up to its amount.
+// [StatusSuccess] explains its rows with [StatusFailure], and those with
+// [StatusHold] or [StatusProcessing] whose Date is earlier; these are left
+// out. A hold or processing row with the same Date, or if either Date cannot
+// be read, is compared, so that a person sees it; so is every other row. The
+// local record stands for one payment, so each further row with
+// [StatusSuccess] is an "extra" mismatch, and the refunds of all the compared
+// rows are added up. A local Status of "reversed" ([InvoiceReversed]) matches
+// a [StatusSuccess] row whose refunds add up to its amount.
+//
+// Rows that are the same in every field count as one, in OnlyRemote too, if
+// their Date can be read. So a payment taken twice is not found when the
+// statement shows it with two such rows, equal to the second. Without a
+// readable Date each row counts, and a second paid one is an "extra" mismatch.
+// A Date in year 1 is no date. OnlyRemote has all the other rows.
 //
 // A refund that only a row left out has is a "refund" mismatch, even if the
 // sum is that of the local record. Two different rows with [StatusHold] that
@@ -392,19 +396,25 @@ func (r *Reconciliation) Clean() bool {
 func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPayment) *Reconciliation {
 	rec := &Reconciliation{}
 	rows := make(map[string][]*StatementInvoice, len(statement))
+	unknown := map[string][]*StatementInvoice{}
 	var order []string // the IDs that both sides have, as the statement has them
 
 	for i := range statement {
 		row := &statement[i]
 		if _, ok := local[row.InvoiceID]; !ok {
-			rec.OnlyRemote = append(rec.OnlyRemote, *row)
+			if !repeats(row, unknown[row.InvoiceID]) {
+				unknown[row.InvoiceID] = append(unknown[row.InvoiceID], row)
+				rec.OnlyRemote = append(rec.OnlyRemote, *row)
+			}
 
 			continue
 		}
 		if _, ok := rows[row.InvoiceID]; !ok {
 			order = append(order, row.InvoiceID)
 		}
-		rows[row.InvoiceID] = append(rows[row.InvoiceID], row)
+		if !repeats(row, rows[row.InvoiceID]) {
+			rows[row.InvoiceID] = append(rows[row.InvoiceID], row)
+		}
 	}
 	for _, id := range order {
 		compared, explained := splitExplained(rows[id])
@@ -423,34 +433,32 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 	return rec
 }
 
-// splitExplained returns the rows of one invoice without the repeated ones:
-// equal rows without a readable date may be two payments, so each stays.
-// explained are those that a paid row explains: an attempt that failed, and
-// a hold or a processing from before it.
+// repeats reports whether row is an exact copy of one of seen, with a date.
+// Equal rows without a readable date may be two payments.
+func repeats(row *StatementInvoice, seen []*StatementInvoice) bool {
+	_, dated := rowDate(row)
+
+	return dated && slices.ContainsFunc(seen, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) })
+}
+
+// splitExplained splits the rows of one invoice. explained are those that a
+// paid row explains: an attempt that failed, and a hold or a processing from
+// before it.
 func splitExplained(rows []*StatementInvoice) (compared, explained []*StatementInvoice) {
-	if len(rows) < 2 {
-		return rows, nil
-	}
-	var once []*StatementInvoice
 	for _, row := range rows {
-		_, err := parseTimestamp("Date", row.Date)
-		if err != nil || !slices.ContainsFunc(once, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) }) {
-			once = append(once, row)
-		}
-	}
-	for i, row := range once {
-		byPaid := false
-		for j, paid := range once {
+		byPaid := slices.ContainsFunc(rows, func(paid *StatementInvoice) bool {
 			if paid.Status != StatusSuccess {
-				continue
+				return false
 			}
 			switch row.Status {
 			case StatusFailure:
-				byPaid = true
+				return true
 			case StatusHold, StatusProcessing:
-				byPaid = byPaid || older(row, paid, i > j)
+				return older(row, paid)
+			default:
+				return false
 			}
-		}
+		})
 		if byPaid {
 			explained = append(explained, row)
 		} else {
@@ -477,17 +485,21 @@ func missingRefunds(row *StatementInvoice, known []StatementRefund) []StatementR
 	return out
 }
 
-// older reports whether row is from before other. Without two readable
-// dates, or with the same one, the place in the statement decides, which
-// starts with the newest.
-func older(row, other *StatementInvoice, below bool) bool {
-	a, errA := parseTimestamp("Date", row.Date)
-	b, errB := parseTimestamp("Date", other.Date)
-	if errA != nil || errB != nil || a.Equal(b) {
-		return below
-	}
+// older reports whether row is certainly from before other: both dates can be
+// read, and they are not the same.
+func older(row, other *StatementInvoice) bool {
+	a, okA := rowDate(row)
+	b, okB := rowDate(other)
 
-	return a.Before(b)
+	return okA && okB && a.Before(b)
+}
+
+// rowDate returns the date of row, false if it cannot be read. Some servers
+// write year 1 for "no date".
+func rowDate(row *StatementInvoice) (time.Time, bool) {
+	t, err := parseTimestamp("Date", row.Date)
+
+	return t, err == nil && t.Year() > 1
 }
 
 // compareRows returns the differences between the rows of one invoice and
@@ -506,7 +518,7 @@ func compareRows(rows, explained []*StatementInvoice, lp LocalPayment) []Mismatc
 			continue
 		}
 		fit := cmp.Compare(len(compareRow(row, lp)), len(compareRow(paid, lp)))
-		if fit < 0 || (fit == 0 && older(paid, row, false)) {
+		if fit < 0 || (fit == 0 && older(paid, row)) {
 			paid = row
 		}
 	}
