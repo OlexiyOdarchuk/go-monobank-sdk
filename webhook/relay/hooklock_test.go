@@ -274,7 +274,8 @@ func TestOwnerReportsKeepTheirOrderAndText(t *testing.T) {
 		event()
 		want += reportAccounts + "\n"
 		assert.Equal(t, want, log.text())
-		event() // no read, so no report
+		event() // no read, but this event is not relayed either
+		want += reportNotDue + "\n"
 		check()
 		assert.Equal(t, want, log.text())
 

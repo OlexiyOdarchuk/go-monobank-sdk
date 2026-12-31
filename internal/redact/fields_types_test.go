@@ -349,6 +349,7 @@ var exportedTypes = []reflect.Type{
 	reflect.TypeFor[money.Money](),
 	reflect.TypeFor[monobanktest.AcquiringWebhookSigner](),
 	reflect.TypeFor[monobanktest.BusinessWebhookSigner](),
+	reflect.TypeFor[monobanktest.PersonalWebhookSigner](),
 	reflect.TypeFor[monobanktest.Server](),
 }
 
@@ -513,6 +514,7 @@ var shownFields = map[string][]string{
 		"acquiring.MonoPayKeyImportRequest.KeyValue", "acquiring.MonoPayKeyImportResponse.Result.KeyID",
 		"acquiring.ServerKey.Key", "auth.CorpAuthMaker.KeyID", "bank.ServerKey.ID",
 		"corporate.RegistrationStatusRequest.Pubkey", "corporate.RegistrationStatusResponse.KeyID",
+		"monobanktest.PersonalWebhookSigner.keyField", "monobanktest.PersonalWebhookSigner.keyID",
 	},
 	"a page or a range that was asked for": {
 		"acquiring.Pagination.CurrentPage", "acquiring.Pagination.ItemsPerPage", "acquiring.Pagination.TotalItems",

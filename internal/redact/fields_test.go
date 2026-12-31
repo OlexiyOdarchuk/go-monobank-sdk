@@ -22,6 +22,7 @@ import (
 	"unicode"
 	"unsafe"
 
+	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/vtopc/epoch"
 )
 
@@ -216,6 +217,13 @@ func (m *marks) fill(v reflect.Value, field string) {
 		v.Set(reflect.ValueOf(ecdsa.PrivateKey{D: big.NewInt(m.number(field, 64))}))
 
 		return
+	case reflect.TypeFor[secp256k1.PrivateKey]():
+		var key secp256k1.PrivateKey
+		key.Key.SetInt(uint32(m.number(field, 32)))
+		m.add(field, key.Key.String())
+		v.Set(reflect.ValueOf(key))
+
+		return
 	case reflect.TypeFor[json.RawMessage]():
 		v.SetBytes([]byte(`"` + m.text(field) + `"`))
 
@@ -332,6 +340,7 @@ func (m *marks) fillStruct(v reflect.Value, field string) {
 func (m *marks) leftAlone(typ reflect.Type, field string) bool {
 	filled := []reflect.Type{
 		reflect.TypeFor[time.Time](), reflect.TypeFor[epoch.Seconds](), reflect.TypeFor[url.URL](), reflect.TypeFor[ecdsa.PrivateKey](),
+		reflect.TypeFor[secp256k1.PrivateKey](),
 	}
 	if typ.Kind() != reflect.Struct || slices.Contains(filled, typ) || typ.PkgPath() == "" || strings.HasPrefix(typ.PkgPath(), module) {
 		return false

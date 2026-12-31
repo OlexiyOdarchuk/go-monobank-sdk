@@ -110,7 +110,12 @@ func (rp Policy) Run(ctx context.Context, fn func() error) error {
 		}
 		var limited *Final
 		if errors.As(err, &limited) {
-			return givenUp(limited.Err, lastErr)
+			doing := "waiting"
+			if limited.preparing {
+				doing = "preparing"
+			}
+
+			return givenUp(limited.Err, doing, lastErr)
 		}
 		ts, ok := err.(*Transient) //nolint:errorlint // fn returns it unwrapped
 		if !ok {
@@ -147,10 +152,10 @@ func (rp Policy) Run(ctx context.Context, fn func() error) error {
 		// First, because a cancelled context may have a deadline too, and
 		// the caller has to see which of the two ended the call.
 		if err := ctx.Err(); err != nil {
-			return givenUp(err, lastErr)
+			return givenUp(err, "waiting", lastErr)
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
-			return givenUp(retrywait.ErrPastDeadline, lastErr)
+			return givenUp(retrywait.ErrPastDeadline, "waiting", lastErr)
 		}
 
 		sleep := rp.Sleep
@@ -158,28 +163,41 @@ func (rp Policy) Run(ctx context.Context, fn func() error) error {
 			sleep = Sleep
 		}
 		if err := sleep(ctx, delay); err != nil {
-			return givenUp(err, lastErr)
+			return givenUp(err, "waiting", lastErr)
 		}
 	}
 	return lastErr
 }
 
-// givenUp is the error of a call that ends before its next attempt.
-// lastErr is the failure of the attempt before, nil if there was none.
-func givenUp(reason, lastErr error) error {
+// givenUp is the error of a call that ends before its next attempt, while
+// doing. lastErr is the failure of the attempt before, nil if there was none.
+func givenUp(reason error, doing string, lastErr error) error {
 	if lastErr == nil {
 		return reason
 	}
 
-	return fmt.Errorf("%w while waiting to retry: %w", reason, lastErr)
+	return fmt.Errorf("%w while %s to retry: %w", reason, doing, lastErr)
 }
 
 // Final marks a failure that ends the call whatever the attempts left, one of
 // the client's rate limiter for example, so that [Policy.Run] can tell it from
 // the outcome of an attempt. It never leaves Run.
-type Final struct{ Err error }
+type Final struct {
+	Err       error
+	preparing bool
+}
 
 func (e *Final) Error() string { return e.Err.Error() }
+
+// NotPrepared is the [Final] of an attempt that could not be made ready to
+// send. An err that has a Final inside stays as it is.
+func NotPrepared(err error) error {
+	if _, ok := errors.AsType[*Final](err); ok {
+		return err
+	}
+
+	return &Final{Err: err, preparing: true}
+}
 
 // MinPause is the shortest pause between two attempts, whatever the
 // server's hint says, and the smallest delay [Backoff] returns when the
@@ -265,20 +283,32 @@ const MaxHint = 24 * time.Hour
 //   - explicit "0" or HTTP-date in the past → 0 (retry immediately)
 //   - any positive value → that value, clamped to [MaxHint]
 //
+// A date is measured from the Date of the same answer, however far that is from
+// the local clock: one server wrote both, so their difference is right on a
+// device whose clock is not set. Only without a Date that can be read is it
+// measured from the local clock. (Agreed with monobank-rs.)
+//
 // Distinguishing "absent" from "0" lets the retry logic apply
 // exponential backoff only when the server gave no hint, rather than
 // when it said "retry now". The 24-hour ceiling protects against a
 // malicious or misconfigured proxy returning a multi-day wait.
-func ParseHint(h http.Header) time.Duration {
-	if d := parseRetryHint(h.Get("Retry-After")); d != NoHint {
+func ParseHint(h http.Header) time.Duration { return parseHint(h, time.Now()) }
+
+// parseHint is [ParseHint] at the time now.
+func parseHint(h http.Header, now time.Time) time.Duration {
+	if date, err := http.ParseTime(h.Get("Date")); err == nil {
+		now = date
+	}
+	if d := parseRetryHint(h.Get("Retry-After"), now); d != NoHint {
 		return d
 	}
 
-	return parseRetryHint(h.Get("X-Rate-Limit-Retry-After-Seconds"))
+	return parseRetryHint(h.Get("X-Rate-Limit-Retry-After-Seconds"), now)
 }
 
-// parseRetryHint parses the value of one header for [ParseHint].
-func parseRetryHint(v string) time.Duration {
+// parseRetryHint parses the value of one header for [ParseHint]. now is the
+// time that a date is measured from.
+func parseRetryHint(v string, now time.Time) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return NoHint
@@ -301,7 +331,8 @@ func parseRetryHint(v string) time.Duration {
 		return MaxHint
 	}
 	if t, err := http.ParseTime(v); err == nil {
-		if d := time.Until(t); d > 0 {
+		// Sub gives the longest duration there is for a longer difference.
+		if d := t.Sub(now); d > 0 {
 			if d > MaxHint {
 				d = MaxHint
 			}
