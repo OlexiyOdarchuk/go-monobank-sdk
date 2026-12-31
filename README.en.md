@@ -1364,8 +1364,9 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `DedupToken` (`TokenDeduper`, the same with a token by which the store knows
   its own lease): an atomic `Claim` in the shared store, then `Complete` or
   `Release`; a delivery held by another replica gets 503. The store's lease
-  must be longer than `EventTimeout` plus 4 s (plus 9 s with a relay) and
-  shorter than 60 s. Each call of the store gets 2 s: when `Has` or `Claim`
+  must be longer than `EventTimeout` plus 4 s (plus 8 s with a relay) and
+  shorter than 60 s. Each call of the store gets 2 s (with a relay's `Record`
+  there is also a limit together, see `EventTimeout`): when `Has` or `Claim`
   takes longer, the answer is 503. An `OnEvent` error releases the key and
   answers 500; a panic releases it too and then goes on as a panic of the
   handler (`net/http` aborts the response: the connection on HTTP/1.x, the
@@ -1407,11 +1408,14 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `OnError` gets `ErrUnknownType`.
 - `Options.EventTimeout` (30 s by default) bounds `OnEvent`. Its context keeps
   the request's values but is not cancelled with it. The time before `OnEvent`
-  is not part of it: up to 3 s after the delivery arrived for the waits and 2 s
-  for the deduper's check, with a relay up to 4 s more for its `Record`. The
-  handler answers after `OnEvent`. When stopping, call `http.Server.Shutdown`,
-  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every
-  webhook and callback handler has `WaitForHandlers`.
+  is not part of it: up to 3 s after the delivery arrived for the waits, and
+  the time for the stores, which are the deduper's check and a relay's
+  `Record`: up to 2 s a call, and together until 4 s after the arrival or 2 s
+  for all calls, whichever ends later. The check of the `Record` has at least
+  0.5 s, and recording an event that the relay has queued 1 s. The handler
+  answers after `OnEvent`. When stopping, call `http.Server.Shutdown`, then
+  `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every webhook
+  and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right
@@ -1471,7 +1475,8 @@ if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
   `X-Mono-Relay-Hops` keeps relays from looping (at most 4). An event not
   passed on because of the counter is passed on when it comes again with a
   smaller one, once, without another `OnEvent` (the last 10,000 are remembered,
-  in memory).
+  in memory). Connect applications to one relay directly, not through a chain
+  of relays.
 - `Shutdown(ctx)` stops accepting (503, the bank retries later) and waits
   for the queue until `ctx`'s deadline. Other parts of the SDK start
   goroutines too; the full list is in the "Background work" section of
