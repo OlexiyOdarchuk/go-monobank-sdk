@@ -69,7 +69,8 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 			t.Run(faultName+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				srv := h2test.New(t, fault)
-				c := New(append([]Option{WithBaseURL(srv.URL), WithHTTPClient(srv.Client(t))}, tc.opts...)...)
+				// One attempt of the client, so that a repeat is the transport's.
+				c := New(append([]Option{WithBaseURL(srv.URL), WithHTTPClient(srv.Client(t)), WithRetry(1, 0, 0)}, tc.opts...)...)
 				var rd io.Reader = http.NoBody
 				if tc.body != "" {
 					rd = strings.NewReader(tc.body)

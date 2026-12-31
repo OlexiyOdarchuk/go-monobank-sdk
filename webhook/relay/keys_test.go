@@ -279,8 +279,7 @@ func TestExpiredKeyIsGoneLikeARevokedOne(t *testing.T) {
 
 func TestExpiredKeysAreDroppedAtLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.json")
-	content := `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"` + strings.Repeat("ab", sha256.Size) +
-		`","maxTargets":1,"expiresAt":1,"createdAt":0}]}`
+	content := stateText(with(fullKey(), "expiresAt", "1"), fullTarget())
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	r, err := stateRelay(t, path, nil)
 	require.NoError(t, err)

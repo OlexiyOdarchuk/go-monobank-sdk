@@ -16,8 +16,8 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
-// Every rejected POST is reported to OnError, with an error that says
-// why and does not carry the body.
+// Every rejected POST, and every one MaxAge finds stale or undated, is
+// reported to OnError, with an error that says why and does not carry the body.
 func TestWebhookHandler_reportsRejectedDeliveries(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	other := monobanktest.NewAcquiringWebhookSigner(t)
@@ -54,10 +54,10 @@ func TestWebhookHandler_reportsRejectedDeliveries(t *testing.T) {
 		{"other key", other.Request(t, http.MethodPost, "/webhook", body(fresh)), http.StatusUnauthorized, func(err error) bool {
 			return errors.Is(err, ErrBadSignature)
 		}},
-		{"stale", signer.Request(t, http.MethodPost, "/webhook", body("2000-01-01T00:00:00Z")), http.StatusUnauthorized, func(err error) bool {
+		{"stale", signer.Request(t, http.MethodPost, "/webhook", body("2000-01-01T00:00:00Z")), http.StatusOK, func(err error) bool {
 			return errors.Is(err, ErrWebhookStale)
 		}},
-		{"no timestamp", signer.Request(t, http.MethodPost, "/webhook", body("")), http.StatusUnauthorized, func(err error) bool {
+		{"no timestamp", signer.Request(t, http.MethodPost, "/webhook", body("")), http.StatusOK, func(err error) bool {
 			return errors.Is(err, ErrWebhookNoTimestamp)
 		}},
 		{"too large", signer.Request(t, http.MethodPost, "/webhook", bytes.Repeat([]byte("x"), 4097)),

@@ -154,6 +154,9 @@ func TestCheckTargetURL(t *testing.T) {
 		{"https://[93.184.216.34]/hook", false, errBadURL},
 		{"https://exa_mple.com/hook", false, errAddressForbidden},
 		{"https://bücher.example/hook", false, errAddressForbidden},
+		// In lower case these two are ASCII: k and i.
+		{"https://e\u212aample.com/x", false, errAddressForbidden},
+		{"https://\u0130ngress.example/x", false, errAddressForbidden},
 		{"https://%65xample.com/hook", false, errBadURL},
 		{"https://-example.com/hook", false, errAddressForbidden},
 		{"https://example..com/hook", false, errAddressForbidden},
@@ -359,4 +362,40 @@ func TestTargetDialerChecksEverySocket(t *testing.T) {
 	conn, err = open.dialer.DialContext(context.Background(), "tcp", ln.Addr().String())
 	require.NoError(t, err, "with private targets allowed the same dial connects")
 	_ = conn.Close()
+}
+
+// The same address in another form is the relay's own ingress too.
+func TestCheckTargetURL_ingressInAnotherForm(t *testing.T) {
+	const hook = "/mono/hook"
+	same := []string{
+		"93.184.216.34",
+		"[64:ff9b::5db8:d822]",   // RFC 6052, section 2.1
+		"[2002:5db8:d822::]",     // RFC 3056, section 2
+		"[2002:5db8:d822:1::1]",  // the rest does not count, as for a forbidden address
+		"[::ffff:93.184.216.34]", // RFC 4291, section 2.5.5.2
+	}
+	other := []string{
+		"93.184.216.35", "[64:ff9b::5db8:d823]", "[2002:5db8:d823::]", "[::ffff:93.184.216.35]",
+		"[2606:4700::5db8:d822]", "[64:ff9b:1::5db8:d822]", "93-184-216-34.example",
+	}
+	for _, ingress := range same {
+		for _, target := range same {
+			err := checkTargetURL("https://"+target+hook, "https://"+ingress+hook, true)
+			assert.ErrorContains(t, err, "the relay's own ingress", "%s, %s", target, ingress)
+			assert.NoError(t, checkTargetURL("https://"+target+"/other", "https://"+ingress+hook, true), target)
+			assert.NoError(t, checkTargetURL("https://"+target+":8443"+hook, "https://"+ingress+hook, true), target)
+		}
+		for _, target := range other {
+			assert.NoError(t, checkTargetURL("https://"+target+hook, "https://"+ingress+hook, true), "%s, %s", target, ingress)
+			assert.NoError(t, checkTargetURL("https://"+ingress+hook, "https://"+target+hook, true), "%s, %s", ingress, target)
+		}
+	}
+}
+
+func TestCheckTargetURL_portRule(t *testing.T) {
+	for _, port := range []string{"0443", "0", "65536", "80", "1024", "08443"} {
+		err := checkTargetURL("https://app.example:"+port+"/hook", "", false)
+		assert.ErrorContains(t, err, "the port must be 443 or from 1025 to 65535", port)
+	}
+	assert.ErrorContains(t, checkTargetURL("https://app.example:/hook", "", false), "the port is empty")
 }

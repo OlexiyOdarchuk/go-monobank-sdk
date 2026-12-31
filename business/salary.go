@@ -48,7 +48,8 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // is a UUID (the spec asks for one and recommends v4;
 // [NewIdempotencyKey] makes one) that lets you safely retry the call on
 // network failures: a repeat with the same key will not create a
-// duplicate. The SDK refuses a key that is not a UUID with
+// duplicate. An error that says that an earlier attempt may have done the
+// operation is to be repeated only with that key. The SDK refuses a key that is not a UUID with
 // [ErrInvalidRequest] before any request is made, in canonical form
 // (36 characters, hex digits in either case, dashes after the 8th, 13th,
 // 18th and 23rd). An empty key is [ErrIdempotencyKeyRequired]. The error
@@ -58,13 +59,25 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // the spec says. A recipient outside it is [ErrInvalidRequest],
 // checked before any request is made, after the key. The error names the
 // recipient by its position in the list, counting from 1, never the
-// amount. The spec sets no limit on the number of recipients of this
+// amount. The spec sets no upper limit on the number of recipients of this
 // version.
 //
-// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body: the registry may exist, but nothing here
-// names it. Repeat the call with the same key, which cannot create a
-// second registry but may bring the same answer.
+// After that the fields the spec requires are checked, also with
+// [ErrInvalidRequest]: RegistryName, SenderIBAN and SalaryRegistryType are
+// not blank; From and To are dates, YYYY-MM-DD, To not before From; there is
+// at least one recipient; and each has an IBAN and a FullName. The spec has no
+// rule here for a recipient with both an INN and a document, or with neither,
+// so both go to the bank; a blank INN, DocumentType or DocumentNumber, or
+// a document without its type or number and without an INN, is refused.
+//
+// One recipient that does not pass stops the whole registry: nothing is
+// sent, and the error names the first such row.
+//
+// A 200 without an id, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body: the
+// registry may exist, but nothing here names it. Repeat the call with the
+// same key, which cannot create a second registry but may bring the same
+// answer.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -79,6 +92,18 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, err
 	}
 	if err := checkSalaryAmounts(in.Recipients); err != nil {
+		return nil, err
+	}
+	if err := checkNotBlank("registryName", in.RegistryName); err != nil {
+		return nil, err
+	}
+	if err := checkRegistry(in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
+		return nil, err
+	}
+	if len(in.Recipients) == 0 {
+		return nil, fmt.Errorf("%w: recipients must not be empty", ErrInvalidRequest)
+	}
+	if err := checkRecipients(in.Recipients, false); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -96,8 +121,8 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
-		return nil, noFieldError("id")
+	if strings.TrimSpace(out.ID) == "" {
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
@@ -136,9 +161,10 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 // [ErrInvalidRequest] before any request is made; the error names the
 // field, never the id.
 //
-// A 200 without a status is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body, and says nothing about the registry: one that
-// is not ready has a status too. UpdatedAt and DeclineReason may be empty.
+// A 200 without a status, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body, and says
+// nothing about the registry: one that is not ready has a status too.
+// UpdatedAt and DeclineReason may be empty.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-status
 func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRegistryStatus, error) {
 	if err := checkUUID("id", id); err != nil {
@@ -153,7 +179,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.Status == "" {
+	if strings.TrimSpace(string(out.Status)) == "" {
 		return nil, noFieldError("status")
 	}
 
@@ -176,17 +202,25 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // After the key, a batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
-// says; a recipient outside it is [ErrInvalidRequest]. Last, a
+// says; a recipient outside it is [ErrInvalidRequest]. Next, a
 // RegistryReference that is empty or only whitespace is
 // [ErrEmptyRegistryReference]: the spec requires one. Any other is sent
-// as given, with the whitespace around it. All of them are checked before
-// any request is made. The amount error names the recipient by its
+// as given, with the whitespace around it. Then the other required fields
+// are checked, with [ErrInvalidRequest]: SenderIBAN and SalaryRegistryType
+// are not blank; From and To are dates, YYYY-MM-DD, To not before From; and
+// each recipient has an IBAN and either an INN or a document (DocumentType
+// and DocumentNumber), not both: the spec says that a row with both is stored
+// with an error and is not paid. One recipient that does not pass stops
+// the whole batch: nothing is sent, and the error names the first such row.
+// RegistryName and FullName are optional
+// here. All of them are checked before any request is made. The amount error names the recipient by its
 // position in the batch, counting from 1, never the amount.
 //
-// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body: the batch may have been accepted. A repeat
-// with the same key is safe but may bring the same answer. The id is not
-// needed to go on: the next batches, [Client.FinalizeSalaryRegistry] and
+// A 200 without an id, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body: the
+// batch may have been accepted. A repeat with the same key is safe but may
+// bring the same answer. The id is not needed to go on: the next batches,
+// [Client.FinalizeSalaryRegistry] and
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
@@ -211,6 +245,12 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if strings.TrimSpace(in.RegistryReference) == "" {
 		return nil, ErrEmptyRegistryReference
 	}
+	if err := checkRegistry(in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
+		return nil, err
+	}
+	if err := checkRecipients(in.Recipients, true); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -226,8 +266,8 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
-		return nil, noFieldError("id")
+	if strings.TrimSpace(out.ID) == "" {
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
@@ -241,6 +281,10 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 // A registryReference that is empty or only whitespace is
 // [ErrEmptyRegistryReference], with no request made. Any other is sent
 // as given.
+//
+// The client retries the call only with [monobank.WithUnsafeRetries]. The
+// spec does not say what a repeated finalize answers, so with that option
+// a 4xx may follow a finalize that worked.
 // https://corp-api.monobank.ua/docs/#operation/finalize-salary-registry-batch
 func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference string) error {
 	if strings.TrimSpace(registryReference) == "" {
@@ -257,5 +301,5 @@ func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference s
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }

@@ -9,10 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync/atomic"
 	"unicode/utf8"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 )
 
 // ErrNilRequest is returned from endpoints when a nil body
@@ -35,8 +34,10 @@ var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is require
 // represented in the API URL: from.IsZero(), to is non-zero and not
 // at least one whole second after from (Statement only; StatementAll
 // reads a window within one second itself), or any time is in the far
-// past (Unix < 0). Guards against accidentally querying the wrong window
-// with the zero value of time.Time, which encodes to -6795364578.
+// past (Unix < 0). StatementAll also returns it, along with
+// bank.ErrInvalidTimeRange, for a to before from. Guards against
+// accidentally querying the wrong window with the zero value of time.Time,
+// which encodes to -6795364578.
 var ErrInvalidTimeRange = errors.New("business: invalid time range")
 
 // Limits of the contacts endpoints in the spec: limit is 1 to 500 (default
@@ -140,6 +141,15 @@ func checkSearchQuery(query string) error {
 // request. For free-form search use [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
+	answer, err := c.contacts(ctx, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	return answer.page(), nil
+}
+
+func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnswer, error) {
 	if err := checkContactsLimit(limit); err != nil {
 		return nil, err
 	}
@@ -161,7 +171,7 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ContactsPage
+	var out contactsAnswer
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -181,6 +191,15 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // left out of the request, as is a limit of 0 or less.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
+	answer, err := c.searchContacts(ctx, query, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	return answer.page(), nil
+}
+
+func (c *Client) searchContacts(ctx context.Context, query string, limit, offset int) (*contactsAnswer, error) {
 	if err := checkSearchQuery(query); err != nil {
 		return nil, err
 	}
@@ -208,7 +227,7 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ContactsPage
+	var out contactsAnswer
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -220,6 +239,9 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 // (36 characters, hex digits in either case, dashes after the 8th, 13th,
 // 18th and 23rd) is refused with [ErrInvalidRequest] before any request is
 // made. The error does not repeat the id.
+//
+// An answer without an id, or with a blank one, is an error wrapping
+// [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contact-by-id
 func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := checkUUID("id", id); err != nil {
@@ -234,16 +256,27 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if blank(out.ID) {
+		return nil, noFieldError("id")
+	}
+
 	return &out, nil
 }
 
 // CreateContact adds a new payroll contact to the directory. Either
 // INN or the pair (DocumentType + DocumentNumber) is enough to
-// identify the person.
+// identify the person. The spec requires neither and does not forbid both, so
+// such a request goes to the bank. An INN, DocumentType or DocumentNumber of
+// whitespace only, or a document without its type or number and without an
+// INN, is refused with [ErrInvalidRequest] before any request is made; the
+// error never repeats a value.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-contact
 func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -254,7 +287,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }
 
 // DeleteContact removes a contact by its UUID. For batch removal
@@ -262,11 +295,14 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // canonical form is refused with [ErrInvalidRequest] before any request
 // is made, as in [Client.ContactByID].
 //
-// By default a 5xx is retried ([monobank.WithRetry]). It can come
-// from a proxy after the bank has deleted the contact; the repeated
-// attempt then gets 404. DeleteContact returns nil for a 404 on a
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). The bank may have deleted the contact
+// then; the repeated attempt gets 404. DeleteContact returns nil for a 404 on a
 // repeated attempt, since the contact is gone either way, and the 404
-// error only when the first attempt got it. After any other error the
+// error when the first attempt got it or the earlier ones were refused with
+// 429. The 404 has to have an empty body or a JSON object; one with another
+// body, or another 4xx on a repeated attempt, is returned wrapped in
+// [ErrOutcomeUnknown]. After any other error the
 // contact may or may not have been deleted; deleting it again is
 // safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
@@ -280,51 +316,32 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	return c.doDelete(req, http.StatusOK)
+	return c.doDelete(req, http.StatusOK, http.StatusNoContent)
 }
 
 // ErrOutcomeUnknown is wrapped, together with the bank's answer, in
 // the error of a request that an earlier attempt may have applied: it
-// is not known whether the change was made. Read the state back before
-// repeating or giving up on it.
+// is not known whether the change was made. [Client.UploadPayslips] and
+// [Client.SendPayslipsToMobile] also wrap it when the bank answered 200
+// with a body that cannot be read. Read the state back before repeating or
+// giving up on it.
 var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
-
-// attemptsKey keys the per-call attempt counter in a request's
-// context.
-type attemptsKey struct{}
-
-// countAttempt is the request hook [New] chains after the caller's
-// own. Client.Do calls the hook once per attempt, right before the
-// request is sent, so it counts sends; a caller's hook or doer that
-// reads the body does not. Every way the count can go wrong leaves it
-// too low (a hook-less Client, a context replaced by one not derived
-// from it, a resend inside the transport), and a low count only keeps
-// a 404 an error.
-func countAttempt(r *http.Request) {
-	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
-		n.Add(1)
-	}
-}
-
-// sendCounted sends req through c.c.Do and reports whether it was sent
-// more than once.
-func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
-	var attempts atomic.Int32
-	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
-	err = c.c.Do(req, nil, expected...)
-
-	return attempts.Load() > 1, err
-}
 
 // doDelete sends a DELETE of a single target, which is gone once any
 // attempt succeeds, so a 404 on a repeated attempt is success.
 func (c *Client) doDelete(req *http.Request, expected ...int) error {
-	repeated, err := c.sendCounted(req, expected...)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	switch outcome, err := c.sendDelete(req, expected...); outcome {
+	case repeated.Gone:
 		return nil
+	case repeated.Unknown:
+		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+	default:
+		return err
 	}
+}
 
-	return err
+func (c *Client) sendDelete(req *http.Request, expected ...int) (repeated.Outcome, error) {
+	return repeated.Send(req, func(req *http.Request) error { return c.c.Do(req, nil, expected...) })
 }
 
 // DeleteContactsBatch removes a batch of contacts by their UUIDs.
@@ -337,10 +354,11 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // is made; the error names the position of the first such id, counting from 1,
 // and does not repeat it.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt does not tell whether the earlier attempt deleted
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). A 404 or another 4xx on
+// a repeated attempt does not tell whether the earlier attempt deleted
 // the contacts or one of the ids does not exist, so it is returned
-// wrapped in [ErrOutcomeUnknown] as well as the 404
+// wrapped in [ErrOutcomeUnknown] as well as the
 // [monobank.APIError]: look the contacts up ([Client.ContactByID])
 // before acting on it. After any other error some or all of the
 // contacts may have been deleted.
@@ -363,8 +381,8 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	repeated, err := c.sendCounted(req, http.StatusOK)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	outcome, err := c.sendDelete(req, http.StatusOK, http.StatusNoContent)
+	if outcome != repeated.Plain {
 		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}
 

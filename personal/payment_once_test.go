@@ -44,6 +44,9 @@ func h2Frame(w io.Writer, kind, flags byte, stream uint32, payload []byte) error
 	return err
 }
 
+// paymentAnswer is an answer to every payment call.
+const paymentAnswer = `{"paymentId":"001","status":"awaiting_confirmation"}`
+
 // h2Refusal is how the server turns a request down after reading all of it.
 type h2Refusal func(w io.Writer, stream uint32) (closeConn bool)
 
@@ -63,7 +66,7 @@ func h2Leave(w io.Writer, _ uint32) bool {
 }
 
 // newH2Server starts an HTTP/2 server that refuses the first request and
-// answers later ones with an empty JSON object. net/http's own server
+// answers later ones with paymentAnswer. net/http's own server
 // cannot refuse a stream on demand, so the frames are written by hand.
 // requests counts the complete requests the server has read.
 func newH2Server(t *testing.T, refuse h2Refusal) (srv *httptest.Server, requests *atomic.Int32) {
@@ -105,7 +108,7 @@ func newH2Server(t *testing.T, refuse h2Refusal) (srv *httptest.Server, requests
 				}
 				// 0x88 is ":status: 200" in HPACK's static table.
 				_ = h2Frame(conn, h2Headers, h2FlagEndHeaders, stream, []byte{0x88})
-				_ = h2Frame(conn, h2Data, h2FlagEndStream, stream, []byte("{}"))
+				_ = h2Frame(conn, h2Data, h2FlagEndStream, stream, []byte(paymentAnswer))
 			}
 		},
 	}
@@ -124,18 +127,16 @@ func h2Client(srv *httptest.Server) *personal.Client {
 		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 }
 
-// After each of these three refusals the status call reaches the server
-// the number of times given in the table; the create call must reach it
-// once.
+// After each of these three refusals the status call, a read, reaches the
+// server twice; the create call must reach it once.
 func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		refuse         h2Refusal
-		statusRequests int
+		name   string
+		refuse h2Refusal
 	}{
-		{"REFUSED_STREAM", h2Reset(h2RefusedStream), 2},
-		{"PROTOCOL_ERROR", h2Reset(h2ProtocolError), protocolErrorStatusRequests},
-		{"GOAWAY", h2Leave, 2},
+		{"REFUSED_STREAM", h2Reset(h2RefusedStream)},
+		{"PROTOCOL_ERROR", h2Reset(h2ProtocolError)},
+		{"GOAWAY", h2Leave},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -143,12 +144,8 @@ func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
 
 			srv, requests := newH2Server(t, tc.refuse)
 			_, err := h2Client(srv).PaymentStatus(ctx, "001")
-			if tc.statusRequests > 1 {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
-			}
-			assert.EqualValues(t, tc.statusRequests, requests.Load(), "requests the server read for the status call")
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, requests.Load(), "requests the server read for the status call")
 
 			srv, requests = newH2Server(t, tc.refuse)
 			_, err = h2Client(srv).CreatePayment(ctx, paymentRequest())
@@ -162,18 +159,23 @@ func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
 // client can be given.
 func TestCreatePayment_sentOnce(t *testing.T) {
 	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		assert.Equal(t, "/personal/payment/create", r.RequestURI)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
 	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
 		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 
-	_, err := c.CreatePayment(t.Context(), paymentRequest())
-
-	assert.Error(t, err)
-	assert.EqualValues(t, 1, requests.Load())
+	for _, account := range []string{"", "kKGVoZuHWzqVoZuH"} {
+		requests.Store(0)
+		req := paymentRequest()
+		req.Account = account
+		_, err := c.CreatePayment(t.Context(), req)
+		assert.Error(t, err)
+		assert.EqualValues(t, 1, requests.Load())
+	}
 }
 
 // net/http repeats a request with an Idempotency-Key when a reused
@@ -191,7 +193,7 @@ func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
 		mu.Lock()
 		warm = r.RemoteAddr
 		mu.Unlock()
-		_, _ = io.WriteString(w, "{}")
+		_, _ = io.WriteString(w, paymentAnswer)
 	})
 	mux.HandleFunc("/personal/payment/create", func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -229,4 +231,26 @@ func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
 		}
 	}
 	t.Fatal("the create call never reused a connection")
+}
+
+// A cancel is sent once too: the bank answers 400 to a repeat of a cancel
+// that worked. The status call, a read sent as a POST, is retried.
+func TestCancelPayment_sentOnce(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+
+	_, err := c.CancelPayment(t.Context(), "p1")
+	require.Error(t, err)
+	assert.EqualValues(t, 1, requests.Load(), "cancel")
+
+	requests.Store(0)
+	_, err = c.PaymentStatus(t.Context(), "p1")
+	require.Error(t, err)
+	assert.EqualValues(t, 3, requests.Load(), "status")
 }

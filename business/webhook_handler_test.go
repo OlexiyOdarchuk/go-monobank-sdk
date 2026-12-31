@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,7 +82,7 @@ func newRun(t testing.TB, change func(*WebhookHandlerOptions)) *whRun {
 	rc, err := newWebhookReceiver(&opts)
 	require.NoError(t, err)
 	run.webhookReceiver = rc
-	run.WebhookHandler = &WebhookHandler{receive: rc.receive}
+	run.WebhookHandler = &WebhookHandler{receiver: func() *webhookReceiver { return rc }}
 	return run
 }
 
@@ -510,9 +511,13 @@ func TestWebhookHandler_Body(t *testing.T) {
 		r.Body = raw.Body
 		run.wantRefusal(t, run.send(r), 408, nil)
 		reported := run.errs[0]
-		require.Contains(t, errors.Unwrap(reported).Error(), "PRIVATE", "the cause does not quote the trailer any more")
+		cause, ok := errors.AsType[textproto.ProtocolError](reported)
+		require.True(t, ok)
+		require.Contains(t, cause.Error(), "PRIVATE", "the cause does not quote the trailer any more")
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%q", "%x"} {
-			assert.Equal(t, reported.Error(), fmt.Sprintf(verb, reported), verb)
+			printed := fmt.Sprintf(verb, reported)
+			assert.NotContains(t, printed, "PRIVATE", verb)
+			assert.NotContains(t, printed, "50524956415445", verb) // in hex
 		}
 		assert.NotContains(t, whLogged(reported), "PRIVATE")
 	})
@@ -677,7 +682,7 @@ func TestWebhookHandler_Dedup(t *testing.T) {
 			assert.Equal(t, int32(3), runs.Load())
 			assert.Equal(t, 200, run.post(t, whStatusBody("p", "DONE")), "another event of the payment")
 			assert.Equal(t, int32(4), runs.Load())
-			assert.Len(t, run.errs, 1)
+			assert.Len(t, run.errs, 2, "the error and the panic")
 			assert.Zero(t, run.inflight.Len())
 		})
 	}
@@ -830,8 +835,8 @@ func (s whCheckHook) Claim(ctx context.Context, key string) (ClaimState, error) 
 	return s.whClaims.Claim(ctx, key)
 }
 
-// The deduper's check runs on the context of the function, not on the
-// request's: the request ending meanwhile does not stop it.
+// The deduper's check has 2 s of its own, whatever EventTimeout is. The
+// request ending meanwhile does not stop it.
 func TestWebhookHandler_CheckContext(t *testing.T) {
 	for name, set := range map[string]func(*WebhookHandlerOptions, whCheckHook){
 		"Has":   func(o *WebhookHandlerOptions, s whCheckHook) { o.DedupContext = s },
@@ -846,7 +851,7 @@ func TestWebhookHandler_CheckContext(t *testing.T) {
 					set(o, whCheckHook{newWhStore(), newWhClaims(), func(store context.Context) error {
 						deadline, ok := store.Deadline()
 						assert.True(t, ok)
-						assert.Equal(t, 40*time.Second, time.Until(deadline))
+						assert.Equal(t, 2*time.Second, time.Until(deadline))
 						assert.Equal(t, "value", store.Value(whContextKey{}))
 						cancel()
 						synctest.Wait()
@@ -879,7 +884,7 @@ func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
 				claims, _ = o.DedupClaim.(*whClaims)
 				o.OnError = func(err error) { panic(err) }
 			})
-			assert.Panics(t, func() { run.post(t, whSpecEvent) })
+			assert.Equal(t, 200, run.post(t, whSpecEvent), "the panic does not change the answer")
 			assert.Equal(t, 200, run.post(t, whSpecEvent))
 			assert.Len(t, run.events, 1)
 			if claims != nil {
@@ -1006,13 +1011,14 @@ func TestWebhookHandler_HoldsNothingPrivate(t *testing.T) {
 		assert.NotContains(t, s, fmt.Sprintf("%x", marker), what)
 	}
 
-	opts := WebhookHandlerOptions{Dedup: NewMemoryDeduper(0), OnError: func(error) {}}
+	opts := WebhookHandlerOptions{Dedup: NewMemoryDeduper(0), OnError: func(error) {}, BodyTimeout: 3 * time.Second}
 	private(&opts)
 	opts.Dedup.Add(marker)
 	shown := whLogged(opts) + whLogged(&opts)
 	clean("options", shown)
 	assert.Contains(t, shown, "signingSecrets:***")
 	assert.Contains(t, shown, "tokensSet:true")
+	assert.Contains(t, fmt.Sprintf("%v", opts), "bodyTimeout:3s")
 
 	payment := `{"payment":{"id":"PRIVATE","externalReference":"PRIVATE","time":1789043696,"description":"PRIVATE",` +
 		`"amount":1.00,"currencyCode":"PRIVATE","receiptId":"PRIVATE","salaryRegistryId":"PRIVATE",` +

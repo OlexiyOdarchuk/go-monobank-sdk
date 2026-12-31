@@ -88,6 +88,7 @@ func ExampleErrUnauthorized() {
 // За замовчуванням POST/PATCH без Idempotency-Key НЕ ретраяться, щоб
 // 502 від балансера не створив дублікат операції. WithUnsafeRetries
 // явно вмикає ретрай — лише коли впевнений, що endpoint ідемпотентний.
+// Виклики, що рухають гроші, і з нею надсилаються один раз.
 func ExampleWithUnsafeRetries() {
 	cli := personal.New(os.Getenv("MONO_TOKEN"),
 		monobank.WithUnsafeRetries(true),

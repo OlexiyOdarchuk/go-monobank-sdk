@@ -1,0 +1,69 @@
+name: Laravel watch
+
+# One issue per stable 0.x minor, then one for v1. Go lists only releases
+# on the current module path. PRs and default manual runs are read-only.
+
+on:
+  schedule:
+    - cron: '29 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      open_issue:
+        description: Open issues for new Laravel Go versions
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/laravel-watch.yaml
+      - laravelmonobank/go.mod
+      - scripts/laravel_watch.py
+      - scripts/test_laravel_watch.py
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - run: python3 -m unittest scripts/test_laravel_watch.py
+      - run: python3 scripts/laravel_watch.py
+
+  open:
+    needs: check
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.open_issue && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    concurrency:
+      group: laravel-watch-issues
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Open issues on the default branch
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 1
+          python3 scripts/laravel_watch.py --open-issue
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

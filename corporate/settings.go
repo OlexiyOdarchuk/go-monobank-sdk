@@ -16,8 +16,9 @@ import (
 
 // ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
 // is empty or blank, cannot be parsed, is not an absolute http(s) URL
-// with a host, or contains userinfo or a fragment. The error text does
-// not contain the address.
+// with a host, or contains whitespace, userinfo, a fragment, or a host or
+// port that cannot be, or may be read as another address (see
+// [Client.SetWebHook]). The error text does not contain the address.
 var ErrInvalidWebHook = errors.New("corporate: invalid webhook address")
 
 // ErrInsecureWebHook is returned by [Client.SetWebHook] when the
@@ -80,7 +81,8 @@ func (s Settings) Format(f fmt.State, verb rune) {
 // [Settings.RenameRequest]).
 //
 // This is a company-level call: it has no X-Request-Id, and X-Sign
-// covers X-Time and the path.
+// covers X-Time and the path. An answer without id, which the spec
+// requires, is an error wrapping monobank.ErrEmptyResponse.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/settings", http.NoBody)
@@ -89,6 +91,9 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	}
 	var out Settings
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if err := requireField("id", out.ID); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -111,6 +116,14 @@ type webhookRequest struct {
 // Neither error contains the uri, whose path may hold a secret. An empty
 // or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
 // the webhook", which is [Client.DeleteWebHook].
+//
+// uri is sent as it is written. One that may be read as another address is
+// an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
+// % in the host, or a character outside ASCII there that is not a letter, a
+// digit or a mark, or is invisible or full-width; with a part of the host that
+// mixes left-to-right and right-to-left scripts; or with a path segment "."
+// or ".." (also written with %2e). A name that is refused, or that has a
+// letter clients read differently (ß), can be given in its xn-- form.
 //
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be
@@ -157,5 +170,5 @@ func (c *Client) postWebHook(ctx context.Context, uri string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), nil, http.StatusOK)
+	return c.do(req, c.authMaker.New(""), nil, http.StatusOK, http.StatusNoContent)
 }

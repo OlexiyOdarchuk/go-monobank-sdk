@@ -32,18 +32,9 @@ func TestRequestIDAuth_stableAcrossRetries(t *testing.T) {
 		},
 		"POST 201": {
 			status: http.StatusCreated,
-			body:   `{"consentId":"c1","consentStatus":"received"}`,
+			body:   `{"status":"pending"}`,
 			call: func(ctx context.Context, c *Client) error {
-				in := &CreateConsentRequest{
-					Access: AccountAccess{Cards: []AccountAccessRights{{
-						Account: Account{IBAN: "UA413220010000026206347644036", Currency: "UAH"},
-						Rights:  []AccessRight{AccessBalances},
-					}}},
-					ConsentType:     ConsentDetailed,
-					ValidTo:         NewDate(time.Date(2030, 12, 31, 0, 0, 0, 0, time.UTC)),
-					FrequencyPerDay: 4,
-				}
-				_, err := c.CreateConsent(ctx, in, testConsentOptions())
+				_, err := c.RequestTestCertificate(ctx, validCertificateRequest())
 
 				return err
 			},
@@ -82,7 +73,7 @@ func TestRequestIDAuth_stableAcrossRetries(t *testing.T) {
 				monobank.WithHTTPClient(srv.Client()),
 				monobank.WithAuth(RequestIDAuth{NewRequestID: gen}),
 				monobank.WithRetry(2, time.Millisecond, time.Millisecond),
-				// CreateConsent is a POST; without this it is not retried.
+				// RequestTestCertificate is a POST; without this it is not retried.
 				monobank.WithUnsafeRetries(true),
 			)
 			defer func() { _ = cli.Close() }()

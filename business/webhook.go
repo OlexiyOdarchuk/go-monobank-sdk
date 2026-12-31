@@ -86,7 +86,15 @@ func checkWebhookURL(field, raw string) error {
 //
 // Both addresses are required and must be https (no loopback http
 // exception, unlike the personal and corporate SetWebHook), without
-// userinfo or a fragment. A refusal matches [ErrInvalidWebhook] and
+// whitespace, userinfo or a fragment, with a port from 1 to 65535, if any,
+// and a host that can exist. They are sent as they are written; one that may
+// be read as another address is refused: with a backslash; with a % in the
+// host, or a character outside ASCII there that is not a letter, a digit or a
+// mark, or is invisible or full-width; with a part of the host that mixes
+// left-to-right and right-to-left scripts; or with a path segment "." or ".."
+// (also written with %2e). A name that is refused, or that has a letter
+// clients read differently (ß), can be given in its xn-- form. The
+// credentials must not be blank. A refusal matches [ErrInvalidWebhook] and
 // names the field and the rule, never the value.
 // https://corp-api.monobank.ua/docs/#operation/save-webhook
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
@@ -109,6 +117,9 @@ func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 		if f.value == "" {
 			return webhookRefusal(f.name, "it is empty")
 		}
+		if blank(f.value) {
+			return webhookRefusal(f.name, "it is blank")
+		}
 	}
 	if in.TokenSecret == in.SigningSecret {
 		return webhookRefusal("SigningSecret", "it must differ from TokenSecret")
@@ -127,5 +138,5 @@ func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }

@@ -1,9 +1,12 @@
 package relay
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -320,7 +323,7 @@ func TestNameAndExpiryBounds(t *testing.T) {
 		{"name of 257 bytes", `{"name":"` + strings.Repeat("a", 257) + `"}`, http.StatusBadRequest},
 		{"name of 128 two-byte letters", `{"name":"` + strings.Repeat("ї", 128) + `"}`, http.StatusOK},
 		{"name of 129 two-byte letters", `{"name":"` + strings.Repeat("ї", 129) + `"}`, http.StatusBadRequest},
-		{"last second of 9999", `{"expiresAt":253402300799}`, http.StatusOK},
+		{"the latest expiry", `{"expiresAt":253402207200}`, http.StatusOK},
 		{"first second of 10000", `{"expiresAt":253402300800}`, http.StatusBadRequest},
 		{"largest int64", `{"expiresAt":9223372036854775807}`, http.StatusBadRequest},
 	} {
@@ -445,8 +448,10 @@ func FuzzKeyBody(f *testing.F) {
 }
 
 // The errText quotes an unknown field's name as a JSON string
-// (RFC 8259, section 7), cut to 64 characters, with DEL and the C1 controls
-// written as \u escapes too.
+// (RFC 8259, section 7), cut to 64 characters, with the characters that are
+// not drawn as themselves (the set of banktext.IsHidden: DEL, the C1
+// controls, zero-width and bidirectional controls and others) written as
+// \u escapes too.
 func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 	r, err := New(Options{
 		Accounts: []string{"jar"}, Targets: []Target{{URL: "https://static.example/"}},
@@ -469,8 +474,12 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 		{"short escapes", `\b\f\n\r\t`, `"\b\f\n\r\t"`},
 		{"last control character", `\u001F`, `"\u001f"`},
 		{"not escaped by HTML rules", `<a>&'/`, `"<a>&'/"`},
-		{"DEL and a zero width space", "\u007f\u200b", `"\u007f` + "\u200b\""},
+		{"DEL and a zero width space", "\u007f\u200b", `"\u007f\u200b"`},
 		{"C1 controls and a no-break space", "\u0080\u0085\u009f\u00a0", `"\u0080\u0085\u009f` + "\u00a0\""},
+		{"zero width, bidirectional and byte order marks", "a\u200b\u202e\ufeffb", `"a\u200b\u202e\ufeffb"`},
+		{"the same as JSON escapes in the request", `a\u200b\u202e\ufeffb`, `"a\u200b\u202e\ufeffb"`},
+		{"a tag character as a surrogate pair of the request", `a\udb40\udc01b`, `"a\udb40\udc01b"`},
+		{"a tag character as it is", "a\U000e0001b", `"a\udb40\udc01b"`},
 		{"C1 controls as JSON escapes", `\u0080\u0085\u009f`, `"\u0080\u0085\u009f"`},
 		{"line and paragraph separators", "\u2028\u2029", `"\u2028\u2029"`},
 		{"Cyrillic and emoji", `жук 🐞`, `"жук 🐞"`},
@@ -478,6 +487,7 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 		{"40 letters of two bytes", strings.Repeat("ж", 40), `"` + strings.Repeat("ж", 40) + `"`},
 		{"65 characters", strings.Repeat("ж", 64) + "x", `"` + strings.Repeat("ж", 64) + `"`},
 		{"cut before escaping", strings.Repeat(`\u0001`, 65), `"` + strings.Repeat(`\u0001`, 64) + `"`},
+		{"cut before escaping hidden characters", strings.Repeat("\u200b", 65), `"` + strings.Repeat(`\u200b`, 64) + `"`},
 	} {
 		member := `{"` + tt.name + `":1}`
 		for _, req := range []struct{ method, path, body, code string }{
@@ -497,11 +507,126 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 				assert.Equal(t, req.code, errCode(t, rec))
 				var e struct{ ErrText string }
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
-				prefix := "relay: bad request body: "
-				if req.code == "BAD_FILTER" {
-					prefix = "relay: bad filter: "
-				}
-				assert.Equal(t, prefix+"unknown field "+tt.want, e.ErrText)
+				assert.Equal(t, "unknown field "+tt.want, e.ErrText)
+			})
+		}
+	}
+}
+
+// errText has no text of the package's Go errors in front.
+func TestErrorTextsHaveNoPrefix(t *testing.T) {
+	r := adminRelay(t)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	key := issueForTarget(t, r, 2)
+	id, _ := parseKey(key)
+	for _, path := range []string{"1", "2"} {
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://t.example/`+path+`"}`).Code)
+	}
+	for _, tt := range []struct{ method, path, body, code, want string }{
+		{http.MethodPost, "/relay/v1/keys", `[]`, "BAD_REQUEST", "the body must be a JSON object"},
+		{http.MethodPost, "/relay/v1/keys", `{"maxTargets":0}`, "BAD_REQUEST", `the field "maxTargets" must be an integer from 1 to 2147483647`},
+		{
+			http.MethodPost, "/relay/v1/keys", `{"name":"` + strings.Repeat("x", 257) + `"}`, "BAD_REQUEST",
+			"name must be at most 256 bytes of valid UTF-8",
+		},
+		{http.MethodPost, "/relay/v1/keys", `{"expiresAt":1}`, "BAD_REQUEST", "expiresAt must be in the future"},
+		{http.MethodPatch, "/relay/v1/keys/" + id, `{"expiresAt":1}`, "BAD_REQUEST", "expiresAt must be in the future"},
+		{
+			http.MethodPatch, "/relay/v1/keys/" + id, `{"maxTargets":1}`, "BAD_REQUEST",
+			"maxTargets is less than the targets the key has; remove some first",
+		},
+		{
+			http.MethodPost, "/relay/v1/keys", `{"scope":{"accounts":[]}}`, "BAD_FILTER",
+			`the field "accounts" must have at least one value (leave it out to match all)`,
+		},
+		{http.MethodPost, "/relay/v1/keys", `{"relay: bad filter: ":1}`, "BAD_REQUEST", `unknown field "relay: bad filter: "`},
+		{http.MethodPost, pathWebhook, `{"webHookUrl":"no"}`, "BAD_REQUEST", "it must be an absolute URL with a host"},
+		{http.MethodPost, pathWebhook, `{"webHookUrl":"https://a.example/a b"}`, "BAD_REQUEST", "it contains whitespace"},
+		{http.MethodPost, pathWebhook, `{"webHookUrl":"http://a.example/"}`, "TARGET_ADDRESS_FORBIDDEN", "it must be https"},
+		{
+			http.MethodPost, pathTargets, `{"url":"https://a.example:80/"}`, "TARGET_ADDRESS_FORBIDDEN",
+			"the port must be 443 or from 1025 to 65535",
+		},
+	} {
+		rec := call(t, h, tt.method, tt.path, adminSecret, tt.body)
+		assert.Equal(t, tt.code, errCode(t, rec), tt.body)
+		var e struct{ ErrText string }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
+		assert.Equal(t, tt.want, e.ErrText)
+	}
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodPatch, "/relay/v1/keys/"+id, adminSecret, `{"maxTargets":2}`).Code,
+		"as many as are in use")
+}
+
+// Over the maximum the text has the maximum, however large the value is.
+func TestExpiresAtOverTheMaximum(t *testing.T) {
+	h := adminRelay(t).APIHandler()
+	const atMost = "expiresAt must be at most 253402207200"
+	for value, want := range map[string]string{
+		"253402207200":        "",
+		"253402207201":        atMost,
+		"253402300799":        atMost,
+		"9223372036854775000": atMost,
+		"9223372036854775807": atMost,
+		"1":                   "expiresAt must be in the future",
+	} {
+		rec := call(t, h, http.MethodPost, "/relay/v1/keys", adminSecret, `{"expiresAt":`+value+`}`)
+		if want == "" {
+			assert.Equal(t, http.StatusOK, rec.Code, value)
+
+			continue
+		}
+		assert.Equal(t, http.StatusBadRequest, rec.Code, value)
+		assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"`+want+`"}`, rec.Body.String(), value)
+	}
+}
+
+// A body that ends before its length or its last chunk, or whose chunks are
+// broken, is answered 408 as one that is too slow; one that is too long
+// stays 400. OnError hears of none of them.
+func TestBodyThatDoesNotArriveWholeIs408(t *testing.T) {
+	r, err := New(Options{
+		AnyAccount: true,
+		OnError:    func(err error) { t.Errorf("reported: %v", err) },
+		API:        &APIOptions{IngressURL: "https://relay.example/mono/hook", AdminSecret: NewSecret(adminSecret)},
+	})
+	require.NoError(t, err)
+	srv := httptest.NewServer(r.APIHandler())
+	defer srv.Close()
+	const cut = `{"errCode":"BAD_REQUEST","errText":"the body did not arrive whole"}`
+	for _, tt := range []struct {
+		name, header, body string
+		status             int
+		want               string
+	}{
+		{"fewer bytes than the length", "Content-Length: 20", `{"name":"x"`, 408, cut},
+		{"no last chunk", "Transfer-Encoding: chunked", "2\r\n{}\r\n", 408, cut},
+		{"a chunk cut off", "Transfer-Encoding: chunked", "10\r\n{", 408, cut},
+		{"a chunk size that is not a number", "Transfer-Encoding: chunked", "zz\r\n{}\r\n0\r\n\r\n", 408, cut},
+		{
+			"too long", "Content-Length: 65537", strings.Repeat(" ", 65537), 400,
+			`{"errCode":"BAD_REQUEST","errText":"the body is larger than 65536 bytes"}`,
+		},
+	} {
+		for _, endpoint := range []string{"POST /relay/v1/keys", "POST " + pathTargets} {
+			t.Run(tt.name+" "+endpoint, func(t *testing.T) {
+				conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+				require.NoError(t, err)
+				defer func() { _ = conn.Close() }()
+				_, err = io.WriteString(conn, endpoint+" HTTP/1.1\r\nHost: relay.example\r\nX-Token: "+adminSecret+
+					"\r\n"+tt.header+"\r\n\r\n"+tt.body)
+				require.NoError(t, err)
+				tcp, ok := conn.(*net.TCPConn)
+				require.True(t, ok)
+				require.NoError(t, tcp.CloseWrite())
+				resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+				require.NoError(t, err)
+				defer func() { _ = resp.Body.Close() }()
+				got, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				assert.Equal(t, tt.status, resp.StatusCode)
+				assert.JSONEq(t, tt.want, string(got))
 			})
 		}
 	}

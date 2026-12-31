@@ -579,6 +579,7 @@ func (b *fakeBank) overflows(lo, hi int64) bool {
 // holds 500 rows or more, after every row newer than it. It also checks every request against the
 // bank's rules.
 func TestRange_property(t *testing.T) {
+	t.Parallel()
 	const statements = 300
 	var drained, overflowed int
 	for seed := uint64(1); seed <= statements; seed++ {

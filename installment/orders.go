@@ -2,9 +2,16 @@ package installment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -15,12 +22,14 @@ import (
 // An order with the same store_order_id is idempotent — repeating
 // the call returns the same order_id instead of creating a new one.
 //
-// An [*APIError] with a 4xx status means the bank refused the order.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the order.
 // After any other error from the request the outcome is unknown, and
 // the order may exist. That includes a timeout,
-// [ErrIncompleteResponse] (a 201 without an order_id is one) and an
+// [ErrIncompleteResponse] (a success with a missing or blank order_id) and an
 // *APIError with a 5xx status, which a gateway can return after the
-// bank has done the work. Repeat the call with the same store_order_id
+// bank has done the work. The SDK sends the request once ([WithRetry] is for
+// calls that only read). Repeat the call with the same store_order_id
 // to get the order_id.
 //
 // A request that breaks a limit of the published spec, or one of the SDK's
@@ -50,8 +59,11 @@ import (
 //   - FinancialCompanyMerchantInfo.EDRPOUCode: only digits,
 //     [ErrInvalidEDRPOUCode].
 //
-// Lengths are in characters, not bytes. An empty optional field is left
-// out of the request and not checked.
+// Lengths are in characters, not bytes. Empty optional fields are omitted,
+// and so are AdditionalParams and FinancialCompanyMerchantInfo with every
+// field empty, except for [Program.Type]. CreateOrder sends
+// "payment_installments" for an empty Type and preserves any other value.
+// The caller's request is unchanged.
 //
 // The SDK's own rules, which the spec does not state, refuse values that
 // cannot be right: a text of whitespace only names nothing, and an order
@@ -66,28 +78,55 @@ import (
 // ResultCallback, StoreName and IBANAccount, to which the spec gives no
 // limit.
 //
+// The spec documents 201 for a new order and names no status for a repeated
+// store_order_id, so a 200 with an order_id is a success too.
+//
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if err := checkOrder(in); err != nil {
 		return nil, err
 	}
-	var out CreateOrderResponse
-	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
-		return nil, err
+	body := *in
+	body.AvailablePrograms = slices.Clone(in.AvailablePrograms)
+	for i := range body.AvailablePrograms {
+		if body.AvailablePrograms[i].Type == "" {
+			body.AvailablePrograms[i].Type = "payment_installments"
+		}
 	}
-	if out.OrderID == "" {
-		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+	if p := body.AdditionalParams; p != nil && *p == (CreateAdditionalParams{}) {
+		body.AdditionalParams = nil
+	}
+	if m := body.FinancialCompanyMerchantInfo; m != nil && *m == (FinancialCompanyMerchantInfo{}) {
+		body.FinancialCompanyMerchantInfo = nil
+	}
+	var out struct {
+		OrderID string       `json:"order_id"`
+		Message lenient.Text `json:"message"` // says why there is no order_id
+	}
+	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
+		return nil, mayBeDone(err)
+	}
+	if isBlank(out.OrderID) {
+		if out.Message != "" {
+			// The bank says why there is no order.
+			return nil, mayBeDone(fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message))))
+		}
+
+		return nil, mayBeDone(fmt.Errorf("%w: no order_id", ErrIncompleteResponse))
 	}
 
-	return &out, nil
+	return &CreateOrderResponse{OrderID: out.OrderID}, nil
 }
 
 // OrderState returns the order's current state.
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
-// states are terminal. A response without a state is
+// states are terminal. A missing or blank order_id or state gives
 // [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
 // [Client.RejectOrder].
+//
+// The order of a QR cart appears only when the client scans the code; see
+// [Client.CreateQRCartWithResponse].
 //
 // POST /api/order/state  (200 → OrderStateInfo)
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
@@ -105,50 +144,93 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if isBlank(out.OrderID) {
+		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+	}
+	if isBlank(string(out.State)) {
 		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
 	}
 
 	return &out, nil
 }
 
+// mayHaveWorked reports whether err, of a call that changes something, leaves
+// open that the bank did it: the answer was lost, cannot be used or is not a
+// refusal.
+func mayHaveWorked(err error) bool {
+	var answer *APIError
+	var none noAnswer
+
+	return errors.Is(err, ErrIncompleteResponse) || errors.As(err, &answer) && unclear(answer.StatusCode) ||
+		errors.As(err, &none) && !notsent.IsNotSent(err)
+}
+
+// mayBeDone adds to err, of a call that creates or cancels something, that the
+// bank may have done it.
+func mayBeDone(err error) error {
+	if !mayHaveWorked(err) {
+		return err
+	}
+
+	return fmt.Errorf("%w; the operation may have been done", err)
+}
+
+// readBeforeRepeat adds to the error of a call that changes an order, if it
+// [mayHaveWorked], that the bank may have done the work, so that a caller
+// who sees only the text does not repeat the call. Other errors are
+// returned as they are.
+func readBeforeRepeat(err error, done string) error {
+	if !mayHaveWorked(err) {
+		return err
+	}
+
+	return fmt.Errorf("%w; the bank may have %s before repeating", err, done)
+}
+
 // ConfirmOrder confirms that the goods have been handed over — this
 // activates the installment plan. Call in response to a
 // WAITING_FOR_STORE_CONFIRM state.
 //
-// An [*APIError] with a 4xx status means the bank refused the call.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the call.
 // After any other error from the request the outcome is unknown, and
 // the plan may already be active. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
-// gateway can return after the bank has done the work. Check the order
-// with [Client.OrderState].
+// gateway can return after the bank has done the work. Do not repeat the
+// call before reading the order's state with [Client.OrderState].
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	return c.stateCall(ctx, "/api/order/confirm", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID)
+
+	return out, readBeforeRepeat(err, "confirmed the order: read its state with OrderState")
 }
 
 // RejectOrder cancels the order from the merchant's side (for
 // example, the goods are out of stock). Allowed before the goods are
 // handed over.
 //
-// An [*APIError] with a 4xx status means the bank refused the call.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the call.
 // After any other error from the request the outcome is unknown, and
 // the order may already be cancelled. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
-// gateway can return after the bank has done the work. Check the order
-// with [Client.OrderState].
+// gateway can return after the bank has done the work. Do not repeat the
+// call before reading the order's state with [Client.OrderState].
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	return c.stateCall(ctx, "/api/order/reject", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID)
+
+	return out, readBeforeRepeat(err, "cancelled the order: read its state with OrderState")
 }
 
 // ReturnOrder records a return of goods (full or partial).
 // ReturnMoneyToCard: true sends the money back to the client's card;
 // false means the client collects cash at the store.
 //
-// An [*APIError] with a 4xx status means the bank refused the return.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the return.
 // After any other error from the request the outcome is unknown, and
 // the return may already have been made. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
@@ -163,9 +245,10 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // The spec documents one value of ReturnResponse.Status, "OK"
 // (success), and gives refusals as 4xx answers; it does not say
 // whether a 200 can carry anything else. ReturnOrder does not check
-// Status: a 200 is returned with a nil error whatever Status holds,
-// empty included. Treat a value other than "OK" like an error whose
-// outcome is unknown, as above.
+// the value: a 200 with any Status is returned with a nil error. Treat a
+// value other than "OK" like an error whose outcome is unknown, as above.
+// A 200 without a Status, or with a blank one, is [ErrIncompleteResponse].
+// AdditionalParams without NDS is left out of the request.
 //
 // A request that breaks one of these rules is refused and nothing is sent.
 // The checks run in this order, and a request with several faults gets the
@@ -186,10 +269,19 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 	if err := checkReturn(in); err != nil {
 		return nil, err
 	}
-	var out ReturnResponse
-	if err := c.doJSON(ctx, "/api/order/return", in, &out, http.StatusOK); err != nil {
-		return nil, err
+	body := *in
+	if p := body.AdditionalParams; p != nil && *p == (ReturnAdditionalParams{}) {
+		body.AdditionalParams = nil
 	}
+	var out ReturnResponse
+	err := c.doJSON(noretry.With(ctx), "/api/order/return", &body, &out, http.StatusOK)
+	if err == nil && isBlank(out.Status) {
+		err = fmt.Errorf("%w: no status", ErrIncompleteResponse)
+	}
+	if err != nil {
+		return nil, readBeforeRepeat(err, "made the return: read the order with OrderData")
+	}
+
 	return &out, nil
 }
 
@@ -217,19 +309,39 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if reflect.ValueOf(out).IsZero() {
+	if !hasOrderField(&out) {
 		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
 	}
 
 	return &out, nil
 }
 
+// hasOrderField reports whether any field of info is set. A string of
+// whitespace only counts as missing.
+func hasOrderField(info *OrderShortInfo) bool {
+	fields := reflect.ValueOf(info).Elem()
+	for i := range fields.NumField() {
+		f := fields.Field(i)
+		if f.Kind() == reflect.String {
+			if !isBlank(f.String()) {
+				return true
+			}
+		} else if !f.IsZero() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // OrderData returns detailed information about an order, including
 // the return list and the masked card. A response in which every
-// field of OrderShortInfo is missing or zero is [ErrIncompleteResponse],
+// field of OrderShortInfo is missing, zero or whitespace only is
+// [ErrIncompleteResponse],
 // here and in [Client.OrderInfo]. Any one of them may be missing and is
 // then zero, StoreOrderID included: a TotalSum of 0 can mean that the
-// response had none.
+// response had none. An [*APIError] may have an empty Message, here and in
+// [Client.CheckPaid]: decide by its StatusCode.
 //
 // POST /api/order/data  (200 → OrderShortInfo)
 func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo, error) {

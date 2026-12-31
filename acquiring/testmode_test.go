@@ -46,7 +46,7 @@ func newRecorder(t *testing.T) *recorder {
 		rec.mu.Lock()
 		rec.requests = append(rec.requests, string(dump))
 		rec.mu.Unlock()
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(anyAnswer))
 	}))
 	t.Cleanup(rec.srv.Close)
 
@@ -116,7 +116,9 @@ func splitCalls() []acquiringCall {
 				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info}))
 			}},
 			acquiringCall{"WalletPayment/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
-				return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, Currency: currency.UAH, MerchantPaymInfo: info}))
+				return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
+					CardToken: "tok", Amount: 100, Currency: currency.UAH, InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: info,
+				}))
 			}},
 		)
 	}
@@ -229,7 +231,9 @@ func TestTestModeSendsBasketWithoutSplit(t *testing.T) {
 		require.NoError(t, err)
 		_, err = cli.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info})
 		require.NoError(t, err)
-		_, err = cli.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, MerchantPaymInfo: info})
+		_, err = cli.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
+			CardToken: "tok", Amount: 100, Currency: currency.UAH, InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: info,
+		})
 		require.NoError(t, err)
 		assert.Len(t, rec.take(), 3)
 	}
@@ -242,7 +246,9 @@ func TestTestModeSendsSyncPayment(t *testing.T) {
 	cli := rec.client(acquiring.WithMode(acquiring.ModeTest))
 	ctx := t.Context()
 	for _, info := range []*acquiring.SyncMerchantPaymInfo{nil, {}, {Reference: "ref-1", Destination: "order"}} {
-		_, err := cli.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, MerchantPaymInfo: info})
+		_, err := cli.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
+			Amount: 100, Currency: currency.UAH, CardData: &acquiring.SyncCardData{}, MerchantPaymInfo: info,
+		})
 		require.NoError(t, err)
 		assert.Len(t, rec.take(), 1)
 	}
@@ -334,7 +340,7 @@ func unguardedCalls() []acquiringCall {
 			return errOf(c.CancelInvoicePartial(ctx, &acquiring.PartialCancelRequest{InvoiceID: wireInvoiceID, Amount: 1}))
 		}},
 		{name: "FinalizeInvoice", call: func(ctx context.Context, c *acquiring.Client) error {
-			return errOf(c.FinalizeInvoice(ctx, &acquiring.FinalizeRequest{InvoiceID: wireInvoiceID}))
+			return errOf(c.FinalizeInvoice(ctx, &acquiring.FinalizeRequest{InvoiceID: wireInvoiceID, Amount: 1}))
 		}},
 		{name: "FinalizeInvoicePartial", call: func(ctx context.Context, c *acquiring.Client) error {
 			return errOf(c.FinalizeInvoicePartial(ctx, &acquiring.PartialFinalizeRequest{InvoiceID: wireInvoiceID, Amount: 1}))
@@ -420,12 +426,12 @@ func TestTestModeInFmt(t *testing.T) {
 	}
 	assert.Contains(t, fmt.Sprintf("%+v", test), "mode:test")
 	assert.Contains(t, fmt.Sprintf("%+v", *test), "mode:test")
-	assert.Contains(t, fmt.Sprintf("%#v", test), `mode:"test"`)
+	assert.Contains(t, fmt.Sprintf("%#v", test), "mode:test")
 	assert.Contains(t, fmt.Sprintf("%+v", production), "mode:production")
 
 	var buf bytes.Buffer
 	slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "client", test)
-	assert.Contains(t, buf.String(), "mode:test")
+	assert.Contains(t, buf.String(), "client.mode=test")
 	assert.NotContains(t, buf.String(), testModeToken)
 }
 

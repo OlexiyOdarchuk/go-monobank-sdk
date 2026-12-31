@@ -5,11 +5,13 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -43,8 +45,14 @@ var (
 // function strips both wrappers and returns a ready
 // *ecdsa.PublicKey.
 //
-//	keyResp, _ := cli.PubKey(ctx)
+//	keyResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
 //	pub, err := acquiring.ParsePubKey([]byte(keyResp.Key))
+//	if err != nil {
+//		return err
+//	}
 //	// ... use pub for VerifyWebhook
 //
 // See also [ServerKey.Public] for convenience.
@@ -101,10 +109,19 @@ func (k *ServerKey) Public() (*ecdsa.PublicKey, error) {
 // [Client.PubKey] and cache it; the docs say to re-request it only
 // when verification with the current key stops working.
 //
-//	pubResp, _ := cli.PubKey(ctx)
-//	pub, _ := pubResp.Public()
+//	pubResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	pub, err := pubResp.Public()
+//	if err != nil {
+//		return err
+//	}
+//
+//	// In the handler that receives the webhook:
 //	if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
-//	    http.Error(w, "bad sig", http.StatusUnauthorized); return
+//		http.Error(w, "bad sig", http.StatusUnauthorized)
+//		return
 //	}
 //
 // IMPORTANT: a valid signature only proves the body came from Mono
@@ -121,15 +138,30 @@ func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
 	}
-	sig, err := base64.StdEncoding.DecodeString(xSign)
+	sig, err := decodeSignature(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+		return err
 	}
 	hash := sha256.Sum256(body)
 	if !ecdsa.VerifyASN1(pub, hash[:], sig) {
 		return ErrBadSignature
 	}
 	return nil
+}
+
+// decodeSignature decodes X-Sign and refuses what no key can verify: not
+// base64, or not an ASN.1 sequence of two integers.
+func decodeSignature(xSign string) ([]byte, error) {
+	sig, err := base64.StdEncoding.DecodeString(xSign)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+	}
+	var der struct{ R, S *big.Int }
+	if rest, err := asn1.Unmarshal(sig, &der); err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("%w: X-Sign is not DER", ErrBadSignature)
+	}
+
+	return sig, nil
 }
 
 // parseModifiedDate tolerates the small set of layouts Mono has been
@@ -151,6 +183,18 @@ func parseModifiedDate(s string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
+}
+
+// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook.
+func bodyModifiedDate(body []byte) (time.Time, error) {
+	var probe struct {
+		ModifiedDate string `json:"modifiedDate"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return time.Time{}, fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
+	}
+
+	return parseModifiedDate(probe.ModifiedDate)
 }
 
 // VerifyWebhookFresh is VerifyWebhook plus a check that the payload's
@@ -177,15 +221,7 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
 		return err
 	}
-	// Parse just modifiedDate without forcing a full ParseWebhook so
-	// callers cannot accidentally rely on partially-trusted data.
-	var probe struct {
-		ModifiedDate string `json:"modifiedDate"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
-		return fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
-	}
-	t, err := parseModifiedDate(probe.ModifiedDate)
+	t, err := bodyModifiedDate(body)
 	if err != nil {
 		return err
 	}
@@ -208,6 +244,10 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // payment-direct and wallet/payment it still says that no "expired"
 // webhook is sent. This function does not filter by status: an
 // "expired" body decodes like any other.
+//
+// A field that is absent or null is left at its zero value, so check that
+// InvoiceID, Status, Amount and Currency came before acting on the state;
+// [WebhookHandler] does.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —

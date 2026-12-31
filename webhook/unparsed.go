@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/vtopc/epoch"
 
@@ -18,16 +20,16 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
 // ErrUnparsed is wrapped by the error [Options.OnError] receives for a
-// signed event that [Parse] refuses when [Options.OnUnparsed] is not
-// set. The error's text is [Unparsed.Message].
+// signed event for [Options.OnUnparsed] when that is not set. The error's text is [Unparsed.Message].
 var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 
 // ErrUnparsedOtherAccount is wrapped by the error [Options.OnError]
-// receives for a signed event that [Parse] refuses whose data.account is
-// readable and not in [Options.Accounts]: the handler answers it 200
+// receives for a signed event for [Options.OnUnparsed] whose data.account
+// is readable and not in [Options.Accounts]: the handler answers it 200
 // without calling OnUnparsed. The error carries the reason, never the
 // account or another value from the body.
 var ErrUnparsedOtherAccount = errors.New("webhook: skipped an event this SDK could not read: its account is not in Accounts")
@@ -58,9 +60,11 @@ const maxReason = 200
 const shapeNote = "every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
 	"is a type the SDK knows, are kept; other keys are shown as \"?\""
 
-// Unparsed is a signed event that [Parse] refuses: a value of another
-// JSON type than the SDK expects, or a body that is not JSON. The
-// handler gives it to [Options.OnUnparsed].
+// Unparsed is a signed event that [Parse] refuses (a value of another JSON
+// type than the SDK expects, or a body that is not JSON), or one without a
+// field the spec shows in every event, which would look like a payment with
+// empty fields. The handler gives it to [Options.OnUnparsed], which lists
+// the fields.
 //
 // [Unparsed.LogValue] and [Unparsed.Format] show only the reason and the
 // body's size: the body carries personal data.
@@ -70,9 +74,10 @@ type Unparsed struct {
 	// IBANs of counterparties. The handler reads each request into a
 	// buffer of its own, so Body may be kept after OnUnparsed returns.
 	Body []byte
-	// Reason says why Parse refused the body: the path of the field and
+	// Reason says why the event was not read: the path of the field and
 	// what JSON type was expected and what came, for example
-	// "data.statementItem.amount: expected an integer, got a string". It
+	// "data.statementItem.amount: expected an integer, got a string", or
+	// "data.statementItem.id: missing". It
 	// never contains a value from the body.
 	Reason string
 }
@@ -98,7 +103,8 @@ func (u Unparsed) err() error {
 // version, the platform and Go version, the kind ("unparsed") and place
 // ("webhook:statement"), the reason, and the event with every value
 // replaced by its JSON type. Keys are kept only when they are JSON names
-// of the SDK's own types ([Response], [Data], [bank.Transaction]), in any
+// of the SDK's own types ([Response], [Data], [bank.Transaction], and
+// [personal.PaymentStatus] for the state of a payment), in any
 // case of ASCII letters, as the decoder matches them; other keys are
 // shown as "?". The value of the top-level "type" is kept only when it is
 // a Type* constant. A body that is not JSON is reported by its length
@@ -149,10 +155,14 @@ func (u Unparsed) issue() *undoc.IssueFields {
 		Reason:    reason,
 		ShapeNote: shapeNote,
 	}
-	if path := reasonPath(reason); path != "" {
+	keys := knownKeys()
+	if isPayment(u.Body) {
+		keys = paymentKeys()
+	}
+	if path := reasonPath(reason, keys); path != "" {
 		f.Title += " (" + path + ")"
 	}
-	shape, isJSON, cut := eventShape(u.Body, maxIssueURL)
+	shape, isJSON, cut := eventShape(u.Body, keys, maxIssueURL)
 	if !isJSON {
 		f.Shape = fmt.Sprintf("The body is not JSON the SDK can decode: %d bytes.", len(u.Body))
 
@@ -167,13 +177,13 @@ func (u Unparsed) issue() *undoc.IssueFields {
 // reason has none ("the body is not JSON", "body: expected an object")
 // or one of its keys is not a JSON name of the SDK's types, as in an
 // Unparsed built by hand.
-func reasonPath(reason string) string {
+func reasonPath(reason string, keys undoc.Names) string {
 	path, _, found := strings.Cut(reason, ": ")
 	if !found || len(path) > maxPath {
 		return ""
 	}
 	for _, key := range strings.Split(path, ".") {
-		if !knownKey(key) {
+		if !keys.Has(key) {
 			return ""
 		}
 	}
@@ -187,8 +197,16 @@ func reasonPath(reason string) string {
 var models = sync.OnceValue(func() *undoc.Registry {
 	r := undoc.NewRegistry()
 	r.Keys(reflect.TypeFor[bank.Transaction](), reflect.TypeFor[bank.Transaction]())
+	// personal.PaymentStatus reads the keys of its own tags too.
+	r.Keys(reflect.TypeFor[personal.PaymentStatus](), reflect.TypeFor[personal.PaymentStatus]())
+	undoc.Enum(r, personal.PaymentAwaitingConfirmation, personal.PaymentConfirmed, personal.PaymentProcessing,
+		personal.PaymentSuccess, personal.PaymentPartiallyCompleted, personal.PaymentFailed, personal.PaymentDeclined,
+		personal.PaymentExpired, personal.PaymentCancelled)
+	undoc.Enum(r, personal.PaymentLegPlanned, personal.PaymentLegProcessing, personal.PaymentLegSuccess, personal.PaymentLegFailed)
+	undoc.Enum(r, personal.PaymentReceiverIBAN, personal.PaymentReceiverCard, personal.PaymentReceiverPhone)
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
+	r.Leaf(reflect.TypeFor[time.Time](), undoc.String)
 
 	return r
 })
@@ -197,6 +215,12 @@ var models = sync.OnceValue(func() *undoc.Registry {
 // these keys are shown in a report: any other key may be data (an
 // account id or a name used as a key).
 var knownKeys = sync.OnceValue(func() undoc.Names { return models().Names(reflect.TypeFor[Response]()) })
+
+// paymentKeys are the JSON names of personal.PaymentStatus and the types
+// under it, shown in the report of a payment's state.
+var paymentKeys = sync.OnceValue(func() undoc.Names {
+	return models().Names(reflect.TypeFor[personal.PaymentStatus]())
+})
 
 // knownKey reports whether k is one of knownKeys, compared under ASCII
 // case folding as the decoder matches keys.
@@ -217,39 +241,164 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 	return account, ok && account != ""
 }
 
-// otherType reports whether body has a single top-level "type" that is a
-// string other than StatementItem, read as the relay reads it. Parse
-// refuses such a body when its data has another shape than Data, but
-// the event is of a type the SDK does not know, not a broken one.
+// otherType reports whether body is an event of a type the SDK does not know.
+// Parse refuses such a body when its data has another shape than Data, but it
+// is not a broken one.
 func otherType(body []byte) bool {
+	_, ok := unknownType(body)
+
+	return ok
+}
+
+// unknownType gives the single top-level "type" of body when that is a string
+// other than StatementItem, read as the relay reads it.
+func unknownType(body []byte) (name string, ok bool) {
 	root, ok := eventjson.Read(body)
 	if !ok {
-		return false
+		return "", false
 	}
 	o, _ := root.(eventjson.Object)
-	v, found, single := o.Member("type")
-	s, isString := v.(string)
+	v, _, single := o.Member("type")
+	name, isString := v.(string)
+	if !single || !isString || name == TypeStatementItem {
+		return "", false
+	}
 
-	return found && single && isString && s != TypeStatementItem
+	return name, true
 }
 
 // eventShape renders body with every value replaced by its JSON type, at
 // most limit bytes of it; cut says it was longer. The output is ASCII.
 // isJSON is false, and shape empty, when body is not JSON the standard
 // decoder reads.
-func eventShape(body []byte, limit int) (shape []byte, isJSON, cut bool) {
-	return undoc.LegacyShape(body, knownKeys(), []string{TypeStatementItem}, limit)
+func eventShape(body []byte, keys undoc.Names, limit int) (shape []byte, isJSON, cut bool) {
+	return undoc.LegacyShape(body, keys, []string{TypeStatementItem}, limit)
 }
 
-// unparsedKey is the deduper's key of a body Parse refused: it has no
-// transaction id that can be read.
+// unparsedKey is the deduper's key of a body without a transaction id that
+// can be read.
 func unparsedKey(body []byte) string {
 	sum := sha256.Sum256(body)
 
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// unparsedReason says why Parse refuses body. It is built from the
+// missingField says which field a StatementItem event that Parse reads lacks,
+// or "" when it has them all: the spec shows id, time, amount and
+// currencyCode in every event. account is asked for only when the handler
+// selects by it. Parse leaves an absent or null field at its zero value, so
+// the same decoder is asked again, and both agree on what a key is.
+//
+// The item is read on its own: of a "statementItem" that comes twice Parse
+// keeps the last one alone, while encoding/json would merge the two here.
+func missingField(body []byte, account bool) string {
+	var v struct {
+		Data struct {
+			Account *string         `json:"account"`
+			Item    json.RawMessage `json:"statementItem"`
+		} `json:"data"`
+	}
+	const unread = "the body could not be decoded"
+	if json.Unmarshal(body, &v) != nil {
+		return unread
+	}
+	switch {
+	case account && blank(v.Data.Account):
+		return "data.account: missing"
+	case absent(v.Data.Item):
+		return "data.statementItem: missing"
+	}
+	var item struct {
+		ID       *string         `json:"id"`
+		Time     json.RawMessage `json:"time"`
+		Amount   json.RawMessage `json:"amount"`
+		Currency json.RawMessage `json:"currencyCode"`
+	}
+	if json.Unmarshal(v.Data.Item, &item) != nil {
+		return unread
+	}
+	switch {
+	case blank(item.ID):
+		return "data.statementItem.id: missing"
+	case absent(item.Time):
+		return "data.statementItem.time: missing"
+	case absent(item.Amount):
+		return "data.statementItem.amount: missing"
+	case absent(item.Currency):
+		return "data.statementItem.currencyCode: missing"
+	}
+
+	return ""
+}
+
+func blank(s *string) bool { return s == nil || strings.TrimSpace(*s) == "" }
+
+func absent(v json.RawMessage) bool { return len(v) == 0 || string(v) == "null" }
+
+// isPayment reports whether body is the final state of a payment
+// ([Options.OnPayment]) and not an event: an object with a "paymentId" and
+// no "type".
+func isPayment(body []byte) bool { return hasKey(body, "paymentId") && !hasKey(body, "type") }
+
+// hasKey reports whether body is an object with key, in any letter case, as
+// encoding/json matches the keys Parse reads.
+func hasKey(body []byte, key string) bool {
+	root, _ := eventjson.Read(body)
+	o, _ := root.(eventjson.Object)
+
+	return slices.ContainsFunc(o, func(m eventjson.Member) bool { return strings.EqualFold(m.Key, key) })
+}
+
+// paymentFields are the fields of a payment's final state, strict for the
+// ones that say what happened to which payment. The rest is there for its
+// names, which a report shows.
+type paymentFields struct {
+	PaymentID *string `json:"paymentId"`
+	Status    *string `json:"status"`
+	Amount    *int64  `json:"amount"`
+	Currency  *int32  `json:"ccy"`
+
+	ExternalID json.RawMessage `json:"externalId"`
+	Purpose    json.RawMessage `json:"purpose"`
+	Receiver   json.RawMessage `json:"receiver"`
+	Legs       json.RawMessage `json:"legs"`
+	ExpiresAt  json.RawMessage `json:"expiresAt"`
+	Modified   json.RawMessage `json:"modified"`
+}
+
+// readPayment reads the final state of a payment. reason is "" when it has
+// the fields that say what happened to which payment; otherwise it says
+// what is wrong, without a value from the body. personal.PaymentStatus
+// leaves an amount or a currency it cannot read at zero, so they are read
+// here strictly.
+func readPayment(body []byte) (payment *personal.PaymentStatus, reason string) {
+	var v paymentFields
+	if json.Unmarshal(body, &v) != nil {
+		if m, ok := models().Mismatch(body, reflect.TypeFor[paymentFields]()); ok {
+			return nil, m.Text()
+		}
+
+		return nil, "the body could not be decoded"
+	}
+	switch {
+	case blank(v.PaymentID):
+		return nil, "paymentId: missing"
+	case blank(v.Status):
+		return nil, "status: missing"
+	case v.Amount == nil:
+		return nil, "amount: missing"
+	case v.Currency == nil:
+		return nil, "ccy: missing"
+	}
+	payment = new(personal.PaymentStatus)
+	if json.Unmarshal(body, payment) != nil {
+		return nil, "the body could not be decoded"
+	}
+
+	return payment, ""
+}
+
+// unparsedReason says why no typed function gets body. It is built from the
 // decoder's expectations and the JSON kinds in the body, never from the
 // decoder's error text, which can quote a value ("number 1.5", or the
 // strconv error epoch.Seconds wraps).
@@ -261,8 +410,19 @@ func unparsedReason(body []byte) string {
 
 		return "the body is not JSON"
 	}
+	if isPayment(body) {
+		if _, reason := readPayment(body); reason != "" {
+			return reason
+		}
+	}
 	if m, ok := models().Mismatch(body, reflect.TypeFor[Response]()); ok {
 		return m.Text()
+	}
+	if reason := missingField(body, false); reason != "" {
+		return reason
+	}
+	if reason := missingField(body, true); reason != "" {
+		return reason
 	}
 
 	return "the body could not be decoded"

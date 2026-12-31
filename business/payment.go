@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
-
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
@@ -20,10 +18,11 @@ import (
 // counting from 1. The calls that return it are the payment instruction
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
-// empty and is not a UUID; the amount of a recipient),
+// empty and is not a UUID; the amount of a recipient; a required field that
+// is empty or blank; the dates; the tax number and the document),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
-// not a UUID), the payslip calls [Client.UploadPayslips],
+// not a UUID; no registry; the tax number and the document), the payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
@@ -32,10 +31,19 @@ import (
 // [Client.SearchContacts] (the same, and a query of 1 or 2 characters),
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
 // [Client.ContactByID], [Client.DeleteContact] and
-// [Client.DeleteContactsBatch] (an id that is not a UUID), and
-// [Client.Statement] (a limit above 500); for [Client.PreparePayment] also
-// an Idempotency-Key that is not empty and is outside 3 to 256 characters.
-// Each one lists its limits.
+// [Client.DeleteContactsBatch] (an id that is not a UUID),
+// [Client.CreateContact] (the tax number and the document),
+// [Client.Statement] (a limit above 500) and [Client.AccountBalances] (the
+// dates). [Client.PreparePayment] also returns it for an Idempotency-Key
+// outside 3 to 256 characters, or with whitespace at its ends or control
+// characters. Each one lists its limits.
+//
+// The SDK also returns this error for an empty or blank path id in
+// [Client.Account], [Client.AccountBalances], [Client.PaymentState],
+// [Client.Statement] and [Client.StatementAll]; for an empty or blank id in
+// a query or a body in [Client.PaymentStateByReference],
+// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips];
+// and for a blank value in [Client.PreparePayment], which lists the fields.
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -43,25 +51,33 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // returned [PaymentPrepared.ID] is the key for polling the state via
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
+// An error that says that an earlier attempt may have done the operation, a 4xx
+// after a 502 for example, is to be repeated only with that key.
 // An empty key is [ErrIdempotencyKeyRequired].
 //
-// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body: the draft may exist, but nothing here names
-// it. A repeat with the same key is safe but may bring the same answer;
-// if you set ExternalReference, [Client.PaymentStateByReference] finds
-// the payment by it.
+// A 200 without an id, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body: the
+// draft may exist, but nothing here names it. A repeat with the same key
+// is safe but may bring the same answer; if you set ExternalReference,
+// [Client.PaymentStateByReference] finds the payment by it.
 //
 // The limits of the spec are checked first, and a value outside them is
 // [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
-//   - idempotencyKey: 3 to 256, when not empty
-//   - Destination: 6 to 420
+//   - idempotencyKey: 3 to 256, when not empty, without whitespace at its
+//     ends (a header loses it, so two keys could become the same one) and
+//     without control characters; any other key is sent as it is
+//   - Destination: 6 to 420 and not blank
 //   - Amount: 1 to 10000000000 minor units
+//   - Currency: 980, the only one the spec allows; "UAH" is refused
 //   - PayCode: exactly 3, when set
 //   - AdditionalInfo: 6 to 130 without a line break, when set
-//   - ExternalReference: 3 to 256, when set
+//   - ExternalReference: 3 to 256 and not blank, when set
 //   - UltimateDebit.Name: 3 to 240, when UltimateDebit is set
+//
+// SenderIBAN, Receiver.IBAN, Receiver.EDRPOU, Receiver.Name and, when
+// UltimateDebit is set, its ID must not be empty or blank either.
 //
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
@@ -74,6 +90,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, ErrIdempotencyKeyRequired
 	}
 	if err := checkLength("Idempotency-Key", idempotencyKey, minPaymentKeyLength, maxPaymentKeyLength); err != nil {
+		return nil, err
+	}
+	if err := checkHeaderValue("Idempotency-Key", idempotencyKey); err != nil {
 		return nil, err
 	}
 	if err := checkPaymentRequest(in); err != nil {
@@ -94,22 +113,12 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
-		return nil, noFieldError("id")
+	if strings.TrimSpace(out.ID) == "" {
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
 }
-
-// noFieldError reports a 200 whose body lacks the field it names, the one
-// the call is made for. It has its own type because the text of
-// [monobank.ErrEmptyResponse], which it unwraps to, says that there was no
-// body, and here there may be one.
-type noFieldError string
-
-func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
-
-func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
 // of the prepare operation (minLength 3, maxLength 256).
@@ -119,6 +128,10 @@ const (
 	minPaymentKeyLength = 3
 	maxPaymentKeyLength = 256
 )
+
+// paymentCurrency is "the only possible currency" of CreatePaymentRequest:
+// the numeric ISO 4217 code of the hryvnia.
+const paymentCurrency = "980"
 
 // lineTerminators are the characters that "." does not match in an
 // ECMA 262 pattern, the dialect OpenAPI uses.
@@ -132,9 +145,18 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	if err := checkLength("destination", in.Destination, 6, 420); err != nil {
 		return err
 	}
+	if err := checkNotBlank("destination", in.Destination); err != nil {
+		return err
+	}
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
 			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
+	}
+	if in.Currency != paymentCurrency {
+		return fmt.Errorf("%w: currency must be %s", ErrInvalidRequest, paymentCurrency)
+	}
+	if err := checkPaymentNames(in); err != nil {
+		return err
 	}
 	if in.PayCode != "" {
 		if err := checkLength("payCode", in.PayCode, 3, 3); err != nil {
@@ -153,9 +175,41 @@ func checkPaymentRequest(in *PaymentRequest) error {
 		if err := checkLength("externalReference", in.ExternalReference, 3, 256); err != nil {
 			return err
 		}
+		if err := checkNotBlank("externalReference", in.ExternalReference); err != nil {
+			return err
+		}
 	}
 	if in.UltimateDebit != nil {
+		if err := checkNotBlank("ultimateDebit.id", in.UltimateDebit.ID); err != nil {
+			return err
+		}
+
 		return checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240)
+	}
+
+	return nil
+}
+
+// checkPaymentNames refuses a blank value in the fields that the spec marks
+// as required and that say who pays whom.
+func checkPaymentNames(in *PaymentRequest) error {
+	for _, f := range []struct{ name, value string }{
+		{"senderIban", in.SenderIBAN},
+		{"receiver.iban", in.Receiver.IBAN},
+		{"receiver.edrpou", in.Receiver.EDRPOU},
+		{"receiver.name", in.Receiver.Name},
+	} {
+		if err := checkNotBlank(f.name, f.value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkNotBlank(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%w: %s is empty or blank", ErrInvalidRequest, field)
 	}
 
 	return nil
@@ -180,12 +234,16 @@ func checkLength(field, value string, minLen, maxLen int) error {
 // state implies the result should be looked up in the statement via
 // [Client.Operation]).
 //
-// A 200 without a state is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body, and says nothing about the payment. The spec
-// lists no state for "not known yet". An answer without the id is
-// accepted.
+// A 200 without a state, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body, and says
+// nothing about the payment. The spec lists no state for "not known yet".
+// An answer without the id is accepted. An empty or blank id returns
+// [ErrInvalidRequest] before sending.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state
 func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, error) {
+	if err := checkPathID("id", id); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payment/"+url.PathEscape(id)+"/state", http.NoBody)
 	if err != nil {
@@ -195,7 +253,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if strings.TrimSpace(string(out.State)) == "" {
 		return nil, noFieldError("state")
 	}
 
@@ -207,10 +265,15 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 // the network failed after PreparePayment and you do not know the id
 // but do know your reference.
 //
-// A 200 without a state is an error, as in [Client.PaymentState]. An
+// A missing or blank state is an error, as in [Client.PaymentState]. An
 // answer without the id is accepted, and PaymentState.ID is then empty.
+// An empty or blank externalReference returns [ErrInvalidRequest] before
+// the request.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state-by-external-reference
 func (c *Client) PaymentStateByReference(ctx context.Context, externalReference string) (*PaymentState, error) {
+	if strings.TrimSpace(externalReference) == "" {
+		return nil, fmt.Errorf("%w: externalReference is empty or blank", ErrInvalidRequest)
+	}
 	q := url.Values{}
 	q.Set("externalReference", externalReference)
 	uri := "/ext/v1/payment/state?" + q.Encode()
@@ -223,7 +286,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if strings.TrimSpace(string(out.State)) == "" {
 		return nil, noFieldError("state")
 	}
 

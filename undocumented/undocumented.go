@@ -5,13 +5,18 @@
 //
 // For each such behaviour the SDK logs one warn per process, at level
 // Warn, with a link to a prefilled issue. The link and the warn are
-// built in the process and nothing is sent. A report holds names and
-// JSON types only, never a value from a request or a response; the one
-// exception is an unknown enum value that is a plain short word, which
-// the local link and warn show.
+// built in the process. A report holds names and JSON types only, never a
+// value from a request or a response; the one exception is an unknown enum
+// value that is a plain short word, which the local link and warn show, and
+// which is never sent. An unknown gender or kind of identity document is not
+// shown either.
 //
-// No client or handler produces reports yet: this version has the
-// configuration and the [Report] type.
+// Nothing is sent unless the application asks for it with
+// [Config].Autoreport.
+//
+// The webhook handlers of webhook, acquiring, corporate
+// (BankRequestHandler), installment and business make reports, and only of a
+// delivery whose signature they verified. No client makes them yet.
 package undocumented
 
 import (
@@ -41,25 +46,53 @@ func Configure(c Config) {
 
 // Config is the process-wide configuration that [Configure] sets.
 type Config struct {
-	// Autoreport, when set, is consent to send each report (names and
-	// JSON types only, no values) in the background. It is accepted
-	// now, but sending arrives later: for now the SDK only logs the
-	// warn. Off by default.
+	// Autoreport is the application's consent to send each report (names
+	// and JSON types only, no values; [Report.JSON] is the exact payload) to
+	// https://monobank.ishawyha.dev/report/v1, the server of the SDK's
+	// maintainer, not of the bank. The server stores the report, and once an
+	// hour it opens public issues from the stored reports, at most five new
+	// ones a day, or updates those there are. An issue counts the days on
+	// which the behaviour was seen, not the reports. Off by default.
 	//
-	// Reports go to the SDK's maintainers, not to the bank. The sender,
-	// when it exists, identifies itself with the SDK's own User-Agent
-	// ([monobank.UserAgent]) and never with the application's part set on
-	// a client.
+	// A report is sent once per process, in the background, at most two at a
+	// time and 20 an hour, each within 5 seconds. A report over a limit is
+	// dropped, and may go when the SDK sees the behaviour again. The call
+	// that saw it does not wait and is not changed. A failed send is not
+	// repeated and is logged at level Debug only. The request goes through
+	// an HTTP client of its own, with the proxy of the environment, and
+	// identifies itself by the SDK's name and version. Like any request, it
+	// shows the server the program's IP address.
+	//
+	// Withdrawing it with another [Configure] stops a send that has not
+	// started.
+	//
+	// Not sent, and the warn then says why: a report from a test binary,
+	// from a program that go run started or that is built for a debugger or
+	// with a sanitizer, with an SDK version that is not a release (a
+	// commit, a pre-release or a replaced module), of a client whose base
+	// URL or HTTP client was changed, of a webhook receiver whose keys do
+	// not come from the SDK's own client, or with a part the server does
+	// not know, such as an endpoint that is not in its list.
+	//
+	// The webhooks of business and installment are signed with a secret, so
+	// an event that the application signs itself, with a secret of its own,
+	// counts as the bank's: leave Autoreport off in such a test set-up.
 	Autoreport bool
-	// OnReport, when set, is to receive every report, for applications
-	// that collect reports themselves. It is accepted now, but it is
-	// not called yet: it arrives with sending.
+	// OnReport, when set, gets every report, for applications that collect
+	// reports themselves, with or without Autoreport and also when the
+	// report is not sent. It is called once per report and process, in a
+	// background goroutine and under the same limits: while it runs it holds
+	// one of the two places, and reports are dropped while both are busy, so
+	// keep it quick. If it panics, the SDK logs the panic's type at Warn and
+	// goes on.
 	OnReport func(Report)
 	// Logger receives the warn and any message about the reports where
 	// the code that noticed the behaviour has no logger of its own.
 	// Nil: slog.Default(), read when the warn is logged. The warn is
-	// logged synchronously, on the goroutine of the SDK call that saw the
-	// behaviour, once per report. If the logger panics, the SDK stops
+	// logged once per report: for a webhook on a goroutine of its own, so
+	// that a slow logger does not hold up the answer to the bank, and
+	// otherwise synchronously, on the goroutine of the SDK call that saw the
+	// behaviour. If the logger panics, the SDK stops
 	// looking for undocumented behaviour for the rest of the process;
 	// nothing else changes, and the call returns as it would have.
 	Logger *slog.Logger
@@ -91,6 +124,9 @@ type Report struct {
 	// under every verb, wherever a Report is held.
 	get func() *undoc.Report
 }
+
+// monobanktest gets the reports as this package gives them to OnReport.
+func init() { undoc.Public = func(r *undoc.Report) any { return wrap(r) } }
 
 func wrap(r *undoc.Report) Report { return Report{func() *undoc.Report { return r }} }
 
@@ -145,7 +181,8 @@ func (r Report) IssueURL() string {
 	return rep.IssueURL()
 }
 
-// Message is the text of the warn the SDK logs for the report.
+// Message is the text of the warn the SDK logs for the report, which also
+// says whether Autoreport may send it.
 func (r Report) Message() string {
 	rep := r.report()
 	if rep == nil {
@@ -155,8 +192,8 @@ func (r Report) Message() string {
 	return rep.Warn()
 }
 
-// JSON is the report's payload, as sending would send it: names and JSON
-// types only. Each call returns a new copy.
+// JSON is the report's payload, exactly as Autoreport sends it: names and
+// JSON types only. Each call returns a new copy.
 func (r Report) JSON() []byte {
 	rep := r.report()
 	if rep == nil {

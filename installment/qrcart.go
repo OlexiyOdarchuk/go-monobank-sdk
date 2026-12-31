@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // QRCartIdentifierResponse is the 201 body of POST /api/v1/qr/cart.
@@ -26,8 +28,10 @@ type QRCartIdentifierResponse struct {
 //
 // How the QR flow differs from [Client.CreateOrder], per the docs:
 //
-//   - The returned ID is the order_id. Until the client scans the
-//     code, [Client.OrderState] returns 404 — that is expected.
+//   - The returned ID is the order_id. The order appears when the
+//     client scans the code, and until then [Client.OrderState] returns
+//     404 — that is expected. The stage environment gave a 400 for the ID
+//     of a new cart (seen on 2026-12-24); the spec names only the 404.
 //   - No [Client.ConfirmOrder] call is needed: the order is confirmed
 //     automatically, and no WAITING_FOR_STORE_CONFIRM callback is sent.
 //   - The cart lives 15 minutes. If the code is not scanned, a
@@ -35,6 +39,8 @@ type QRCartIdentifierResponse struct {
 //     sent. If the client scanned it but did not confirm within 15
 //     minutes, no callback is sent at all, so poll
 //     [Client.OrderState] until a final state.
+//   - The sandbox checks only the signature and the form of the request;
+//     it does not reproduce a cart. Test the flow on [BaseURLStage].
 //
 // Errors worth handling separately: 400 (malformed request, or the
 // qr_id does not belong to this store), 401 (invalid signature),
@@ -42,16 +48,16 @@ type QRCartIdentifierResponse struct {
 // store_order_id was already used — even for a cancelled cart — or
 // the QR code already has an active cart).
 //
-// An [*APIError] with a 4xx status means the bank refused this
-// request. After any other error from the request the outcome is
-// unknown, and the cart may be attached to the QR code. That includes
-// a timeout, [ErrIncompleteResponse] (a 201 without an id is one) and
-// an *APIError with a 5xx status, which a gateway can return after the
-// bank has done the work. Do not repeat the call: if the cart exists,
-// the repeat gets 409, and there is no request that looks its id up.
-// Cancel it by the same qr_id with [Client.CancelQRCart] and create a
-// new cart with a new store_order_id. A client who scanned the code
-// before the cancellation can still complete that purchase.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused this request. After any other error from the request the outcome
+// is unknown, and the cart may be attached to the QR code. That includes a
+// timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and
+// an *APIError with a 5xx status, which a gateway can return after the bank
+// has done the work. Do not repeat the call: if the cart exists, the repeat
+// gets 409, and there is no request that looks its id up. Cancel it by the
+// same qr_id with [Client.CancelQRCart] and create a new cart with a new
+// store_order_id. A client who scanned the code before the cancellation can
+// still complete that purchase.
 //
 // The following is refused before sending; the nil UUID and
 // whitespace-only text are the SDK's own rule, the rest is what the
@@ -78,11 +84,11 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
-	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
-		return nil, err
+	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
+		return nil, mayBeDone(err)
 	}
-	if out.ID == "" {
-		return nil, fmt.Errorf("%w: no id", ErrIncompleteResponse)
+	if isBlank(out.ID) {
+		return nil, mayBeDone(fmt.Errorf("%w: no id", ErrIncompleteResponse))
 	}
 
 	return &out, nil
@@ -101,7 +107,7 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still
 	// counts as success here, as it always has.
-	return c.doJSON(ctx, "/api/v1/qr/cart", in, nil, http.StatusCreated)
+	return mayBeDone(c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, nil, http.StatusCreated))
 }
 
 // CancelQRCart clears the cart currently attached to the QR code and
@@ -122,6 +128,6 @@ func (c *Client) CancelQRCart(ctx context.Context, qrID string) error {
 	if isBlank(qrID) {
 		return ErrEmptyQRID
 	}
-	return c.doJSON(ctx, "/api/v1/qr/cart/cancel",
-		CancelQRCartRequest{QRID: qrID}, nil, http.StatusOK)
+	return mayBeDone(c.doJSON(noretry.With(ctx), "/api/v1/qr/cart/cancel",
+		CancelQRCartRequest{QRID: qrID}, nil, http.StatusOK, http.StatusNoContent))
 }

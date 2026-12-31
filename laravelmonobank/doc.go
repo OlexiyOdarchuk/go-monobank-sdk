@@ -77,12 +77,19 @@
 // meant for this store. [InstallmentCallbackRoute] builds the address with
 // urls.Route.
 //
+// Laravel reads a JSON body before the SDK's handler runs, so only
+// Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a body may go
+// without new data (60 s by default, 0 disables it), not the total time. A
+// body the handler reads itself is also limited by BodyTimeout in the
+// webhook's options, for the whole body: 0 means 10 s, a negative value no
+// limit of the handler's own. The limit that ends first applies.
+//
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
 // [From], the database or the queue. The default deduper keeps the last
-// 10 000 keys in the process's memory: after a restart, or once a key was
+// 100 000 keys in the process's memory: after a restart, or once a key was
 // evicted as the oldest, a repeat can run OnEvent again, so make it safe
 // to repeat, or set a persistent deduper. The installment handler's
 // deduper keys a callback by order id, state and sub-state; it is not a

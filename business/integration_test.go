@@ -79,8 +79,6 @@ func TestIntegration_Statement_ultimateDebit(t *testing.T) {
 	for _, it := range items {
 		if it.UltimateDebit != nil {
 			seen++
-			t.Logf("ultimateDebit on %s: name=%q idCode=%q",
-				it.ID, it.UltimateDebit.Name, it.UltimateDebit.IDCode)
 		}
 	}
 	t.Logf("%d of %d statement entries carried ultimateDebit", seen, len(items))
@@ -105,8 +103,7 @@ func TestIntegration_Statement_directionOrder(t *testing.T) {
 			t.Skipf("%s: %d operations in the window, not enough to see an order", dir, len(items))
 		}
 		first, last := items[0].Time.Time, items[len(items)-1].Time.Time
-		t.Logf("%s: %d items, first %s, last %s", dir, len(items),
-			first.Format(time.RFC3339), last.Format(time.RFC3339))
+		t.Logf("%s: %d items", dir, len(items))
 		if first.After(last) {
 			return "newest first"
 		}

@@ -105,11 +105,11 @@ func Validate(payload []byte, v Vocab) error {
 	if verr := validResponse(top["response"], webhook, v.names); verr != nil {
 		return invalid("response", verr.Error())
 	}
-	enum, err := validExpected(top["expected"], kind, v.names)
+	enum, path, err := validExpected(top["expected"], kind, v.names)
 	if err != nil {
 		return invalid("expected", err.Error())
 	}
-	if verr := validGot(top["got"], kind, enum); verr != nil {
+	if verr := validGot(top["got"], kind, enum, path); verr != nil {
 		return invalid("got", verr.Error())
 	}
 
@@ -223,14 +223,15 @@ func boolean(raw json.RawMessage) error {
 }
 
 // semver is a plain release version without a leading "v": no
-// pre-release tag, no build metadata, so no pseudo-version either. A
-// build of anything else only warns.
-var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
+// pre-release tag, no build metadata, so no pseudo-version either, and
+// not 0.0.0, which no release has. A number has at most four digits, as the
+// report server wants. A build of anything else only warns.
+var semver = regexp.MustCompile(`^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$`)
 
 func validSDK(s string) bool {
 	v, ok := strings.CutPrefix(s, sdkName+" ")
 
-	return ok && len(v) <= 64 && semver.MatchString(v)
+	return ok && v != "0.0.0" && semver.MatchString(v)
 }
 
 func validPlatform(raw json.RawMessage) error {
@@ -386,41 +387,44 @@ func validResponse(raw json.RawMessage, webhook bool, names Names) error {
 	return nil
 }
 
-// validExpected checks expected and says whether it is an enum.
-func validExpected(raw json.RawMessage, kind Kind, names Names) (bool, error) {
-	enum := false
+// validExpected checks expected and gives whether it is an enum, and its
+// path.
+func validExpected(raw json.RawMessage, kind Kind, names Names) (enum bool, path string, err error) {
 	var m map[string]json.RawMessage
 	if err := object(raw, &m, []string{"path", "type"}, []string{"enum"}); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if e, ok := m["enum"]; ok {
 		if string(e) != "true" {
-			return false, errors.New("enum present but not true")
+			return false, "", errors.New("enum present but not true")
 		}
 		enum = true
 	}
-	path, err := str(m["path"])
+	path, err = str(m["path"])
 	if err != nil || !validPath(path, kind, names) {
-		return false, errors.New("path not a path of names")
+		return false, "", errors.New("path not a path of names")
 	}
 	t, err := str(m["type"])
 	if jt, ok := parseTypes(t); err != nil || !ok || !jt.single() {
-		return false, errors.New("type not one type")
+		return false, "", errors.New("type not one type")
 	}
 	if kind == UnknownValue && (!enum || t != "string") {
-		return false, errors.New("an unknown value must be of a string enum")
+		return false, "", errors.New("an unknown value must be of a string enum")
 	}
 	if kind == NewField && t != "object" {
-		return false, errors.New("a new field must be in an object")
+		return false, "", errors.New("a new field must be in an object")
 	}
 
-	return enum, nil
+	return enum, path, nil
 }
 
-func validGot(raw json.RawMessage, kind Kind, enum bool) error {
+// validGot checks got: the type, and for an unknown value its class and
+// length, except that a sensitive field has neither and is always a string.
+func validGot(raw json.RawMessage, kind Kind, enum bool, path string) error {
 	var m map[string]json.RawMessage
 	keys := []string{"type"}
-	if kind == UnknownValue {
+	described := kind == UnknownValue && !sensitivePath(path)
+	if described {
 		keys = append(keys, "class", "length")
 	}
 	if err := strictObject(raw, &m, keys...); err != nil {
@@ -430,7 +434,10 @@ func validGot(raw json.RawMessage, kind Kind, enum bool) error {
 	if jt, ok := parseTypes(t); err != nil || !ok || !jt.single() {
 		return errors.New("type not one type")
 	}
-	if kind == UnknownValue {
+	if sensitivePath(path) && t != String.String() {
+		return errors.New("the type of a sensitive field")
+	}
+	if described {
 		class, err := str(m["class"])
 		if err != nil || !enum || index(enumClasses, class) < 0 {
 			return errors.New("class not in the list")
@@ -531,6 +538,13 @@ func validShape(raw json.RawMessage, names Names) error {
 						return errors.New("a key that is not a name")
 					}
 					keys[k] = true
+					if index(sensitiveNames, k) >= 0 {
+						if tok, err := dec.Token(); err != nil || tok != String.String() {
+							return errors.New("the type of a sensitive field")
+						}
+
+						continue
+					}
 					if err := walk(depth + 1); err != nil {
 						return err
 					}

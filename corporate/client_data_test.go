@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,5 +105,38 @@ func TestClientInfo_isAdult(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, info.IsAdult)
 		})
+	}
+}
+
+// The spec (v261113) requires neither clientId nor accounts: with the
+// monoID permission clientId comes only if the key may make payments.
+func TestClientInfo_withoutClientID(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"permissions":"p","webHookUrl":"","name":"Test"}`))
+	})
+	info, err := c.ClientInfo(context.Background(), "rq-1")
+	require.NoError(t, err)
+	assert.Empty(t, info.ID)
+	assert.Equal(t, "Test", info.Name)
+}
+
+// The spec: the answer is an array, and id, time and amount are required.
+func TestTransactions_incompleteAnswer(t *testing.T) {
+	from := time.Unix(1_700_000_000, 0)
+	for body, want := range map[string]string{
+		`null`:                     "null",
+		`[{"time":1,"amount":1}]`:  "has no id",
+		`[{"id":"a","amount":1}]`:  "has no time",
+		`[{"id":"a","time":1}]`:    "has no amount",
+		`[{"id":"a","time":null}]`: "has no time",
+		`[{"id":null,"time":1}]`:   "has no id",
+	} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		txs, err := c.Transactions(context.Background(), "rq-1", "0", from, from.Add(time.Hour))
+		require.ErrorContains(t, err, want, body)
+		assert.Nil(t, txs)
+		txs, err = c.TransactionsRange(context.Background(), "rq-1", "0", from, from.Add(time.Hour))
+		require.ErrorContains(t, err, want, body)
+		assert.Empty(t, txs)
 	}
 }

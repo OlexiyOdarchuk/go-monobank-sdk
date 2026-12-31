@@ -107,8 +107,15 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/personal/statement/") {
 			return `[]`
 		}
+		if r.URL.Path == "/personal/client-info" {
+			return `{"fName":"test","permissions":"d"}` // MonoID refuses a response without monoID data.
+		}
+		if r.URL.Path == "/personal/auth/request" && r.Method == http.MethodGet {
+			return `{}`
+		}
 
-		return `{}`
+		// What some answer requires.
+		return `{"tokenRequestId":"rq-1","acceptUrl":"https://a","id":"k","grants":[],"status":"New","keyId":"k","requestId":"s","deeplink":"https://d"}`
 	})
 	c := newSignedClient(t, m.maker, h)
 	ctx := context.Background()
@@ -134,9 +141,17 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"Grants", "/personal/corp/grants", "", "", func() error {
+			_, err := c.Grants(ctx, 50, "a+b/=&")
+			return err
+		}},
 		{"RevokeGrant", "/personal/corp/grants/revoke", "", "", func() error {
 			_, err := c.RevokeGrant(ctx, "rq-1")
 
+			return err
+		}},
+		{"MonoID", "/personal/client-info", "rq-1", "", func() error {
+			_, err := c.MonoID(ctx, "rq-1")
 			return err
 		}},
 		{"ClientInfo", "/personal/client-info", "rq-1", "", func() error {
@@ -167,22 +182,24 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		{"SetWebHook", "/personal/corp/webhook", "", "", func() error { return c.SetWebHook(ctx, "https://example.com/hook") }},
 		{"DeleteWebHook", "/personal/corp/webhook", "", "", func() error { return c.DeleteWebHook(ctx) }},
 		{"Register", "/personal/auth/registration", "", "", func() error {
-			_, err := c.Register(ctx, validRegistration())
+			in := validRegistration()
+			in.Pubkey = nil
+			_, err := c.Register(ctx, in)
 
 			return err
 		}},
 		{"RegistrationStatus", "/personal/auth/registration/status", "", "", func() error {
-			_, err := c.RegistrationStatus(ctx, []byte("pem"))
+			_, err := c.RegistrationStatus(ctx, nil)
 
 			return err
 		}},
 		{"RegistrationCancel", "/personal/auth/registration/cancel", "", "", func() error {
-			_, err := c.RegistrationCancel(ctx, []byte("pem"))
+			_, err := c.RegistrationCancel(ctx, nil)
 
 			return err
 		}},
 		{"SignatureCreate", "/personal/signature/create", "", "", func() error {
-			_, err := c.SignatureCreate(ctx, &SignatureCreateRequest{})
+			_, err := c.SignatureCreate(ctx, &SignatureCreateRequest{Documents: []Document{goodDocument()}})
 
 			return err
 		}},
@@ -203,7 +220,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		assert.Equal(t, tc.path, got[i].path, tc.name)
 		assert.Equal(t, tc.requestID, got[i].requestID, tc.name)
 		assert.Equal(t, tc.permissions, got[i].permissions, tc.name)
-		assert.Equal(t, m.maker.KeyID, got[i].keyID, tc.name)
+		wantKeyID := m.maker.KeyID
+		if strings.HasPrefix(tc.path, "/personal/auth/registration") {
+			wantKeyID = "" // the spec: not needed there
+		}
+		assert.Equal(t, wantKeyID, got[i].keyID, tc.name)
 		assert.True(t, got[i].verified, "%s: X-Sign does not verify over %q", tc.name, got[i].path)
 	}
 }
@@ -216,7 +237,7 @@ func TestRetriedRequestSignatureVerifies(t *testing.T) {
 		mu sync.Mutex
 		n  int
 	)
-	h, seen := verifyingServer(m, func(*http.Request) string { return `{}` })
+	h, seen := verifyingServer(m, func(*http.Request) string { return `{"permissions":"p"}` })
 	c := newSignedClient(t, m.maker, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		n++

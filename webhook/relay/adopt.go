@@ -237,6 +237,10 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 		return webhook.ErrShuttingDown
 	}
 	a := r.api
+	// Reported once another call may run: OnError may make one.
+	var reports []error
+	defer func() { a.reportAll(reports) }()
+	later := func(errs []error) { reports = append(reports, errs...) }
 	// The bank has one webhook: another call reads it once this one has
 	// set it, or undone its target.
 	select {
@@ -252,7 +256,7 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	var added registration
 	var before *registration
 	if old != "" {
-		added, before, err = a.addTarget(ctx, ownerAdopted, old, false, nil)
+		added, before, err = a.addTargetThen(ctx, later, ownerAdopted, old, false, nil)
 		if err != nil {
 			return fmt.Errorf("relay: add the bank's webhook as a target: %w", err)
 		}
@@ -272,7 +276,7 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 		return err
 	}
 
-	return errors.Join(err, a.changeTargets(context.WithoutCancel(ctx), func(gs []registration) ([]registration, error) {
+	return errors.Join(err, a.changeTargetsThen(context.WithoutCancel(ctx), later, func(gs []registration) ([]registration, error) {
 		i := slices.IndexFunc(gs, func(g registration) bool {
 			// Not one that somebody has changed since.
 			return g.target == added.target && g.revision == added.revision

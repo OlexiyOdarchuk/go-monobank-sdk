@@ -3,7 +3,7 @@
 [🇺🇦 Українська](README.md) · 🇬🇧 English
 
 monobank for [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
-v0.4): SDK clients from environment variables, webhook routes outside CSRF, startup
+v0.7): SDK clients from environment variables, webhook routes outside CSRF, startup
 checks and 502 for the bank's errors. Needs Go 1.27, as Laravel Go does.
 
 ```go
@@ -53,6 +53,12 @@ outside local development), in a trace's `url.path`, in the platform's access lo
 error reports sent to a third-party service and in log lines written while a request is
 handled: keep all of them as private as `.env`.
 
+Laravel reads a JSON body before the SDK's handler runs, so only Laravel's limit applies to
+it: `SERVER_BODY_TIMEOUT`, how long a body may go without new data (60 s by default, 0
+disables it), not the total time. A body the handler reads itself is also limited by
+`BodyTimeout` in the webhook's options, for the whole body: 0 means 10 s, a negative value no
+limit of the handler's own. The limit that ends first applies.
+
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
 as a `laravelmonobank.WebhookPath`. `fmt` and `slog`'s text handler print it with `***`
@@ -95,7 +101,7 @@ In an acquiring event, match `invoiceId` against the invoices the application cr
 and check that the amount and currency are the ones of that invoice.
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
-and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 10,000 keys
+and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 100,000 keys
 is used, so a repeat after a restart, or after its key was evicted as the oldest, can run
 `OnEvent` again. With
 `MONOBANK_ACQUIRING_TEST_TOKEN` set and `APP_ENV=production`, the app starts and logs a

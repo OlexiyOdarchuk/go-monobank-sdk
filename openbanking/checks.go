@@ -385,28 +385,33 @@ func (o InitiationOptions) check() (InitiationOptions, error) {
 }
 
 // checkIDs refuses an identifier that is not an IBAN, the only type the
-// spec has for both, and a type other than that. All four may be empty,
-// which leaves the header out.
+// spec has for both, a type other than that, and a type without an
+// identifier. All four may be empty, which leaves the header out.
 func (p PSU) checkIDs() error {
 	if err := checkIBAN(HeaderPSUID, p.ID); err != nil {
 		return err
 	}
-	if err := checkPSUIDType(HeaderPSUIDType, p.IDType); err != nil {
+	if err := checkPSUIDType(HeaderPSUIDType, HeaderPSUID, p.IDType, p.ID); err != nil {
 		return err
 	}
 	if err := checkIBAN(HeaderPSUCorporateID, p.CorporateID); err != nil {
 		return err
 	}
 
-	return checkPSUIDType(HeaderPSUCorporateIDType, p.CorporateIDType)
+	return checkPSUIDType(HeaderPSUCorporateIDType, HeaderPSUCorporateID, p.CorporateIDType, p.CorporateID)
 }
 
-func checkPSUIDType(header string, kind PSUIDType) error {
-	if kind == "" || kind == PSUIDTypeIBAN {
+func checkPSUIDType(header, idHeader string, kind PSUIDType, id string) error {
+	switch {
+	case kind == "":
+		return nil
+	case kind != PSUIDTypeIBAN:
+		return refuse(header, "must be "+string(PSUIDTypeIBAN))
+	case id == "":
+		return refuse(header, "must not be set without "+idHeader)
+	default:
 		return nil
 	}
-
-	return refuse(header, "must be "+string(PSUIDTypeIBAN))
 }
 
 // checkPaymentProduct accepts the values of the spec's enum.

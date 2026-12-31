@@ -8,8 +8,14 @@
 // source for the webhook handler:
 //
 //	keys := bank.New()
-//	rates, _ := keys.Rates(ctx)
-//	h, _    := webhook.NewHandler(ctx, webhook.Options{Keys: keys, ...})
+//	rates, err := keys.Rates(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	h, err := webhook.NewHandler(ctx, webhook.Options{Keys: keys, ...})
+//	if err != nil {
+//		return err
+//	}
 //
 // The handler calls [Client.ServerKey] on the first webhook that needs
 // the key, or when you call its Warm method.
@@ -23,10 +29,10 @@ package bank
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vtopc/epoch"
@@ -99,10 +105,10 @@ func (c ClientInfo) ManagedClient(id string) (*ManagedClient, bool) {
 
 // LogValue implements [slog.LogValuer] so that logging a ClientInfo
 // does not splash full name, IBANs and card masks into the log. Each
-// sensitive field is replaced by a redacted summary (length / count
-// only) — enough for debugging that the SDK fetched something, not
-// enough to leak banking secrecy if the log winds up in a corporate
-// log aggregator.
+// sensitive field is replaced by a redacted summary (the first letter
+// of the name, the origin of the URL, counts) — enough for debugging
+// that the SDK fetched something, not enough to leak banking secrecy if
+// the log winds up in a corporate log aggregator.
 //
 // Without this, slog at Debug level would render the raw struct,
 // including every account's IBAN and every CardMask. Convert
@@ -111,7 +117,7 @@ func (c ClientInfo) ManagedClient(id string) (*ManagedClient, bool) {
 func (c ClientInfo) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("clientId", redact.Secret(c.ID)),
-		slog.String("name", maskName(c.Name)),
+		slog.String("name", redact.Name(c.Name)),
 		slog.String("webHookUrl", redact.URL(c.WebHookURL)),
 		slog.Int("accounts", len(c.Accounts)),
 		slog.Int("jars", len(c.Jars)),
@@ -132,8 +138,8 @@ func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.Lo
 func (m ManagedClient) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("clientId", redact.Secret(m.ID)),
-		slog.String("name", maskName(m.Name)),
-		slog.String("tin", redactTIN(m.TIN)),
+		slog.String("name", redact.Name(m.Name)),
+		slog.String("tin", redact.ID(m.TIN)),
 		slog.Int("accounts", len(m.Accounts)),
 	)
 }
@@ -143,19 +149,20 @@ func (m ManagedClient) LogValue() slog.Value {
 func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
-// the IBAN and card masks. A zero Balance is logged only when
+// the account id, the IBAN and the card masks. The id is hidden as
+// webhook.Data hides it. A zero Balance is logged only when
 // [Account.HasBalance] is set, so an account from a response without
 // balance does not read as an empty one.
 func (a Account) LogValue() slog.Value {
 	masks := make([]string, len(a.CardMasks))
 	for i, m := range a.CardMasks {
-		masks[i] = redactCardMask(m)
+		masks[i] = redact.CardMask(m)
 	}
 	attrs := []slog.Attr{
-		slog.String("id", a.AccountID),
+		slog.String("id", redact.Secret(a.AccountID)),
 		slog.String("type", string(a.Type)),
 		slog.String("currency", a.Currency.String()),
-		slog.String("iban", redactIBAN(a.IBAN)),
+		slog.String("iban", redact.IBAN(a.IBAN)),
 		slog.Any("cardMasks", masks),
 	}
 	// Not HasBalance alone: an Account built in code has it false too.
@@ -169,53 +176,6 @@ func (a Account) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Account.LogValue] gives slog.
 func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
-
-// maskName keeps the first character and turns the rest into stars,
-// so the field length is visible without leaking the actual name.
-func maskName(name string) string {
-	if name == "" {
-		return ""
-	}
-	r := []rune(name)
-	if len(r) <= 1 {
-		return "*"
-	}
-	return string(r[0]) + strings.Repeat("*", len(r)-1)
-}
-
-// redactIBAN keeps the country code (first 2 chars) and the last 4
-// digits — the same shape banks themselves use in user-facing UIs.
-func redactIBAN(iban string) string {
-	if iban == "" {
-		return ""
-	}
-	if len(iban) <= 6 {
-		return "***"
-	}
-	return iban[:2] + "***" + iban[len(iban)-4:]
-}
-
-// redactTIN drops a РНОКПП entirely, keeping only the fact that one
-// was present. Unlike an IBAN or a card mask, a TIN is a bare 10-digit
-// personal identifier: any digits kept would narrow the search space
-// enough to re-identify the person, so nothing is kept.
-func redactTIN(tin string) string {
-	if tin == "" {
-		return ""
-	}
-	return "***"
-}
-
-// redactCardMask keeps the last 4 digits of a card mask. Mono's mask
-// already replaces the middle digits, but the BIN (first 6) plus the
-// last 4 still uniquely identify the issuer + a specific card to
-// anyone with a small BIN table.
-func redactCardMask(m string) string {
-	if len(m) <= 4 {
-		return "****"
-	}
-	return "****" + m[len(m)-4:]
-}
 
 // Account is a single client bank account. Balance and CreditLimit
 // are typed [money.Money]; on the wire Mono sends them as bare int64
@@ -296,17 +256,30 @@ type Jar struct {
 	Currency    currency.Code `json:"currencyCode"`
 	Balance     money.Money   `json:"balance"`
 	Goal        money.Money   `json:"goal"`
+	// HasBalance reports whether the response carried balance: without it
+	// Balance is zero, which is not an empty jar. Set by UnmarshalJSON; not
+	// part of the wire format. See [Account.HasBalance] for the JSON round
+	// trip and equality.
+	HasBalance bool `json:"-"`
 }
 
-// UnmarshalJSON decodes Jar and additionally sets Code on the
-// money-typed fields from the adjacent Currency.
+// UnmarshalJSON decodes Jar, records whether balance was present, and
+// sets Code on the money-typed fields from the adjacent Currency.
 func (j *Jar) UnmarshalJSON(data []byte) error {
 	type raw Jar
-	var r raw
+	var r struct {
+		raw
+		// Shallower than raw.Balance; see [Account.UnmarshalJSON].
+		Balance *int64 `json:"balance"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*j = Jar(r)
+	*j = Jar(r.raw)
+	if r.Balance != nil {
+		j.Balance.Minor = *r.Balance
+		j.HasBalance = true
+	}
 	j.Balance.Code = j.Currency
 	j.Goal.Code = j.Currency
 	return nil
@@ -344,20 +317,52 @@ func (m *ManagedClient) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
+	tin, err := textOrNumber(r.TIN)
+	if err != nil {
+		return fmt.Errorf("bank: managed client tin: %w", err)
+	}
 	*m = ManagedClient(r.raw)
-	switch tin := r.TIN; {
-	case len(tin) == 0 || string(tin) == "null":
-	case tin[0] == '"':
-		if err := json.Unmarshal(tin, &m.TIN); err != nil {
-			return fmt.Errorf("bank: managed client tin: %w", err)
-		}
+	m.TIN = tin
+
+	return nil
+}
+
+// textOrNumber reads a code that comes as a JSON string or as a number,
+// which is kept as written. Absent and null are "".
+func textOrNumber(data json.RawMessage) (string, error) {
+	switch {
+	case len(data) == 0 || string(data) == "null":
+		return "", nil
+	case data[0] == '"':
+		var s string
+		err := json.Unmarshal(data, &s)
+
+		return s, err
 	default:
 		var n json.Number
-		if err := json.Unmarshal(tin, &n); err != nil {
-			return fmt.Errorf("bank: managed client tin: %w", err)
-		}
-		m.TIN = n.String()
+		err := json.Unmarshal(data, &n)
+
+		return n.String(), err
 	}
+}
+
+// numericCode is an int32 that may also come as text ("980").
+type numericCode int32
+
+// UnmarshalJSON decodes the number. The error does not quote the text.
+func (c *numericCode) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '"' {
+		return json.Unmarshal(data, (*int32)(c))
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	n, err := strconv.ParseInt(s, 10, 32)
+	if err != nil {
+		return errors.New("bank: a numeric code is text that is not a number")
+	}
+	*c = numericCode(n)
 
 	return nil
 }
@@ -398,12 +403,16 @@ func (ms ManagedClients) LogValue() slog.Value {
 	return listValue(len(ms), func(i int) slog.Value { return ms[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ms ManagedClients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ms) }
+
 // LogValue implements [slog.LogValuer]. A statement entry is the
 // densest personal data the SDK handles: Description and Comment are
 // free text that routinely names people and purposes, and the counter*
-// fields identify the other side of the payment. Only the amounts and
-// the opaque handles stay readable — they are what makes a log entry
-// useful without telling the reader who paid whom for what.
+// fields identify the other side of the payment, so its name is hidden
+// as a whole. Only the amounts and the transaction's own id stay
+// readable — they are what makes a log entry useful without telling the
+// reader who paid whom for what.
 func (t Transaction) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", t.ID),
@@ -414,9 +423,9 @@ func (t Transaction) LogValue() slog.Value {
 		slog.Bool("hold", t.Hold),
 		slog.Bool("descriptionSet", t.Description != ""),
 		slog.Bool("commentSet", t.Comment != ""),
-		slog.String("counterIban", redactIBAN(t.IBAN)),
-		slog.String("counterEdrpou", redactTIN(t.EDRPOU)),
-		slog.String("counterName", maskName(t.CounterName)),
+		slog.String("counterIban", redact.IBAN(t.IBAN)),
+		slog.String("counterEdrpou", redact.ID(t.EDRPOU)),
+		slog.String("counterName", redact.Secret(t.CounterName)),
 	)
 }
 
@@ -430,18 +439,28 @@ func (ts Transactions) LogValue() slog.Value {
 	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ts Transactions) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ts) }
+
 // LogValue implements [slog.LogValuer]. A jar's title and description
 // are user-written and often carry a name or a medical purpose, so
-// they are reduced to their presence.
+// they are reduced to their presence. The id is hidden like the
+// account's: a statement is asked for with either. The balance is logged
+// by the same rule as in [Account.LogValue].
 func (j Jar) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.String("id", j.ID),
+	attrs := []slog.Attr{
+		slog.String("id", redact.Secret(j.ID)),
 		slog.String("currency", j.Currency.String()),
-		slog.String("balance", j.Balance.String()),
+	}
+	if j.HasBalance || j.Balance.Minor != 0 {
+		attrs = append(attrs, slog.String("balance", j.Balance.String()))
+	}
+
+	return slog.GroupValue(append(attrs,
 		slog.String("goal", j.Goal.String()),
 		slog.Bool("titleSet", j.Title != ""),
 		slog.Bool("descriptionSet", j.Description != ""),
-	)
+	)...)
 }
 
 // Format prints, for every verb, the masked view that
@@ -453,6 +472,9 @@ func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue(
 func (js Jars) LogValue() slog.Value {
 	return listValue(len(js), func(i int) slog.Value { return js[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (js Jars) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, js) }
 
 // CardType is the visual / product type of a card tied to an account.
 type CardType string
@@ -524,6 +546,9 @@ func (as Accounts) ByID(id string) (*Account, bool) {
 func (as Accounts) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as Accounts) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
 
 // ByIBAN returns the account with the given IBAN. ok=false when no
 // account matches.
@@ -638,7 +663,8 @@ type Transaction struct {
 	InvoiceID string `json:"invoiceId"`
 	// EDRPOU is the counterparty's ЄДРПОУ code. Per the personal spec it
 	// is present for FOP accounts only; the corporate spec says it may be
-	// absent and is usually present for FOP accounts.
+	// absent and is usually present for FOP accounts. A JSON number is
+	// accepted too and kept as written.
 	EDRPOU string `json:"counterEdrpou"`
 	// IBAN is the counterparty's IBAN. The specs say the same about its
 	// presence as about EDRPOU.
@@ -652,6 +678,10 @@ type Transaction struct {
 // UnmarshalJSON decodes Transaction and attaches Currency to the money
 // fields by the rule in the note on [Transaction]. A null time leaves
 // Time zero, as an absent one does; epoch.Seconds alone would fail on it.
+// The numeric codes may also come as text, and counterEdrpou as a number.
+//
+// A row without id, time or amount decodes here; the statement calls of the
+// clients refuse it.
 func (t *Transaction) UnmarshalJSON(data []byte) error {
 	type raw Transaction
 	var r struct {
@@ -659,12 +689,22 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 		// Shallower than raw.Time, so encoding/json fills this one: a
 		// nil pointer tells a null time from a value, and null never
 		// reaches epoch.Seconds, which fails on it.
-		Time *epoch.Seconds `json:"time"`
+		Time        *epoch.Seconds  `json:"time"`
+		MCC         numericCode     `json:"mcc"`
+		OriginalMCC numericCode     `json:"originalMcc"`
+		Currency    numericCode     `json:"currencyCode"`
+		EDRPOU      json.RawMessage `json:"counterEdrpou"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
+	edrpou, err := textOrNumber(r.EDRPOU)
+	if err != nil {
+		return fmt.Errorf("bank: counterEdrpou: %w", err)
+	}
 	*t = Transaction(r.raw)
+	t.MCC, t.OriginalMCC = int32(r.MCC), int32(r.OriginalMCC)
+	t.Currency, t.EDRPOU = currency.Code(r.Currency), edrpou
 	if r.Time != nil {
 		t.Time = *r.Time
 	}

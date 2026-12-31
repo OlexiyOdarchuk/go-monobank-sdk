@@ -4,13 +4,15 @@
 // The webhook handlers use it to run the dedup check, the callback and
 // the dedup record for one event as a unit within a process, so two
 // concurrent deliveries of the same event do not both run the callback.
-// The corporate handler, which has no deduper, uses it so that a retry
-// does not run the callback alongside the first delivery.
+// The acquiring, business and installment handlers lock the invoice, the
+// payment and the order, so two states of one do not run at once either.
 package keylock
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 )
 
 // Map is a set of per-key locks. The zero value is ready to use. A Map
@@ -19,6 +21,9 @@ type Map struct {
 	// OnWait, when non-nil, is called when Lock has to wait because
 	// the key is held. For tests; set it before the Map is shared.
 	OnWait func(key string)
+	// OnLock, when non-nil, is called at the start of every Lock. For tests;
+	// set it before the Map is shared.
+	OnLock func(key string)
 
 	mu sync.Mutex
 	m  map[string]*entry
@@ -29,11 +34,43 @@ type entry struct {
 	refs int           // holders plus waiters; the entry is dropped at 0
 }
 
+// Limit is how long after its arrival a webhook delivery may still wait for
+// another one of the same event. It is one budget with the wait for the
+// bank's key, keycache.RequestWait: the bank hangs up after 5 s, and by then
+// the answer has to be there.
+const Limit = 3 * time.Second
+
+// ErrLimit is the error of a wait that [Limit] ended.
+var ErrLimit = errors.New("it was still being processed 3 s after this one arrived")
+
+// Left is what is left of [Limit] for a delivery that came at arrived. The
+// zero time and one in the future count as now.
+func Left(arrived time.Time) time.Duration {
+	if arrived.IsZero() {
+		return Limit
+	}
+
+	return Limit - max(time.Since(arrived), 0)
+}
+
 // Lock acquires the lock for key, waiting until it is free or ctx
 // ends. On success it returns a function that releases the lock; it is
 // safe to call more than once and meant to be deferred, so the lock is
 // released even if the caller panics.
 func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
+	return l.lock(ctx, key, nil)
+}
+
+// LockWithin is Lock that also stops waiting after limit, with [ErrLimit].
+// With a limit of 0 or less it takes only a free lock.
+func (l *Map) LockWithin(ctx context.Context, key string, limit time.Duration) (unlock func(), err error) {
+	return l.lock(ctx, key, &limit)
+}
+
+func (l *Map) lock(ctx context.Context, key string, limit *time.Duration) (unlock func(), err error) {
+	if l.OnLock != nil {
+		l.OnLock(key)
+	}
 	l.mu.Lock()
 	if l.m == nil {
 		l.m = make(map[string]*entry)
@@ -52,12 +89,10 @@ func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
 		if l.OnWait != nil {
 			l.OnWait(key)
 		}
-		select {
-		case e.sem <- struct{}{}:
-		case <-ctx.Done():
+		if err := e.wait(ctx, limit); err != nil {
 			l.release(key, e)
 
-			return nil, ctx.Err()
+			return nil, err
 		}
 	}
 
@@ -69,6 +104,24 @@ func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
 			l.release(key, e)
 		})
 	}, nil
+}
+
+// wait takes the token, or gives up when ctx ends or after limit.
+func (e *entry) wait(ctx context.Context, limit *time.Duration) error {
+	var over <-chan time.Time // never, without a limit
+	if limit != nil {
+		timer := time.NewTimer(*limit)
+		defer timer.Stop()
+		over = timer.C
+	}
+	select {
+	case e.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-over:
+		return ErrLimit
+	}
 }
 
 // Len returns the number of keys currently held or waited for.
