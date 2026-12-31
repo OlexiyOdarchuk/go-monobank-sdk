@@ -306,3 +306,43 @@ func TestReconcileStatement_refundsWithoutACurrency(t *testing.T) {
 	local.Refunded = &money.Money{Minor: 500, Code: currency.UAH}
 	assert.True(t, reconcileOne(local, row).Clean())
 }
+
+// Two equal rows are one row that the statement repeats only if their date can
+// be read: without one they may be two payments (#640).
+func TestReconcileStatement_equalRowsWithoutADate(t *testing.T) {
+	const ten = "2026-06-01T10:00:00Z"
+	row := func(status acquiring.ProcessingStatus, date string) acquiring.StatementInvoice {
+		return acquiring.StatementInvoice{InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: uah(100), Currency: currency.UAH}
+	}
+	const (
+		paid    = acquiring.StatusSuccess
+		hold    = acquiring.StatusHold
+		failure = acquiring.StatusFailure
+	)
+	type rows = []acquiring.StatementInvoice
+	for name, tc := range map[string]struct {
+		local acquiring.ProcessingStatus
+		rows  rows
+		want  []string // the reasons
+	}{
+		"a date":                    {paid, rows{row(paid, ten), row(paid, ten)}, nil},
+		"no date":                   {paid, rows{row(paid, ""), row(paid, "")}, []string{"extra"}},
+		"no date, three":            {paid, rows{row(paid, ""), row(paid, ""), row(paid, "")}, []string{"extra", "extra"}},
+		"an unreadable date":        {paid, rows{row(paid, "yesterday"), row(paid, "yesterday")}, []string{"extra"}},
+		"a date without a zone":     {paid, rows{row(paid, "2026-06-01T10:00:00"), row(paid, "2026-06-01T10:00:00")}, []string{"extra"}},
+		"one with a date":           {paid, rows{row(paid, ten), row(paid, "")}, []string{"extra"}},
+		"two with a date, one not":  {paid, rows{row(paid, ten), row(paid, ""), row(paid, ten)}, []string{"extra"}},
+		"two of each":               {paid, rows{row(paid, ""), row(paid, ten), row(paid, ""), row(paid, ten)}, []string{"extra", "extra"}},
+		"holds without a date":      {hold, rows{row(hold, ""), row(hold, "")}, nil},
+		"failures without a date":   {failure, rows{row(failure, ""), row(failure, "")}, nil},
+		"failures of another state": {paid, rows{row(failure, ""), row(failure, "")}, []string{"status"}},
+		"paid after failures":       {paid, rows{row(paid, ""), row(failure, ""), row(failure, "")}, nil},
+		"paid after holds":          {paid, rows{row(paid, ""), row(hold, ""), row(hold, "")}, nil},
+	} {
+		var got []string
+		for _, m := range reconcileOne(acquiring.LocalPayment{Amount: uah(100), Status: tc.local}, tc.rows...).Mismatches {
+			got = append(got, m.Reason)
+		}
+		assert.Equal(t, tc.want, got, name)
+	}
+}

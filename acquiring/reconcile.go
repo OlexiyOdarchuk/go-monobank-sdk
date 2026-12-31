@@ -365,9 +365,10 @@ func (r *Reconciliation) Clean() bool {
 // with [StatusHold] or [StatusProcessing]; these are left out. Every other
 // row is compared. The local record stands for one payment, so each further
 // row with [StatusSuccess] is an "extra" mismatch, and the refunds of all the
-// compared rows are added up. Rows that are the same in every field count as
-// one, so a payment taken twice that the statement shows with two identical
-// rows is not found. OnlyRemote has all the rows. A local Status of
+// compared rows are added up. Rows that are the same in every field, with a
+// Date that can be read, count as one, so a payment taken twice that the
+// statement shows with two such rows is not found. Without a readable date each
+// row counts, so a second paid one is an "extra" mismatch. OnlyRemote has all the rows. A local Status of
 // "reversed" ([InvoiceReversed]) matches a [StatusSuccess] row whose refunds
 // add up to its amount.
 //
@@ -422,7 +423,8 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 	return rec
 }
 
-// splitExplained returns the rows of one invoice without the repeated ones.
+// splitExplained returns the rows of one invoice without the repeated ones:
+// equal rows without a readable date may be two payments, so each stays.
 // explained are those that a paid row explains: an attempt that failed, and
 // a hold or a processing from before it.
 func splitExplained(rows []*StatementInvoice) (compared, explained []*StatementInvoice) {
@@ -431,7 +433,8 @@ func splitExplained(rows []*StatementInvoice) (compared, explained []*StatementI
 	}
 	var once []*StatementInvoice
 	for _, row := range rows {
-		if !slices.ContainsFunc(once, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) }) {
+		_, err := parseTimestamp("Date", row.Date)
+		if err != nil || !slices.ContainsFunc(once, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) }) {
 			once = append(once, row)
 		}
 	}
