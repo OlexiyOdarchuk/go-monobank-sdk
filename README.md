@@ -479,7 +479,10 @@ if err != nil { return err }
 Для зарплатних реєстрів (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
 ключ має бути UUID, а `id` у `SalaryRegistryStatus` і непорожній `RegistryID` у
 `SearchSalaryRegistryRecipients` теж: інше значення відхиляється локально
-(`ErrInvalidRequest`), запит не надсилається.
+(`ErrInvalidRequest`), запит не надсилається. Так само відхиляються IBAN не за
+формою (для `UA` — 29 символів), ІПН не з 10 цифр, керівні символи та код і назва
+отримувача, переплутані місцями. Виняток — `AdditionalInfo`: його шаблон у специфікації
+дозволяє керівні символи, крім переносу рядка, тож вони надсилаються як є.
 
 ### Вебхуки про платежі
 
@@ -1047,7 +1050,8 @@ fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] 
   платежів, суми, статуси й валюти видно. `installment`, `openbanking` і
   `corporate` маскують і запити, і відповіді: телефони та email
   приховано цілком, назви товарів, магазину й торгової точки → ознака наявності,
-  списки товарів і `sendIds` → кількість. Подія вебхука (`webhook.Response`,
+  списки товарів і `sendIds` → кількість; від ID згоди в `openbanking` видно лише останні 4
+  символи, а коротший за 9 символів приховано. Подія вебхука (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.

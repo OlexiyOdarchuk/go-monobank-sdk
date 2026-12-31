@@ -113,7 +113,7 @@ func TestStatementAll_oldestFirst(t *testing.T) {
 
 	c, _ := newTestClient(t, fakeStatement(t, times, false))
 	got := map[string]int{}
-	for op, err := range c.StatementAll(context.Background(), "acc",
+	for op, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001",
 		time.Unix(base, 0), time.Unix(base+1000, 0), 4) {
 		require.NoError(t, err)
 		got[op.ID]++
@@ -141,7 +141,7 @@ func TestStatementAll_sameSecondBurst_readsPastIt(t *testing.T) {
 		h(w, r)
 	})
 	got := map[string]int{}
-	for op, err := range c.StatementAll(context.Background(), "acc",
+	for op, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001",
 		time.Unix(base, 0), time.Unix(base+1000, 0), 3) {
 		require.NoError(t, err)
 		got[op.ID]++

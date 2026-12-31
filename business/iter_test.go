@@ -122,7 +122,7 @@ func TestStatementAll_stopsOnEmptyPage(t *testing.T) {
 		_, _ = w.Write([]byte(`[]`))
 	})
 	var n int
-	for _, err := range c.StatementAll(context.Background(), "x", from, to, 0) {
+	for _, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", from, to, 0) {
 		require.NoError(t, err)
 		n++
 	}
@@ -141,7 +141,7 @@ func TestStatementAll_breakStops(t *testing.T) {
 				`{"id":"b","time":1700009000,"amount":-1,"currencyCode":"UAH"}]`))
 	})
 	var seen int
-	for _, err := range c.StatementAll(context.Background(), "x", from, to, 0) {
+	for _, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", from, to, 0) {
 		require.NoError(t, err)
 		seen++
 		if seen == 1 {
@@ -159,7 +159,7 @@ func TestStatementAll_propagatesError(t *testing.T) {
 	from := time.Unix(1_700_000_000, 0)
 	to := from.Add(time.Hour)
 	var iters int
-	for _, err := range c.StatementAll(context.Background(), "x", from, to, 0) {
+	for _, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", from, to, 0) {
 		iters++
 		require.Error(t, err)
 	}
@@ -195,7 +195,7 @@ func TestStatementAll_progressOnPartialPage(t *testing.T) {
 	})
 
 	var n int
-	for _, err := range c.StatementAll(context.Background(), "x", from, to, 10) {
+	for _, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", from, to, 10) {
 		require.NoError(t, err)
 		n++
 	}

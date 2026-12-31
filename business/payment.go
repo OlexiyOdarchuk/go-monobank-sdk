@@ -25,7 +25,7 @@ import (
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
 // empty and is not a UUID; the amount of a recipient; a required field that
-// is empty or blank; the dates; the tax number and the document),
+// is empty or blank; the IBANs; the dates; the tax number and the document),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
 // not a UUID; no registry; the tax number and the document), the payslip calls [Client.UploadPayslips],
@@ -38,15 +38,27 @@ import (
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
 // [Client.ContactByID], [Client.DeleteContact] and
 // [Client.DeleteContactsBatch] (an id that is not a UUID),
-// [Client.CreateContact] (the tax number and the document),
-// [Client.Statement] (a limit above 500) and [Client.AccountBalances] (the
-// dates). [Client.PreparePayment] also returns it for an Idempotency-Key
+// [Client.CreateContact] (the tax number, the document and the IBAN),
+// [Client.Account], [Client.Statement] (also a limit above 500),
+// [Client.StatementAll] and [Client.AccountBalances] (the IBAN of the account; for the
+// last also the dates). [Client.PreparePayment] also returns it for an Idempotency-Key
 // outside 3 to 256 characters, or with whitespace at its ends or control
 // characters. Each one lists its limits.
 //
+// An IBAN is checked by its form: 2 capital letters, 2 digits and 1 to 30
+// Latin letters or digits, without spaces, and 29 characters in all for UA. Its
+// check digits are left to the bank. A tax number (INN) is 10 digits. A control
+// character is refused in the texts of [Client.PreparePayment], of the contact
+// and salary calls and of [Client.UploadPayslips]; the purpose of a payment and
+// the attributes of a payslip may have line breaks and tabs. AdditionalInfo of a
+// payment is an exception: the spec's pattern .{6,130} takes every character but
+// a line break, so other control characters are sent as they are. The spec says
+// nothing of control characters in a name, a code or a reference: that rule is
+// the SDK's. A reference that only looks something up or finalizes a registry
+// is not checked for them.
+//
 // The SDK also returns this error for an empty or blank path id in
-// [Client.Account], [Client.AccountBalances], [Client.PaymentState],
-// [Client.Statement] and [Client.StatementAll]; for an empty or blank id in
+// [Client.PaymentState]; for an empty or blank id in
 // a query or a body in [Client.PaymentStateByReference],
 // [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips];
 // and for a blank value in [Client.PreparePayment], which lists the fields.
@@ -74,7 +86,8 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //   - idempotencyKey: 3 to 256, when not empty, without whitespace at its
 //     ends (a header loses it, so two keys could become the same one) and
 //     without control characters; any other key is sent as it is
-//   - Destination: 6 to 420 and not blank
+//   - Destination: 6 to 420, not blank, without control characters but line
+//     breaks (\n, \r) and tabs
 //   - Amount: 1 to 10000000000 minor units
 //   - Currency: 980, the only one the spec allows; "UAH" is refused
 //   - PayCode: exactly 3, when set
@@ -82,11 +95,18 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //   - ExternalReference: 3 to 256 and not blank, when set
 //   - UltimateDebit.Name: 3 to 240, when UltimateDebit is set
 //
-// SenderIBAN, Receiver.IBAN, Receiver.EDRPOU, Receiver.Name and, when
-// UltimateDebit is set, its ID must not be empty or blank either.
+// SenderIBAN and Receiver.IBAN have the form of an IBAN, see
+// [ErrInvalidRequest]. Receiver.EDRPOU, Receiver.Name and, when UltimateDebit is
+// set, its ID must not be empty or blank either. None of these, nor PayCode,
+// ExternalReference and UltimateDebit.Name, may have a control character.
+//
+// The spec gives Receiver.EDRPOU and Receiver.Name no form, so only the two
+// swapped are refused: a name that is nothing but 8 to 10 digits, and a code
+// without a digit, unless it is all Latin letters, as a passport number may be.
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
-// If it has the id too, the result comes with the error: something may have been created.
+// If it has the id too, also before the place where the answer broke off, the
+// result comes with the error: something may have been created.
 //
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
@@ -120,19 +140,21 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	}
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
-	var out PaymentPrepared
+	var out paymentPreparedAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
-		if nofield.Beside(err, &out) && !blank(out.ID) {
-			return &out, err
+		// As in CreateSalaryRegistry.
+		_ = nofield.Beside(err, &out)
+		if !blank(out.ID) {
+			return &out.PaymentPrepared, err
 		}
 
 		return nil, err
 	}
-	if strings.TrimSpace(out.ID) == "" {
+	if blank(out.ID) {
 		return nil, noIDOfWrite(seen)
 	}
 
-	return &out, nil
+	return &out.PaymentPrepared, nil
 }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
@@ -163,6 +185,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	if err := checkNotBlank("destination", in.Destination); err != nil {
 		return err
 	}
+	if err := checkText("destination", in.Destination); err != nil {
+		return err
+	}
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
 			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
@@ -175,6 +200,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	}
 	if in.PayCode != "" {
 		if err := checkLength("payCode", in.PayCode, 3, 3); err != nil {
+			return err
+		}
+		if err := checkNoControl("payCode", in.PayCode); err != nil {
 			return err
 		}
 	}
@@ -193,33 +221,48 @@ func checkPaymentRequest(in *PaymentRequest) error {
 		if err := checkNotBlank("externalReference", in.ExternalReference); err != nil {
 			return err
 		}
+		if err := checkNoControl("externalReference", in.ExternalReference); err != nil {
+			return err
+		}
 	}
 	if in.UltimateDebit != nil {
 		if err := checkNotBlank("ultimateDebit.id", in.UltimateDebit.ID); err != nil {
 			return err
 		}
+		if err := checkNoControl("ultimateDebit.id", in.UltimateDebit.ID); err != nil {
+			return err
+		}
+		if err := checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240); err != nil {
+			return err
+		}
 
-		return checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240)
+		return checkNoControl("ultimateDebit.name", in.UltimateDebit.Name)
 	}
 
 	return nil
 }
 
-// checkPaymentNames refuses a blank value in the fields that the spec marks
-// as required and that say who pays whom.
+// checkPaymentNames checks the required fields that say who pays whom.
 func checkPaymentNames(in *PaymentRequest) error {
+	if err := checkIBAN("senderIban", in.SenderIBAN); err != nil {
+		return err
+	}
+	if err := checkIBAN("receiver.iban", in.Receiver.IBAN); err != nil {
+		return err
+	}
 	for _, f := range []struct{ name, value string }{
-		{"senderIban", in.SenderIBAN},
-		{"receiver.iban", in.Receiver.IBAN},
 		{"receiver.edrpou", in.Receiver.EDRPOU},
 		{"receiver.name", in.Receiver.Name},
 	} {
 		if err := checkNotBlank(f.name, f.value); err != nil {
 			return err
 		}
+		if err := checkNoControl(f.name, f.value); err != nil {
+			return err
+		}
 	}
 
-	return nil
+	return checkReceiver(in.Receiver.EDRPOU, in.Receiver.Name)
 }
 
 func checkNotBlank(field, value string) error {

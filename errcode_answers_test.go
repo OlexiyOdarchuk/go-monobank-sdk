@@ -38,7 +38,7 @@ var errCodeIsData = map[string]bool{
 // completeAnswer has every field that a method needs, with the id "a1" that the
 // calls ask for, and ofItsOwn those that another method needs with another value.
 const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
-	"merchantId":"m","shortQrId":"q","subscriptionId":"a1","payments":[],"list":[],"checks":[],"wallet":[],"key":"k","iban":"UA1","balance":1,
+	"merchantId":"m","shortQrId":"q","subscriptionId":"a1","payments":[],"list":[],"checks":[],"wallet":[],"contacts":[],"recipients":[],"key":"k","iban":"UA1","balance":1,
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
 	"found":true,"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
@@ -430,7 +430,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, "", id, name)
 		}
 		id, _ = ask(`{"errCode":"Q7",`+with("made-1"), true)
-		if strings.HasPrefix(name, "acquiring.") || strings.HasPrefix(name, "installment.") || strings.Contains(name, "SalaryRegistry") {
+		if strings.HasPrefix(name, "acquiring.") || strings.HasPrefix(name, "installment.") || strings.HasPrefix(name, "business.") {
 			assert.Equal(t, "made-1", id, "%s: the id came before the break", name)
 		} else {
 			assert.Equal(t, "", id, name)

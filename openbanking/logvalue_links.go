@@ -66,11 +66,11 @@ func (l AccountReportLinks) LogValue() slog.Value {
 // [AccountReportLinks.LogValue] gives slog.
 func (l AccountReportLinks) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. The id and the status stay readable;
-// of the link only its presence is logged.
+// LogValue implements [slog.LogValuer]. Of the consent id only the end is
+// shown, of the link only its presence; the status stays readable.
 func (r CreateConsentResponse) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("consentId", r.ConsentID),
+		slog.String("consentId", maskConsentID(r.ConsentID)),
 		slog.String("consentStatus", string(r.ConsentStatus)),
 		slog.Bool("startAuthorisationSet", r.Links.StartAuthorisation != nil),
 		slog.Bool("locationSet", r.Location != ""),

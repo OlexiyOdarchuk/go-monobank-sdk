@@ -142,7 +142,7 @@ func TestStatementAll_reversedRange(t *testing.T) {
 			fake := newFakeBank(t, rowsAt("op", t0, 2))
 			c := fake.client(t)
 
-			for _, account := range []string{"acc", " "} {
+			for _, account := range []string{testSenderIBAN, " "} {
 				got := drain(c.StatementAll(context.Background(), account, tc.from, tc.to, 0), false)
 
 				require.Len(t, got.errs, 1)
@@ -160,7 +160,7 @@ func TestStatementAll_reversedWithinOneSecond(t *testing.T) {
 	fake := newFakeBank(t, rowsAt("op", t0, 2))
 	c := fake.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc",
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001",
 		time.Unix(t0, 900_000_000), time.Unix(t0, 100_000_000), 0), true)
 
 	assert.Empty(t, got.errs)

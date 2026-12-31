@@ -50,11 +50,11 @@ func answer502Once(t *testing.T, body string, opts ...monobank.Option) (*Client,
 // each attempt with the same key, so the bank can tell a repeat.
 func TestIdempotencyKeyCallsAreRetried(t *testing.T) {
 	ctx := context.Background()
-	recipients := SalaryRecipients{{FullName: "Петренко П.", IBAN: "UA2", INN: "2962300713", Amount: 50000}}
+	recipients := SalaryRecipients{{FullName: "Петренко П.", IBAN: "UA213223130000026007233566001", INN: "2962300713", Amount: 50000}}
 	for name, call := range map[string]func(*Client) error{
 		"PreparePayment": func(c *Client) error {
 			_, err := c.PreparePayment(ctx, testSalaryKey, &PaymentRequest{
-				SenderIBAN: "UA-from", Receiver: PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+				SenderIBAN: "UA293220010000026000000000001", Receiver: PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
 				Destination: "test payment", Amount: 100, Currency: "980",
 			})
 
@@ -62,7 +62,7 @@ func TestIdempotencyKeyCallsAreRetried(t *testing.T) {
 		},
 		"CreateSalaryRegistry": func(c *Client) error {
 			_, err := c.CreateSalaryRegistry(ctx, testSalaryKey, &CreateSalaryRegistryRequest{
-				RegistryName: "August 2026", SenderIBAN: "UA1", SalaryRegistryType: "SALARY",
+				RegistryName: "August 2026", SenderIBAN: "UA293220010000026000000000001", SalaryRegistryType: "SALARY",
 				From: "2026-08-01", To: "2026-08-31", Recipients: recipients,
 			})
 
@@ -70,7 +70,7 @@ func TestIdempotencyKeyCallsAreRetried(t *testing.T) {
 		},
 		"SubmitSalaryRegistryBatch": func(c *Client) error {
 			_, err := c.SubmitSalaryRegistryBatch(ctx, testSalaryKey, &SubmitSalaryRegistryBatchRequest{
-				RegistryReference: "salary-2026-09", SenderIBAN: "UA1", SalaryRegistryType: "salary",
+				RegistryReference: "salary-2026-09", SenderIBAN: "UA293220010000026000000000001", SalaryRegistryType: "salary",
 				From: "2026-09-01", To: "2026-09-30", Recipients: recipients,
 			})
 

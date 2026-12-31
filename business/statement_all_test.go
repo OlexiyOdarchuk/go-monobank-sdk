@@ -235,7 +235,7 @@ func TestStatementAll_oldestFirst_pageSizeOne(t *testing.T) {
 	bank := newFakeBank(t, spread("op", t0+10, 25))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 1), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), 1), true)
 
 	require.Empty(t, got.errs)
 	assert.Equal(t, ids(bank.rows), got.ids, "every row once, oldest first")
@@ -249,7 +249,7 @@ func TestStatementAll_burstAtStart(t *testing.T) {
 			bank := newFakeBank(t, rowsAt("burst", t0, 12), spread("op", t0+1, 13))
 			c := bank.client(t)
 
-			got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), true)
+			got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), true)
 
 			require.Empty(t, got.errs)
 			assert.ElementsMatch(t, ids(bank.rows), got.ids)
@@ -264,7 +264,7 @@ func TestStatementAll_burstAtEnd(t *testing.T) {
 	bank := newFakeBank(t, spread("op", t0, 13), rowsAt("burst", t0+100, 12))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
 
 	require.Empty(t, got.errs)
 	assert.ElementsMatch(t, ids(bank.rows), got.ids)
@@ -277,7 +277,7 @@ func TestStatementAll_burstInMiddle(t *testing.T) {
 	bank := newFakeBank(t, spread("a", t0, 7), rowsAt("burst", t0+50, 12), spread("b", t0+60, 6))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
 
 	require.Empty(t, got.errs)
 	assert.ElementsMatch(t, ids(bank.rows), got.ids)
@@ -293,7 +293,7 @@ func TestStatementAll_overflowIsReported(t *testing.T) {
 	bank := newFakeBank(t, spread("a", t0, 3), over, spread("b", t0+6, 4))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), false)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), false)
 
 	require.Len(t, got.errs, 1)
 	assert.ErrorIs(t, got.errs[0], ErrStatementOverflow)
@@ -309,7 +309,7 @@ func TestStatementAll_overflowStops(t *testing.T) {
 	bank := newFakeBank(t, rowsAt("burst", t0+5, StatementMaxLimit), spread("b", t0+6, 4))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), StatementMaxLimit), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), StatementMaxLimit), true)
 
 	require.Len(t, got.errs, 1)
 	assert.ErrorIs(t, got.errs[0], ErrStatementOverflow)
@@ -328,7 +328,7 @@ func TestStatementAll_newestFirstIsAnError(t *testing.T) {
 			bank.newestFirst = true
 			c := bank.client(t)
 
-			got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), false)
+			got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), false)
 
 			require.Len(t, got.errs, 1)
 			assert.ErrorIs(t, got.errs[0], ErrStatementOrder)
@@ -347,7 +347,7 @@ func TestStatementAll_subSecondBounds(t *testing.T) {
 
 		from := time.Unix(t0, 300_000_000)
 		to := time.Unix(t0, 700_000_000)
-		got := drain(c.StatementAll(context.Background(), "acc", from, to, 0), true)
+		got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", from, to, 0), true)
 
 		require.Empty(t, got.errs)
 		assert.ElementsMatch(t, ids(rowsAt("op", t0, 3)), got.ids, "the second's rows, not the next second's")
@@ -357,7 +357,7 @@ func TestStatementAll_subSecondBounds(t *testing.T) {
 		c := bank.client(t)
 
 		to := time.Unix(t0+4, 900_000_000)
-		got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), to, 5), true)
+		got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), to, 5), true)
 
 		require.Empty(t, got.errs)
 		assert.Equal(t, ids(bank.rows), got.ids)
@@ -366,7 +366,7 @@ func TestStatementAll_subSecondBounds(t *testing.T) {
 		bank := newFakeBank(t, rowsAt("op", t0, 2))
 		c := bank.client(t)
 
-		got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0, 0), 0), true)
+		got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0, 0), 0), true)
 
 		require.Empty(t, got.errs)
 		assert.ElementsMatch(t, ids(bank.rows), got.ids)
@@ -380,7 +380,7 @@ func TestStatementAll_pageSizeAboveMaximum(t *testing.T) {
 	bank := newFakeBank(t, spread("op", t0, 700))
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+1000, 0), 1000), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+1000, 0), 1000), true)
 
 	require.Empty(t, got.errs)
 	assert.Equal(t, ids(bank.rows), got.ids)
@@ -406,7 +406,7 @@ func TestStatementAll_emptyOneSecondWindowBeforeFullPage(t *testing.T) {
 				bank := newFakeBank(t, rowsAt("next", t0+1, next))
 				c := bank.inProcessClient()
 
-				got := drain(c.StatementAll(context.Background(), "acc",
+				got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001",
 					time.Unix(t0, 0), time.Unix(t0, 0), pageSize), false)
 
 				assert.Empty(t, got.errs, "no overflow for a second outside the window")
@@ -426,7 +426,7 @@ func TestStatement_sameSecondBoundsRefused(t *testing.T) {
 	c, _ := newTestClient(t, func(http.ResponseWriter, *http.Request) {
 		t.Error("no request expected")
 	})
-	_, err := c.Statement(context.Background(), "acc",
+	_, err := c.Statement(context.Background(), "UA293220010000026000000000001",
 		time.Unix(t0, 100_000_000), time.Unix(t0, 900_000_000), StatementDown, 0)
 	assert.ErrorIs(t, err, ErrInvalidTimeRange)
 }
@@ -435,7 +435,7 @@ func TestStatementAll_zeroFrom(t *testing.T) {
 	bank := newFakeBank(t)
 	c := bank.client(t)
 
-	got := drain(c.StatementAll(context.Background(), "acc", time.Time{}, time.Unix(t0, 0), 0), true)
+	got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Time{}, time.Unix(t0, 0), 0), true)
 
 	require.Len(t, got.errs, 1)
 	assert.ErrorIs(t, got.errs[0], ErrInvalidTimeRange)
@@ -493,7 +493,7 @@ func TestStatementAll_property(t *testing.T) {
 			bank.noIDs = n%2 == 0
 			c := bank.inProcessClient()
 
-			got := drain(c.StatementAll(context.Background(), "acc",
+			got := drain(c.StatementAll(context.Background(), "UA293220010000026000000000001",
 				time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
 			if to < from {
 				require.Len(t, got.errs, 1, name)
