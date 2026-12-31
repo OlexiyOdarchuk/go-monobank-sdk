@@ -21,11 +21,11 @@ func TestSaveWebhook_addressIsSentAsWrittenOrRefused(t *testing.T) {
 		"HookURL":  func(w *WebhookRequest, raw string) { w.HookURL = raw },
 	} {
 		t.Run(field, func(t *testing.T) {
-			var sent []WebhookRequest
+			sent := make(chan WebhookRequest, 8) // the server sends on its own goroutine
 			c, _ := newTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
 				var in WebhookRequest
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
-				sent = append(sent, in)
+				sent <- in
 			})
 			for _, tc := range webhookurltest.Refused {
 				in := testWebhook()
@@ -39,11 +39,11 @@ func TestSaveWebhook_addressIsSentAsWrittenOrRefused(t *testing.T) {
 			assert.Empty(t, sent)
 
 			for _, tc := range slices.Concat(webhookurltest.Allowed, webhookurltest.AllowedNonASCII) {
-				sent = nil
 				in := testWebhook()
 				set(&in, tc.URL)
 				require.NoError(t, c.SaveWebhook(context.Background(), &in), tc.Name)
-				assert.Equal(t, []WebhookRequest{in}, sent, tc.Name)
+				require.Len(t, sent, 1, tc.Name)
+				assert.Equal(t, in, <-sent, tc.Name)
 			}
 		})
 	}

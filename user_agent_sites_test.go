@@ -17,8 +17,8 @@ import (
 )
 
 // notSent are the directories whose requests go to the caller's own
-// handler in a test and are never sent by the SDK.
-var notSent = []string{"monobanktest"}
+// handler, or a handler of the SDK, in a test and are never sent by the SDK.
+var notSent = []string{"monobanktest", "internal/inprogress/inprogresstest"}
 
 // TestEveryRequestHasUserAgent fails for a function that builds an HTTP
 // request and has no path to the SDK's User-Agent. There are two paths: the

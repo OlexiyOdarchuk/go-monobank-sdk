@@ -140,9 +140,11 @@ func run() error {
 	}
 	stop() // a second signal ends the process at once
 
-	// The handler answers after OnEvent returns, so Shutdown waits for the
-	// events in progress: give it more than the default EventTimeout of 30 s.
+	// Let the events in progress finish: give them 10 s more than the default
+	// EventTimeout of 30 s, for the waits around the function. Over HTTP/2
+	// Shutdown does not wait for an event whose connection the bank has
+	// closed; WaitForHandlers does.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return errors.Join(srv.Shutdown(shutdownCtx), h.WaitForHandlers(shutdownCtx))
 }
