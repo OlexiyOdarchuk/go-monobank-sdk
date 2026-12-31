@@ -190,7 +190,11 @@ func TestSighting_LoggerNeverHoldsTheAnswer(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Error("the answer waits for the logger")
 			}
-			<-entered
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				t.Error("nothing was logged")
+			}
 			if name == "hangs" {
 				close(release)
 			}
