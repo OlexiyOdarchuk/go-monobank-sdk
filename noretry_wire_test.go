@@ -231,13 +231,12 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 
 // replayCases are requests that differ in what net/http looks at when
 // it decides to send one again: the method, an idempotency header and
-// the body. replayed is whether an unmarked one is sent again below the
-// client: a read is, and of the writes only a POST with a key and no body.
-// A marked request must reach the server once in every case.
+// the body. replayed is what the transport does with the request
+// without the mark. A marked request must reach the server once in every case.
 var replayCases = []struct {
 	name     string
 	method   string
-	header   string // an idempotency header to set, if any
+	header   string // an idempotency header to set, if any: its name, or "name:" for an empty value
 	body     string
 	replayed bool // net/http sends the unmarked request again
 	framed   bool // the mark changes how the body-less request is framed
@@ -247,6 +246,9 @@ var replayCases = []struct {
 	{"OPTIONS", http.MethodOptions, "", "", true, false},
 	{"DELETE", http.MethodDelete, "", "", false, false},
 	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", false, false},
+	{"DELETE with an empty Idempotency-Key", http.MethodDelete, "Idempotency-Key:", "", false, false},
+	{"DELETE with an empty X-Idempotency-Key", http.MethodDelete, "X-Idempotency-Key:", "", false, false},
+	{"PUT with an empty Idempotency-Key and a body", http.MethodPut, "Idempotency-Key:", `{"a":1}`, false, false},
 	{"POST with a body", http.MethodPost, "", `{"a":1}`, false, false},
 	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, false, false},
 	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, false, false},
@@ -266,7 +268,9 @@ func replayRequest(t *testing.T, method, header, body string, marked bool) *http
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "/target", rd)
 	require.NoError(t, err)
-	if header != "" {
+	if name, empty := strings.CutSuffix(header, ":"); empty {
+		req.Header.Set(name, "")
+	} else if header != "" {
 		req.Header.Set(header, "k1")
 	}
 

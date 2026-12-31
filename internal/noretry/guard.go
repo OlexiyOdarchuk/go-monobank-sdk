@@ -29,8 +29,8 @@ var errNotRepeated = errors.New("the request was already sent; it is not sent ag
 // headers were written, as on a connection that turned out unusable, may
 // still be followed by another.
 //
-// Limits. HTTP/1.1 is left alone: there the transport repeats a write
-// without an idempotency key only if it wrote nothing. If a
+// Limits. HTTP/1.1 is left alone: there the transport repeats a POST or
+// PATCH without an idempotency key only if it wrote nothing. If a
 // RoundTripper of the caller's adds a key, the transport treats the
 // request as repeatable, as it does for any request with a key: the key
 // is the caller's statement that it is. A
@@ -40,8 +40,7 @@ var errNotRepeated = errors.New("the request was already sent; it is not sent ag
 // stopped, because httptrace does not report the final response after
 // it. A second send after an error is stopped on HTTP/2 too. A RoundTripper that drops
 // the request's context, or that does not report to httptrace, is
-// outside the guard. A request with an idempotency key it guards on HTTP/2
-// only.
+// outside the guard.
 func Guard(req *http.Request) (guarded *http.Request, cancel context.CancelFunc) {
 	ctx, cancelCause := context.WithCancelCause(req.Context())
 	g := &guard{cancel: func() { cancelCause(errNotRepeated) }}

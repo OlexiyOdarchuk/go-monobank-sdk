@@ -579,13 +579,11 @@ func (c Client) StatementPacing() time.Duration {
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.
 //
-// Below this loop net/http's transport may repeat a request by itself. Do
-// leaves it the reads. A write, a delete too, is repeated only by the SDK's own
-// retries, and every attempt is counted. Such a request reaches the transport with a nil
-// GetBody or with an [net/http/httptrace.ClientTrace] in its context, and a
-// stopped repeat is an error that is not [context.Canceled]. A POST or PATCH
-// with an idempotency key and no body is left to the transport on HTTP/1.1,
-// and so is a request of which nothing was sent yet.
+// Below this loop net/http's transport may repeat a request by itself. A write
+// is repeated only by the SDK's own retries, and every attempt is counted: it
+// reaches the transport with a nil GetBody or with an
+// [net/http/httptrace.ClientTrace] in its context, and a stopped repeat is an
+// error that is not [context.Canceled].
 //
 // Do works on a copy of req for each attempt and leaves req as it is, but for
 // its body, which it closes. An attempt starts from the headers and the context
@@ -824,9 +822,8 @@ func repeatable(req *http.Request) bool {
 	return readOnly(req.Method) || readpost.Is(req) || req.Header.Get("Idempotency-Key") != ""
 }
 
-// sealed returns req as an attempt sends it: net/http's transport, which has
-// retries of its own below this client's, may repeat only a read, so that every
-// other attempt is one that this client counts. Asked after the hooks, because
+// sealed returns req as an attempt sends it: a write is repeated only by the
+// SDK's own retries, and every attempt is counted. Asked after the hooks, because
 // they may set a key. req itself is not changed. Call cancel once the answer is
 // read.
 func (c *Client) sealed(req *http.Request, r rules) (send *http.Request, cancel context.CancelFunc) {
@@ -834,14 +831,14 @@ func (c *Client) sealed(req *http.Request, r rules) (send *http.Request, cancel 
 		return req, func() {}
 	}
 	// net/http honors both spellings.
-	keyed := req.Header.Get("Idempotency-Key") != "" || req.Header.Get("X-Idempotency-Key") != ""
+	_, key := req.Header["Idempotency-Key"]
+	_, xKey := req.Header["X-Idempotency-Key"]
+	keyed := key || xKey
 	hasBody := req.Body != nil && req.Body != http.NoBody
 	post := req.Method == http.MethodPost || req.Method == http.MethodPatch
 	var replace bool
 	switch {
 	case hasBody:
-		// Without a key the guard leaves the transport the repeat of a request of
-		// which nothing was sent.
 		replace = r.marked || keyed || post && !c.unsafeRetries
 	case post:
 		// An empty body would show on the wire.

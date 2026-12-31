@@ -311,16 +311,14 @@ how. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
-A write, a delete too, is repeated only by the client's own retries, and every attempt is counted.
-A `POST` or `PATCH` with a body and without a key or `WithUnsafeRetries`, and a write with a key,
-goes through `noretry.DisableReplay`, at the same cost; `installment`, whose API has no idempotency key, does this for each request it sends,
-reads included: their repeats are counted by its own retries (see below). Any other write
-goes through `noretry.Guard`, and so does a `POST` or `PATCH` without a body unless it is marked and
-has a key. The guard leaves the
+A write is repeated only by the SDK's own retries, and every attempt is counted. For that it
+goes through `noretry.DisableReplay`, at the same
+cost; `installment`, whose API has no idempotency key, does this for each request it sends,
+reads included: their repeats are counted by its own retries (see below). Where that would
+change the request on the wire it goes through `noretry.Guard`, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
-`net/http/httptrace`; one of which nothing was sent may still take another connection. On HTTP/1.1
-the guard does nothing, so an idempotency key, one that a
-caller's `RoundTripper` adds included, makes a body-less `POST` repeatable there. The
+`net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
+caller's `RoundTripper` adds makes a body-less `POST` repeatable there. The
 clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
 `ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
 below).

@@ -17,9 +17,9 @@
 // The root client's loop is not the only one that repeats a request:
 // net/http's transport sends a GET again by itself after a reused
 // connection breaks. [DisableReplay] closes that one, and [Guard] does
-// the same for a write without an idempotency key, without changing how it
-// looks on the wire. The root client uses one of the two for every write, so
-// that its own loop makes, and counts, every repeat.
+// the same without changing how the request looks on the wire. In the root
+// client a write is repeated only by the SDK's own retries, and every
+// attempt is counted.
 package noretry
 
 import (
@@ -62,9 +62,8 @@ func Is(ctx context.Context) bool {
 }
 
 // DisableReplay makes net/http's transport put req on the wire at most
-// once. Call it just before the request is sent, on a marked request, on a
-// write with an idempotency key, or on a POST or PATCH with a body that the
-// retry rules do not allow to repeat; [Guard] is for the other writes.
+// once. Call it just before the request is sent. [Guard] is for a request
+// that must look the same on the wire.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -99,12 +98,11 @@ func Is(ctx context.Context) bool {
 // Content-Length: 0, on HTTP/2 without content-length: 0 and with the
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
-// HTTP/2 transport repeats. The client uses [Guard] for one
-// that is not marked or has no idempotency key, so only a marked one with a
-// key is sealed.
+// HTTP/2 transport repeats. The client seals only a marked one with a
+// key and uses [Guard] for the others.
 //
-// Other body-less methods are left alone: a body-less PUT goes through
-// [Guard] unless it is marked, and the SDK marks none; TRACE must not carry a body at all. The mark alone does not
+// Other body-less methods are left alone: the SDK marks no body-less
+// PUT, and TRACE must not carry a body at all. The mark alone does not
 // cover them.
 //
 // Limits. This works with a caller's http.Client and Transport. A

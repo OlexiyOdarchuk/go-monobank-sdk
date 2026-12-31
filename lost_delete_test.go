@@ -2,6 +2,7 @@ package monobank_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -169,22 +170,42 @@ func TestDeletes_everyAttemptIsCounted(t *testing.T) {
 // The same on a connection that was in use before.
 func TestDeletes_repeatedOnAUsedConnection(t *testing.T) {
 	const id = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-	var deletes atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		if deletes.Add(1) == 2 {
-			panic(http.ErrAbortHandler)
+	for name, header := range map[string]http.Header{
+		"no key":                  nil,
+		"a key":                   {"Idempotency-Key": {"k1"}},
+		"empty Idempotency-Key":   {"Idempotency-Key": {""}},
+		"empty X-Idempotency-Key": {"X-Idempotency-Key": {""}},
+	} {
+		for maxAttempts, want := range map[int]int{1: 2, 3: 3} {
+			t.Run(fmt.Sprintf("%s/%d", name, maxAttempts), func(t *testing.T) {
+				var deletes atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if deletes.Add(1) == 2 {
+						panic(http.ErrAbortHandler)
+					}
+				}))
+				defer srv.Close()
+				attempts := 0
+				c := business.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+					monobank.WithRetry(maxAttempts, 1, 1), monobank.WithRequestHook(func(r *http.Request) {
+						attempts++
+						maps.Copy(r.Header, header)
+					}))
+				require.NoError(t, c.DeleteContact(t.Context(), id))
+
+				err := c.DeleteContact(t.Context(), id)
+
+				if maxAttempts == 1 {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+				assert.EqualValues(t, want, deletes.Load())
+				assert.Equal(t, want, attempts)
+			})
 		}
-	}))
-	defer srv.Close()
-	attempts := 0
-	c := business.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()), monobank.WithRetry(3, 1, 1),
-		monobank.WithRequestHook(func(*http.Request) { attempts++ }))
-	for range 2 {
-		require.NoError(t, c.DeleteContact(t.Context(), id))
 	}
-	assert.EqualValues(t, 3, deletes.Load())
-	assert.Equal(t, 3, attempts)
 }
 
 // A repeat that did not connect leaves open what the attempt before it did.
