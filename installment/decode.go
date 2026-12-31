@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
 // decodeJSON decodes data into out, or through the types of out when it is a
@@ -26,6 +27,24 @@ func decodeJSON(data []byte, out any) error {
 	}
 
 	return jsonfield.Explain(err, data, t)
+}
+
+// decodeAnswer is [decodeJSON] for an answer of the bank: a field of out that is
+// repeated is an error, see [lenient.Repeated], and out then has the others.
+func decodeAnswer(data []byte, out any) error {
+	t := reflect.TypeOf(out)
+	if w, ok := out.(*wire); ok {
+		t = w.typ()
+	}
+	if err := lenient.RepeatedAs(data, t); err != nil {
+		if _, ok := out.(*wire); !ok {
+			lenient.Fill(data, out)
+		}
+
+		return err
+	}
+
+	return decodeJSON(data, out)
 }
 
 // letterText is a text field of the guarantee letter. The bank's signature

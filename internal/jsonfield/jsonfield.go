@@ -142,9 +142,11 @@ func Whole(data []byte) bool {
 
 // TextBefore returns the string name of the JSON object that data starts with,
 // "" if there is none before the first place that cannot be read: the end of a
-// broken answer, or text after the object. The last one counts, in any letter
-// case, as encoding/json reads it.
+// broken answer, or text after the object. The name counts in any letter case,
+// as encoding/json reads it. One that came twice before that place is "" too:
+// which of the two the bank means is not known.
 func TextBefore(data []byte, name string) (text string) {
+	times := 0
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return ""
@@ -159,6 +161,9 @@ func TextBefore(data []byte, name string) (text string) {
 			return text
 		}
 		if key, _ := key.(string); strings.EqualFold(key, name) {
+			if times++; times > 1 {
+				return ""
+			}
 			text, _ = value.(string)
 		}
 	}

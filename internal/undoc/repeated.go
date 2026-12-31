@@ -53,6 +53,16 @@ func (r *Registry) RepeatedKey(body []byte, t reflect.Type, match KeyMatch) (pat
 	}
 }
 
+// RepeatedReason is the reason of a webhook for the path of [Registry.RepeatedKey].
+// A name that is not the SDK's can be data, so it is not told where it is.
+func RepeatedReason(path string) string {
+	if strings.HasSuffix(path, unknownSeg) {
+		return "the body has a key twice"
+	}
+
+	return path + ": repeated"
+}
+
 // keyPlace is a value in the body: its schema, nil where the model has none, and
 // its segment in the path.
 type keyPlace struct {

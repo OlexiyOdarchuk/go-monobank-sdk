@@ -126,14 +126,13 @@ func noteRefusal(err error, note string) error {
 
 // beside returns the answer of a 200 that says of an error, nil for any other err: a
 // write may have made something, and its id stands beside that.
-func beside(err error) object {
+func beside[T any](err error) object {
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
 		return nil
 	}
-	o, _ := parseAnswer(refused.Body, nil)
 
-	return o
+	return firstFields(lenient.Once(refused.Body, new(T)))
 }
 
 // withNote adds note, which says that a write may have taken effect.
@@ -184,13 +183,14 @@ func (a askedFor) check(o object) error {
 		return nil
 	}
 	places := []object{o}
-	var rows []object
+	var rows []json.RawMessage
 	if raw := o.field(a.rows); a.rows != "" && raw != nil && json.Unmarshal(raw, &rows) == nil {
-		places = append(places, rows...)
+		for _, row := range rows {
+			places = append(places, firstFields(row))
+		}
 	}
-	var part object
-	if raw := o.field(a.part); a.part != "" && raw != nil && json.Unmarshal(raw, &part) == nil {
-		places = append(places, part)
+	if a.part != "" {
+		places = append(places, firstFields(o.field(a.part)))
 	}
 	for _, place := range places {
 		came := place.text(a.field)
@@ -293,7 +293,14 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 		return noteRefusal(err, operation(asked.name()))
 	}
 	if jsonfield.Whole(a.body) {
-		return mayBeDone(asked.name(), asked.check(firstFields(a.body)))
+		o, twice := fieldsUpTo(a.body, 0)
+		for _, name := range []string{asked.field, "errCode", "errorCode", "errorDescription"} {
+			if twice[foldedName(name)] {
+				return mayBeDone(asked.name(), undecodable(lenient.RepeatedError(name)))
+			}
+		}
+
+		return mayBeDone(asked.name(), asked.check(o))
 	}
 	why := a.cut
 	if why == nil {
@@ -320,7 +327,7 @@ func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object
 		return nil, err
 	}
 	var out *T
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut)
 	if err == nil {
 		err = asked.check(o)
 	}
@@ -333,17 +340,26 @@ func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object
 	return out, err
 }
 
-// parseAnswer reads body as one JSON object with nothing after it. If that
+// rowLists are the lists of the answers whose rows are read one by one, so that
+// one with a repeated field does not cost the others.
+var rowLists = []string{fieldList, "payments", "wallet", "checks", "result", fieldCancelList}
+
+// parseAnswer reads body as one JSON object with nothing after it. T has the
+// names of its fields: one of them that is repeated is an error. If that
 // is all there, it does not matter that the connection broke off afterwards;
 // otherwise the error is cut, if there is one. The fields that could be read
 // come with an error too.
-func parseAnswer(body []byte, cut error) (object, error) {
+func parseAnswer[T any](body []byte, cut error) (object, error) {
 	var o object
 	err := jsonfield.Unmarshal(body, &o)
 	switch {
 	case err == nil && o == nil:
 		return nil, incomplete("the answer is null")
 	case err == nil:
+		if err := lenient.Repeated(body, new(T), rowLists...); err != nil {
+			return firstFields(lenient.Once(body, new(T))), undecodable(err)
+		}
+
 		return o, nil
 	case cut != nil:
 		return firstFields(body), cut
@@ -357,44 +373,65 @@ func parseAnswer(body []byte, cut error) (object, error) {
 // firstFields returns the fields of a JSON object up to the first place that
 // cannot be read, nil if there is none. If that place is in a field that is an
 // object itself, the field has what could be read of it, one level deep: the id
-// of a new key is there.
-func firstFields(body []byte) object { return fieldsUpTo(body, 1) }
+// of a new key is there. A field that came twice is left out: which value the
+// bank means is not known.
+func firstFields(body []byte) object {
+	o, _ := fieldsUpTo(body, 1)
 
-func fieldsUpTo(body []byte, deeper int) object {
+	return o
+}
+
+// foldedName is name in a form that is the same for all the spellings that
+// encoding/json reads into one field.
+func foldedName(name string) string { return strings.ToLower(strings.ToUpper(name)) }
+
+// fieldsUpTo is [firstFields] with the names that came twice, as [foldedName]
+// writes them.
+func fieldsUpTo(body []byte, deeper int) (o object, twice map[string]bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil
+		return nil, nil
 	}
-	var o object
+	seen := map[string]bool{}
+	twice = map[string]bool{}
 	for {
 		name, err := dec.Token()
 		if err != nil {
-			return o
+			return o, twice
 		}
 		key, ok := name.(string)
 		if !ok {
-			return o // the closing brace
+			return o, twice // the closing brace
 		}
+		folded := foldedName(key)
+		if seen[folded] && !twice[folded] {
+			twice[folded] = true
+			o.drop(key)
+		}
+		seen[folded] = true
 		value := bytes.TrimLeft(body[dec.InputOffset():], ": \t\r\n")
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
-			if deeper == 0 {
-				return o
+			if deeper == 0 || twice[folded] {
+				return o, twice
 			}
-			inner := fieldsUpTo(value, deeper-1)
+			inner, _ := fieldsUpTo(value, deeper-1)
 			if raw, err = json.Marshal(inner); err != nil || len(inner) == 0 {
-				return o
+				return o, twice
 			}
 			if o == nil {
 				o = object{}
 			}
 			o[key] = raw
 
-			return o
+			return o, twice
 		}
 		// A number at the very end may lack its last digits.
 		if last := raw[len(raw)-1]; last >= '0' && last <= '9' && dec.InputOffset() == int64(len(body)) {
-			return o
+			return o, twice
+		}
+		if twice[folded] {
+			continue
 		}
 		if o == nil {
 			o = object{}
@@ -630,7 +667,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	id := asked.name()
 	a, err := c.send(req)
 	if err != nil {
-		o := beside(err)
+		o := beside[T](err)
 		*out, _ = decode[T](o)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
 		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) {
@@ -639,7 +676,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 
 		return out, err
 	}
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
 		report(a, out, err)
@@ -732,6 +769,9 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 		err := rowerr.NotObject(raw)
 		var row T
 		if err == nil {
+			err = lenient.Repeated(raw, &row)
+		}
+		if err == nil {
 			var o object
 			if err = jsonfield.Unmarshal(raw, &o); err == nil {
 				row, err = read(o)
@@ -743,6 +783,7 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 			continue
 		}
 		field, missing := fieldOf(err)
+		field = cmp.Or(field, rowerr.FieldOf(err))
 		bad = append(bad, rowerr.Lost{Index: i, Field: field, Missing: missing, Err: err, Raw: raw})
 	}
 
@@ -759,8 +800,7 @@ func lostRows(name, idName string, lost []rowerr.Lost) error {
 		text := strings.TrimPrefix(strings.TrimPrefix(l.Err.Error(), prefix), "acquiring: ")
 
 		at := fmt.Sprintf("%s[%d]", name, l.Index)
-		var o object
-		if idName != "" && json.Unmarshal(l.Raw, &o) == nil && o.text(idName) != "" {
+		if o := firstFields(l.Raw); idName != "" && o.text(idName) != "" {
 			at += " (" + idName + " " + banktext.Line(o.text(idName)) + ")"
 		}
 

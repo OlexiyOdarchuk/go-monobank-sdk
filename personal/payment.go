@@ -480,7 +480,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
+	err := lenient.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
 		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))

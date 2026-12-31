@@ -53,7 +53,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, mayExist(what, monobank.ErrEmptyResponse)
 	}
-	err = jsonfield.Unmarshal(answer.body.Bytes(), out)
+	err = lenient.Unmarshal(answer.body.Bytes(), out)
 	seen.Decoded(out, answer.body.Bytes(), err)
 	if err != nil {
 		return nil, mayExist(what, fmt.Errorf("decode response: %w", err))

@@ -3,7 +3,6 @@ package business
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
@@ -13,6 +12,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
@@ -356,7 +356,7 @@ func (p *statementPage) placed(lo, hi, reqLo, reqHi int64) (StatementItems, []*m
 		var row struct {
 			Time *epoch.Seconds `json:"time"`
 		}
-		if json.Unmarshal(l.Raw, &row) != nil || row.Time == nil {
+		if lenient.Fill(l.Raw, &row); row.Time == nil {
 			return false
 		}
 		at := row.Time.Unix()

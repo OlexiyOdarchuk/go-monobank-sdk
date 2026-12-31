@@ -50,7 +50,7 @@ func TestRepeated(t *testing.T) {
 		} else {
 			assert.EqualError(t, err, `field "`+want+`" is repeated`, body)
 		}
-		for name, into := range map[string]*Answer{"Once": Into(new(answer)).Once(), "Strict": Strict(new(answer))} {
+		for name, into := range map[string]*Answer{"Into": Into(new(answer)), "Strict": Strict(new(answer))} {
 			err := json.Unmarshal([]byte(body), into)
 			if want != "" {
 				var repeated RepeatedError
@@ -58,8 +58,7 @@ func TestRepeated(t *testing.T) {
 			}
 		}
 	}
-	require.NoError(t, json.Unmarshal([]byte(`{"id":"a","id":"b"}`), Into(new(answer))))
 	// Strict leaves nothing out.
 	require.Error(t, json.Unmarshal([]byte(`{"id":5}`), Strict(new(answer))))
-	require.NoError(t, json.Unmarshal([]byte(`{"id":5}`), Into(new(answer)).Once()))
+	require.NoError(t, json.Unmarshal([]byte(`{"id":5}`), Into(new(answer))))
 }

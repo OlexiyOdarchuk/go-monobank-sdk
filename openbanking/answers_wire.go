@@ -3,6 +3,7 @@ package openbanking
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -146,12 +147,22 @@ func (u *unreadable) add(i int, row, field, text string) {
 	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: fmt.Errorf("%w: %s%s", ErrUnreadableRow, row, text)})
 }
 
+// addRow takes a row that err says cannot be read as a whole.
+func (u *unreadable) addRow(i int, row string, err error) {
+	if errors.Is(err, rowerr.ErrNotObject) {
+		u.add(i, row, "", " is not an object")
+
+		return
+	}
+	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: fmt.Errorf("%w: %s: %w", ErrUnreadableRow, row, err)})
+}
+
 func (u *unreadable) err() error {
 	return rowerr.End(rowerr.Join(u.rows, ErrUnreadableRow.Error()+": "), u.more)
 }
 
 type accountsWire struct {
-	Accounts []lenientObject[struct {
+	Accounts []rowerr.Row[struct {
 		accountWire
 		ResourceID lenient.Text                    `json:"resourceId"`
 		Balances   lenientObject[[]balanceRowWire] `json:"balances"`
@@ -164,23 +175,23 @@ func (w *accountsWire) read() (*AccountsResponse, unreadable) {
 	for i, r := range w.Accounts {
 		row := fmt.Sprintf("accounts[%d]", i)
 		switch {
-		case r.value == nil:
-			lost.add(i, row, "", " is not an object")
+		case r.Err != nil:
+			lost.addRow(i, row, r.Err)
 
 			continue
-		case isBlank(string(r.value.ResourceID)):
+		case isBlank(string(r.Value.ResourceID)):
 			lost.add(i, row, ".resourceId", " has no resourceId")
 
 			continue
-		case r.value.Balances.odd:
+		case r.Value.Balances.odd:
 			lost.path = cmp.Or(lost.path, row+".balances")
 			lost.more = cmp.Or(lost.more, fmt.Errorf("%w: %s.balances is not a list", ErrUnreadableRow, row))
 		}
 		account := AccountDetails{
-			ResourceID: string(r.value.ResourceID), IBAN: string(r.value.IBAN),
-			Currency: string(r.value.Currency), Product: string(r.value.Product),
+			ResourceID: string(r.Value.ResourceID), IBAN: string(r.Value.IBAN),
+			Currency: string(r.Value.Currency), Product: string(r.Value.Product),
 		}
-		if rows := r.value.Balances.value; rows != nil {
+		if rows := r.Value.Balances.value; rows != nil {
 			account.Balances = readBalances(row+".", *rows, &lost)
 		}
 		out.Accounts = append(out.Accounts, account)
@@ -230,7 +241,7 @@ func (w *balancesWire) lacks() (string, error) {
 	return lost.path, lost.err()
 }
 
-type balanceRowWire = lenientObject[balanceWire]
+type balanceRowWire = rowerr.Row[balanceWire]
 
 type balanceWire struct {
 	BalanceAmount       lenientObject[amountWire] `json:"balanceAmount"`
@@ -244,12 +255,12 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 	out := make([]Balance, 0, len(rows))
 	for i, r := range rows {
 		row := fmt.Sprintf("%sbalances[%d]", of, i)
-		if r.value == nil {
-			lost.add(i, row, "", " is not an object")
+		if r.Err != nil {
+			lost.addRow(i, row, r.Err)
 
 			continue
 		}
-		amount, credit := r.value.BalanceAmount.value, r.value.CreditLimitIncluded
+		amount, credit := r.Value.BalanceAmount.value, r.Value.CreditLimitIncluded
 		switch {
 		case amount == nil:
 			lost.add(i, row, ".balanceAmount", noAmount)
@@ -262,7 +273,7 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 		default:
 			out = append(out, Balance{
 				BalanceAmount:       Amount{Currency: string(amount.Currency), Value: string(amount.Value)},
-				BalanceType:         BalanceType(r.value.BalanceType),
+				BalanceType:         BalanceType(r.Value.BalanceType),
 				CreditLimitIncluded: credit.value != nil && *credit.value,
 			})
 		}

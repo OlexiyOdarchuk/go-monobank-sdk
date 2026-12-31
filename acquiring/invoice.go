@@ -559,7 +559,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 
 		return nil, err
 	}
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[ReceiptResponse](a.body, a.cut)
 	var out ReceiptResponse
 	if err == nil {
 		err = askedFor{field: fieldInvoiceID, id: invoiceID}.check(o)

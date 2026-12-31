@@ -144,7 +144,7 @@ func (e *ended) Is(target error) bool { return errors.Is(e.rows, target) }
 type Lacker interface{ Lacks() string }
 
 // List decodes a JSON array of objects row by row, so that one that cannot be
-// read does not cost the others.
+// read, or has a field twice, does not cost the others.
 type List[T any] struct {
 	// Rows are the ones that could be read, nil only if no array came.
 	Rows []T
@@ -161,7 +161,7 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 	// Most answers have no such row, and then one pass is enough. A pointer
 	// tells null, which leaves a struct as it was.
 	var whole []*T
-	if json.Unmarshal(data, &whole) == nil && !slices.ContainsFunc(whole, func(row *T) bool { return row == nil || lacks(row) != "" }) {
+	if lenient.Repeated(data, new([]T)) == nil && json.Unmarshal(data, &whole) == nil && !slices.ContainsFunc(whole, func(row *T) bool { return row == nil || lacks(row) != "" }) {
 		if whole != nil {
 			l.Rows = make([]T, len(whole))
 		}
@@ -184,7 +184,7 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 
 			continue
 		}
-		if err := jsonfield.Unmarshal(raw, &row); err != nil {
+		if err := lenient.Unmarshal(raw, &row); err != nil {
 			lost.Field, lost.Err = FieldOf(err), err
 		} else if missing := lacks(&row); missing != "" {
 			lost.Field, lost.Missing = missing, true
@@ -219,11 +219,44 @@ func (l List[T]) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogVa
 // package undocopt.
 func (*List[T]) ReadsAs() reflect.Type { return reflect.TypeFor[[]T]() }
 
+// ChecksRepeats is for [lenient.Repeated]: a field that is repeated costs only
+// its row.
+func (*List[T]) ChecksRepeats() {}
+
 // Model is what the list was decoded into.
 func (l *List[T]) Model() any { return &l.Rows }
 
 // Dropped is empty: no field is left out of a row.
 func (*List[T]) Dropped() []lenient.Left { return nil }
+
+// Row decodes a row of a list that is read with an eye on each: an error in it
+// is in Err, and does not cost the other rows.
+type Row[T any] struct {
+	// Value is nil if Err is set.
+	Value *T
+	// Err matches [ErrNotObject] or says which field cannot be read.
+	Err error
+}
+
+// UnmarshalJSON never fails.
+func (r *Row[T]) UnmarshalJSON(data []byte) error {
+	*r = Row[T]{Err: NotObject(data)}
+	if r.Err != nil {
+		return nil
+	}
+	var v T
+	if r.Err = lenient.Unmarshal(data, &v); r.Err == nil {
+		r.Value = &v
+	}
+
+	return nil
+}
+
+// ReadsAs is for the reports of undocumented behaviour, see package undocopt.
+func (*Row[T]) ReadsAs() reflect.Type { return reflect.TypeFor[T]() }
+
+// ChecksRepeats is for [lenient.Repeated].
+func (*Row[T]) ChecksRepeats() {}
 
 // ErrNotObject is the error of a row that is something else.
 var ErrNotObject = errors.New("not an object")
@@ -251,9 +284,12 @@ func NotObject(raw json.RawMessage) error {
 	}
 }
 
-// FieldOf is the path of the field that err, of [jsonfield.Unmarshal], is
+// FieldOf is the path of the field that err, of [lenient.Unmarshal], is
 // about, "" if it does not say.
 func FieldOf(err error) string {
+	if at, ok := errors.AsType[lenient.RepeatedError](err); ok {
+		return string(at)
+	}
 	if at, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		return at.Field
 	}

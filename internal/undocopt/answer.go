@@ -93,8 +93,8 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 	}
 	a.model, a.body = reflect.TypeOf(v), body
 	a.good = err == nil && len(body) > 0
-	if _, repeated := errors.AsType[lenient.RepeatedError](err); repeated {
-		return // the report has no form for it
+	if repeated(err) {
+		return
 	}
 	a.look(func(pkg *Package) {
 		missing, isMissing := errors.AsType[interface {
@@ -123,6 +123,14 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 	a.dropped = read.Dropped()
 }
 
+// repeated reports whether err is for a field that came twice, for which a
+// report has no form.
+func repeated(err error) bool {
+	_, ok := errors.AsType[lenient.RepeatedError](err)
+
+	return ok
+}
+
 // lenientAnswer is what an answer was decoded into with optional fields left
 // out: a [lenient.Answer], a list of package rowerr or a page of a statement.
 type lenientAnswer interface {
@@ -146,6 +154,9 @@ func brokeOff(err error) bool {
 // [undoc.Answer.Missing] says.
 func (a *Answer) Missing(path string, err error) error {
 	a.good = false
+	if repeated(err) {
+		return err
+	}
 	at := slices.IndexFunc(a.dropped, func(f lenient.Left) bool { return f.At() == path })
 	a.look(func(pkg *Package) {
 		if at >= 0 { // it came, but could not be read
@@ -165,6 +176,9 @@ func (a *Answer) Rows(err error) error {
 		return nil
 	}
 	a.good = false
+	if repeated(err) {
+		return err
+	}
 	a.look(func(pkg *Package) {
 		at, missing := "", false
 		if field, ok := errors.AsType[undoc.FieldError](err); ok {

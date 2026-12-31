@@ -153,7 +153,7 @@ func repeatedKey(body []byte) string {
 		return ""
 	}
 
-	return path + ": repeated"
+	return undoc.RepeatedReason(path)
 }
 
 // readWebhookEvent reads a verified body for OnEvent. reason is "" when it

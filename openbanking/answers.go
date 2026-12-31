@@ -16,6 +16,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -223,7 +224,7 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		r.setHeaders(a.header)
 	}
 	if inAnswer { // it says of an error; what stands beside it is not lost
-		_ = json.Unmarshal(refused.Body, &out)
+		lenient.Fill(refused.Body, &out)
 
 		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}
 	}
@@ -260,7 +261,7 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 
 		return fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
 	}
-	err := jsonfield.Unmarshal(value, out)
+	err := lenient.Unmarshal(value, out)
 	a.seen.Decoded(modelOf(out), value, err)
 	if err != nil {
 		return fmt.Errorf("decode response: %w", err)
