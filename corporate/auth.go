@@ -302,10 +302,11 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 //
 // Only an answer that the spec describes confirms the access: a 200 with an
 // empty JSON object or with an object that has validUntil or prolongStatus,
-// a null one, which is read as absent, included. Any other body is an error, an empty one too, and so is a
-// status answer without any described field. One with an errCode, an errorCode
-// or an errorDescription that is not blank is a [monobank.APIError],
-// and a repeated key of a field that is read is an error too.
+// a null one, which is read as absent, included. Any other body is an error, an
+// empty one too, and so is a status answer without any described field. One
+// with an errCode, an errorCode or an errorDescription that is not blank is a
+// [monobank.APIError], and a repeated key of a field that is read is an error
+// too.
 //
 // CheckAuth judges the answer as [Client.CheckAuthStatus] does and returns the
 // same errors, [ErrAccessStatusUnreadable] included: a status answer whose

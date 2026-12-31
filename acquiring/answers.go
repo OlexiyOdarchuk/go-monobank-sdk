@@ -30,9 +30,10 @@ import (
 
 // This file reads the 200 answers of the bank. The rule, shared with
 // monobank-rs: an answer about another object than the one asked for is an
-// error, wherever it has the id, see [askedFor]. An answer to a write needs its id and status, a money row
-// needs its id, status, amount and currency, where the spec lists them;
-// any other field may be absent or unreadable and is then left empty.
+// error, wherever it has the id, see [askedFor]. An answer to a write needs its
+// id and status, a money row needs its id, status, amount and currency, where
+// the spec lists them; any other field may be absent or unreadable and is then
+// left empty.
 //
 // The rule lives in the calls and not in an UnmarshalJSON of the exported
 // types: callers and the webhook handler decode those too, and a method

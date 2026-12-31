@@ -440,13 +440,13 @@ type StatementItem struct {
 // UnmarshalJSON attaches a currency.Code to Amount by resolving
 // currencyCode, which corp-api ships either as an alpha-3 name ("UAH")
 // or as the numeric code ("980"); [currency.Parse] handles both. For
-// unrecognized currencies, a number outside 1 to 999 included, Code stays zero (Amount.Minor is still
-// parsed correctly). currencyCode and counterEdrpou are strings in the
-// spec; a JSON number is read as the text it is written with, since the
-// spec's own example of counterEdrpou is a number. A null time or
-// completedTime leaves the field zero, as an absent one does. So does a
-// null or absent amount here; the calls that return statement rows report
-// it as an error.
+// unrecognized currencies, a number outside 1 to 999 included, Code stays zero
+// (Amount.Minor is still parsed correctly). currencyCode and counterEdrpou are
+// strings in the spec; a JSON number is read as the text it is written with,
+// since the spec's own example of counterEdrpou is a number. A null time or
+// completedTime leaves the field zero, as an absent one does. So does a null or
+// absent amount here; the calls that return statement rows report it as an
+// error.
 func (s *StatementItem) UnmarshalJSON(data []byte) error {
 	item, _, err := decodeStatementItem(data)
 	if err != nil {

@@ -26,7 +26,8 @@ import (
 )
 
 // ErrUnparsed is wrapped by the error [Options.OnError] receives for a
-// signed event for [Options.OnUnparsed] when that is not set. The error's text is [Unparsed.Message].
+// signed event for [Options.OnUnparsed] when that is not set. The error's text
+// is [Unparsed.Message].
 var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 
 // ErrUnparsedOtherAccount is wrapped by the error [Options.OnError]

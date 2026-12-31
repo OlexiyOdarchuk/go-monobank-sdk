@@ -90,8 +90,9 @@ func Is(ctx context.Context) bool {
 // HTTP/1.1, for the first four, the transport reads one byte of such a
 // body, sees EOF and sends the request without a body, byte for byte as
 // with http.NoBody. If the process is frozen for more than 200 ms at that
-// moment, the transport gives up waiting for the byte and sends the GET with an empty chunked body, which the real API
-// accepts. HTTP/2 sends an empty DATA frame that ends the stream.
+// moment, the transport gives up waiting for the byte and sends the GET with an
+// empty chunked body, which the real API accepts. HTTP/2 sends an empty DATA
+// frame that ends the stream.
 //
 // A body-less POST or PATCH looks different on the wire once sealed. On
 // HTTP/1.1 it goes out with an empty chunked body in place of

@@ -64,7 +64,8 @@ func TestStatement(t *testing.T) {
 
 Cache rates for at least five minutes. `bank.Rates.Convert` uses the row of the
 pair in either direction, else converts through UAH, which is an estimate and not a bank rate;
-`bank.Rates.Pair` tells whether the row exists. Handle `bank.ErrNoRate` when no suitable rate exists.
+`bank.Rates.Pair` tells whether the row exists. Handle `bank.ErrNoRate` when no suitable rate
+exists.
 
 Public jars use undocumented endpoints. `jar.ParseShareLink` takes the short ID out of
 a link such as `https://send.monobank.ua/jar/<id>`; `jar.Client.ByShortID` refuses a

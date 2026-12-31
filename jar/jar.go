@@ -109,9 +109,10 @@ const (
 
 // ErrNotFound indicates the jar does not exist or the ID is invalid:
 // a 404, or a 400 with errCode DEFAULT_ERROR and errText "invalid
-// alias" from api.monobank.ua. The error also wraps the [*APIError]. A missing short id is not ErrNotFound: send.monobank.ua
-// currently answers it with a 200 and errCode 7014, whose text it also
-// uses for a temporary failure; see [Client.ByShortID].
+// alias" from api.monobank.ua. The error also wraps the [*APIError]. A missing
+// short id is not ErrNotFound: send.monobank.ua currently answers it with a 200
+// and errCode 7014, whose text it also uses for a temporary failure; see
+// [Client.ByShortID].
 var ErrNotFound = errors.New("jar: not found")
 
 // ErrRateLimited indicates the bank refused the request as over its
@@ -186,15 +187,15 @@ const MaxResponseBytes = 1 << 20
 type APIError struct {
 	StatusCode int
 	// ErrCode is the errorCode field or, when that is blank or absent, errCode.
-	// A string is kept as it is and a number as the text it was written with (5 is "5", 5.0 is "5.0", 1e3 is
-	// "1e3"), as in acquiring and monobank.APIError. It is empty when the
-	// body has neither or has null, a boolean, an object or an array
-	// there; the raw value is then only in Body. The name of the field
-	// matches in any letter case (ERRCODE too), and when it is repeated the
-	// last one decides, whatever its type. A code longer than 512 characters
-	// (not bytes) is cut to its first 512, as in monobank.APIError. The code
-	// TMR is [ErrRateLimited] at any status, a 200 included, because the bank
-	// has been seen to send it with one.
+	// A string is kept as it is and a number as the text it was written with (5
+	// is "5", 5.0 is "5.0", 1e3 is "1e3"), as in acquiring and
+	// monobank.APIError. It is empty when the body has neither or has null, a
+	// boolean, an object or an array there; the raw value is then only in Body.
+	// The name of the field matches in any letter case (ERRCODE too), and when
+	// it is repeated the last one decides, whatever its type. A code longer
+	// than 512 characters (not bytes) is cut to its first 512, as in
+	// monobank.APIError. The code TMR is [ErrRateLimited] at any status, a 200
+	// included, because the bank has been seen to send it with one.
 	ErrCode string `json:"errCode"`
 	ErrText string `json:"errText"`
 	// ErrorDescription is the errorDescription field, the error format

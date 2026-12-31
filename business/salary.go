@@ -53,11 +53,11 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // [NewIdempotencyKey] makes one) that lets you safely retry the call on
 // network failures: a repeat with the same key will not create a
 // duplicate. An error that says that an earlier attempt may have done the
-// operation ([monobank.MayHaveBeenDone]) is to be repeated only with that key. The SDK refuses a key that is not a UUID with
-// [ErrInvalidRequest] before any request is made, in canonical form
-// (36 characters, hex digits in either case, dashes after the 8th, 13th,
-// 18th and 23rd). An empty key is [ErrIdempotencyKeyRequired]. The error
-// names the field, never the key.
+// operation ([monobank.MayHaveBeenDone]) is to be repeated only with that key.
+// The SDK refuses a key that is not a UUID with [ErrInvalidRequest] before any
+// request is made, in canonical form (36 characters, hex digits in either case,
+// dashes after the 8th, 13th, 18th and 23rd). An empty key is
+// [ErrIdempotencyKeyRequired]. The error names the field, never the key.
 //
 // The amount of each recipient must be 1 to 10000000000 minor units, as
 // the spec says. A recipient outside it is [ErrInvalidRequest],
@@ -87,9 +87,9 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error,
 // and so is one with a field of another type than the spec's, except
-// CreateTimestamp: a number there is kept as text and anything else is left out. If the answer has the id too,
-// also before the place where it broke off, the result comes with the error:
-// something may have been created.
+// CreateTimestamp: a number there is kept as text and anything else is left
+// out. If the answer has the id too, also before the place where it broke off,
+// the result comes with the error: something may have been created.
 //
 // An answer without a state is no error, which would hide the id: State is then
 // empty, and [Client.SalaryRegistryStatus] tells the state.
@@ -249,8 +249,9 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // character. One recipient that does not pass stops
 // the whole batch: nothing is sent, and the error names the first such row.
 // RegistryName and FullName are optional
-// here. All of them are checked before any request is made. The amount error names the recipient by its
-// position in the batch, counting from 1, never the amount.
+// here. All of them are checked before any request is made. The amount error
+// names the recipient by its position in the batch, counting from 1, never the
+// amount.
 //
 // A 200 without an id, or with one of whitespace only, is an error
 // wrapping [monobank.ErrEmptyResponse], as is one without a body: the
@@ -261,9 +262,9 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error,
 // and so is one with a field of another type than the spec's, except
-// CreateTimestamp: a number there is kept as text and anything else is left out. If the answer has the id too,
-// also before the place where it broke off, the result comes with the error:
-// something may have been created.
+// CreateTimestamp: a number there is kept as text and anything else is left
+// out. If the answer has the id too, also before the place where it broke off,
+// the result comes with the error: something may have been created.
 //
 // An answer without a state is no error, which would hide the id: State is then
 // empty, and [Client.SalaryRegistryStatus] tells the state.

@@ -458,9 +458,10 @@
 // three events have been given up for it since then. The attempts of one
 // event count once, and an event lost to a pause, a full queue or Shutdown
 // does not count. A paused target is not removed, and an attempt that began
-// before a pause and fails after it began does not count. One that gets no events is not failing. Both the time and
-// the events count anew after a success, once it has answered the GET of a
-// new registration, or is no longer paused; the events also after a restart.
+// before a pause and fails after it began does not count. One that gets no
+// events is not failing. Both the time and the events count anew after a
+// success, once it has answered the GET of a new registration, or is no longer
+// paused; the events also after a restart.
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. When it

@@ -135,8 +135,8 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
 // states are terminal. A missing or blank order_id or state gives
 // [ErrIncompleteResponse], and so does an answer about another order_id, here
-// and in [Client.ConfirmOrder] and [Client.RejectOrder]. An order_sub_state or a message that is not text is
-// empty.
+// and in [Client.ConfirmOrder] and [Client.RejectOrder]. An order_sub_state or
+// a message that is not text is empty.
 //
 // The order of a QR cart appears only when the client scans the code; see
 // [Client.CreateQRCartWithResponse].
@@ -214,7 +214,8 @@ func readBeforeRepeat(err error, done string) error {
 // Hand the goods over only when [Client.OrderState] says so
 // ([OrderStateInfo.IsWaitingForStoreConfirm]), and take the plan as active
 // only when [OrderStateInfo.IsPaid] of this answer is true: a nil error alone
-// says neither, and SUCCESS is also the state of a returned order. An answer about another order_id is [ErrIncompleteResponse].
+// says neither, and SUCCESS is also the state of a returned order. An answer
+// about another order_id is [ErrIncompleteResponse].
 //
 // An [*APIError] with a 4xx status other than 408 means the bank
 // refused the call.

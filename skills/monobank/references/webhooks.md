@@ -3,14 +3,15 @@
 For a checkout store the order with its expected amount and currency, and a new `Reference`
 for every payment attempt, such as `order-42-1`. Create an invoice with
 `acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
-hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too. Before fulfillment check
-the verified event or `acquiring.Client.InvoiceStatus` against the saved order: the invoice
-ID that `acquiring.Client.CreateInvoice` returned, the amount and the currency. An equal
-`Reference` is not enough. Events may arrive out of order: the one with the larger `modifiedDate` is current.
-Compare `modifiedDate` with what you stored, and never let an event with an older
-`modifiedDate` overwrite a newer state. An invoice in EUR or USD may come back in UAH:
-monobank is reported to settle it in hryvnias (its developer chat, noted 2026-12-17; the
-specs do not say it), so its amount and currency may differ from the order without an error.
+hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too.
+Before fulfillment check the verified event or `acquiring.Client.InvoiceStatus` against the
+saved order: the invoice ID that `acquiring.Client.CreateInvoice` returned, the amount and the
+currency. An equal `Reference` is not enough. Events may arrive out of order: the one with the
+larger `modifiedDate` is current. Compare `modifiedDate` with what you stored, and never let an
+event with an older `modifiedDate` overwrite a newer state. An invoice in EUR or USD may come
+back in UAH: monobank is reported to settle it in hryvnias (its developer chat, noted
+2026-12-17; the specs do not say it), so its amount and currency may differ from the order
+without an error.
 
 Acquiring payments and refunds with an unknown outcome:
 
@@ -36,9 +37,9 @@ attempt: go to rule 4.
    with the `code` the invoice was created with; for a QR cash desk read
    `acquiring.Client.QRDetails` first, or a payment made between the two reads shows in
    neither. `success` proves a payment if the row has the amount and the currency of the
-   attempt too, and its invoice ID when you know it. `hold` and `processing` are followed by invoice ID,
-   `failure` closes the attempt only if its `Reference` was sent once. Nothing found, or a
-   failed read, is still unknown: do not charge again, look later, then rule 4.
+   attempt too, and its invoice ID when you know it. `hold` and `processing` are followed by
+   invoice ID, `failure` closes the attempt only if its `Reference` was sent once. Nothing
+   found, or a failed read, is still unknown: do not charge again, look later, then rule 4.
 3. Refunds. Give every attempt of a refund its own new `ExtRef`, stored before sending
    together with your own ID of that refund. Look up all its attempts in `CancelList` of
    `acquiring.Client.InvoiceStatus`. A `success` entry for any of them: the refund is done,
@@ -99,9 +100,10 @@ can read the whole payload.
 
 Only a verified signature shows that a payment happened. Set `OnUnparsed` in the personal
 and the acquiring handler: it gets a signed event that cannot be read or lacks its id,
-status, amount or currency (in acquiring also the status of a refund). Without it the personal handler answers 200 and the acquiring
-one 400, and only `OnError` hears of the event. `OnPayment` in `webhook.Options` gets the
-final state of a payment created without a callback URL.
+status, amount or currency (in acquiring also the status of a refund). Without it the personal
+handler answers 200 and the acquiring one 400, and only `OnError` hears of the event.
+`OnPayment` in `webhook.Options` gets the final state of a payment created without a callback
+URL.
 
 In an installment callback, read the state with `installment.Client.OrderState` and match the
 order. Hand over the goods of an ordinary order at `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`, then
@@ -216,15 +218,15 @@ every instance. If the signing secret changes too, list the new one beside the o
 `SigningSecrets`. Wait until no delivery waits for a repeat: for 30 minutes after that
 rollout no instance was down, and every delivery was answered within 15 s and not with a
 3xx, 408, 429 or 5xx. Then call `business.Client.SaveWebhook` with the new values, and with
-the current signing secret if it stays. On an error keep the old values and call it again; wait until SaveWebhook succeeds.
-Wait at least 30 minutes more, then remove the old pair and the old signing secret. Last,
-compare the statement with the payments received since before the change. The old pair does
-not extend an issued token, which is refused after at most 12 minutes, and a repeat answered
-401 does not come again; the bank may still ask for a token with the old pair. The 30
-minutes are a margin: five attempts 4 to 5 minutes apart take 16 to 20 minutes, and the spec
-guarantees neither number. The docs do not say whether a repeat carries a new token. For a
-leaked secret skip both waits: call `business.Client.SaveWebhook` as soon as every instance
-has the new values, remove the old ones as soon as it succeeds, and rely on the statement.
+the current signing secret if it stays. On an error keep the old values and call it again; wait
+until SaveWebhook succeeds. Wait at least 30 minutes more, then remove the old pair and the old
+signing secret. Last, compare the statement with the payments received since before the change.
+The old pair does not extend an issued token, which is refused after at most 12 minutes, and a
+repeat answered 401 does not come again; the bank may still ask for a token with the old pair.
+The 30 minutes are a margin: five attempts 4 to 5 minutes apart take 16 to 20 minutes, and the
+spec guarantees neither number. The docs do not say whether a repeat carries a new token. For a
+leaked secret skip both waits: call `business.Client.SaveWebhook` as soon as every instance has
+the new values, remove the old ones as soon as it succeeds, and rely on the statement.
 
 An application with its own token endpoint returns from `Tokens` every access token it
 issued that has not expired.
@@ -246,11 +248,11 @@ incoming payment with status `DONE` that is not a reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
-several instances use `DedupClaim` or `DedupToken`. The bank waits 15 seconds for the answer: queue the work
-and return. It repeats a delivery only after a timeout, a connection error, a 3xx, 408, 429
-or 5xx; any other 4xx is final. Bank support (2026-12-24) says it makes up to five attempts,
-4 minutes apart; the spec guarantees neither. A signed event the SDK cannot read goes to
-`OnUnparsed` with its body: store it, because the bank does not repeat it after a 200.
+several instances use `DedupClaim` or `DedupToken`. The bank waits 15 seconds for the answer:
+queue the work and return. It repeats a delivery only after a timeout, a connection error, a
+3xx, 408, 429 or 5xx; any other 4xx is final. Bank support (2026-12-24) says it makes up to
+five attempts, 4 minutes apart; the spec guarantees neither. A signed event the SDK cannot read
+goes to `OnUnparsed` with its body: store it, because the bank does not repeat it after a 200.
 
 This test gets a token as the bank does and sends the same payment twice, the second time
 under new delivery ids as a retry would. Both deliveries get a successful response, and

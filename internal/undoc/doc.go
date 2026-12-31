@@ -27,6 +27,7 @@
 // The process state is one per process, because a warn is given once per
 // process: the [Settings] that the public package undocumented stores, the
 // bounded sets of reports already warned about, sent and given to OnReport
-// and of the behaviours reports were built for, under one mutex, and a flag that stops detection after a panic in report
-// code or when a set is full. A [Registry] is a value its owner fills and keeps.
+// and of the behaviours reports were built for, under one mutex, and a flag
+// that stops detection after a panic in report code or when a set is full. A
+// [Registry] is a value its owner fills and keeps.
 package undoc

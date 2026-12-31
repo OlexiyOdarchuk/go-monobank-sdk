@@ -79,8 +79,8 @@ func accountsWithoutBalances(accounts bank.Accounts) []accountWithoutBalances {
 }
 
 // WithRates binds the response of GET /bank/currency to the given
-// list of rates; nil is an empty list, because the bank sends no null. Use with bank.Client.Rates or as a source for
-// [bank.Rates.Convert] in tests.
+// list of rates; nil is an empty list, because the bank sends no null. Use with
+// bank.Client.Rates or as a source for [bank.Rates.Convert] in tests.
 func (s *Server) WithRates(rates bank.Rates) *Server {
 	if rates == nil {
 		rates = bank.Rates{}
