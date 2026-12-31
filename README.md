@@ -1723,6 +1723,10 @@ req := signer.Request(t, "POST", "/webhook", body) // X-Sign проставле�
 h.ServeHTTP(rec, req)                              // підпис верифікується справжнім ключем
 ```
 
+Вебхуки персонального й корпоративного API так само підписує
+`monobanktest.NewPersonalWebhookSigner(t)` (`X-Sign` і `X-Key-Id`). Його ключ віддає
+`srv.WithPersonalWebhookKey(signer)`, або передайте в `Keys` обробника сам `signer`.
+
 ### `otelmonobank` — OpenTelemetry
 
 ```go

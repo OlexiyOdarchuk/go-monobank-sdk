@@ -92,7 +92,8 @@ func (s *Server) WithRates(rates bank.Rates) *Server {
 // WithServerKey binds the response of GET /bank/sync to a raw
 // payload (on the wire: the fields serverKeyId, serverPubKey,
 // serverTimeMsec). The [bank.ServerKey] constructor is private, so
-// the builder takes a raw map you control the format of.
+// the builder takes a raw map you control the format of. For a key that
+// signs webhooks use [Server.WithPersonalWebhookKey].
 //
 //	srv.WithServerKey(map[string]any{
 //	    "serverKeyId": "k1",

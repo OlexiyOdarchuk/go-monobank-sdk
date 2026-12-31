@@ -23,6 +23,10 @@
 // personal/corporate + bank. For acquiring/business/installment/jar
 // use [Server.Handle] directly to add matching for the relevant
 // path.
+//
+// Webhooks without the bank: [NewPersonalWebhookSigner] signs those of the
+// personal and the corporate API, [NewAcquiringWebhookSigner] those of
+// acquiring, and [NewBusinessWebhookSigner] those of corp-api.
 package monobanktest
 
 import (
