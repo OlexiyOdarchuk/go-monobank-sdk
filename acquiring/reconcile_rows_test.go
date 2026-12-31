@@ -2,7 +2,6 @@ package acquiring_test
 
 import (
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,6 +80,8 @@ func TestReconcileStatement_refundsOverflow(t *testing.T) {
 		paidRow(refundOf(math.MaxInt64, currency.UAH), refundOf(1, currency.UAH)))
 	require.Len(t, rec.Mismatches, 1, "a sum that does not fit equals nothing")
 	assert.Equal(t, huge, rec.Mismatches[0].RemoteRefunded)
+	assert.Equal(t, rec.Mismatches, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &huge},
+		paidRow(refundOf(1, currency.UAH), refundOf(math.MaxInt64, currency.UAH))).Mismatches, "in the other order")
 }
 
 func TestReconcileStatement_severalRowsOfOneInvoice(t *testing.T) {
@@ -187,7 +188,12 @@ func TestReconcileStatement_twoPaidRowsOfOneInvoice(t *testing.T) {
 	assert.Equal(t, extra(300), rec.Mismatches[1])
 	rec = reconcileOne(local(100, 0), paid("", 200), paid("", 300))
 	require.Len(t, rec.Mismatches, 2)
-	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "without dates the first one")
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "without dates the lower amount")
+	assert.Equal(t, rec.Mismatches, reconcileOne(local(100, 0), paid("", 300), paid("", 200)).Mismatches)
+	assert.Equal(t, rec.Mismatches, reconcileOne(local(100, 0), paid(ten, 300), paid(ten, 200)).Mismatches, "so with the same date")
+	rec = reconcileOne(local(100, 0), paid("", 200), paid(nine, 300))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, uah(300), rec.Mismatches[0].RemoteAmount, "a row with a date before one without")
 
 	// The refunds of both rows count.
 	rec = reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 100, refund))
@@ -243,7 +249,7 @@ func TestReconcileStatement_refundOfAnExplainedRow(t *testing.T) {
 
 	unknown := local(0)
 	unknown.Refunded = nil
-	assert.True(t, reconcileOne(unknown, row(acquiring.StatusSuccess, ten), row(acquiring.StatusHold, nine, r)).Clean())
+	assert.Equal(t, mismatch(0, 100), reconcileOne(unknown, row(acquiring.StatusSuccess, ten), row(acquiring.StatusHold, nine, r)).Mismatches)
 }
 
 func TestReconcileStatement_holdBetweenTwoPaidRows(t *testing.T) {
@@ -264,22 +270,39 @@ func TestReconcileStatement_holdBetweenTwoPaidRows(t *testing.T) {
 // The statement has no "reversed": a paid row with its whole amount
 // returned is what it says instead.
 func TestReconcileStatement_reversedLocally(t *testing.T) {
-	reversed := acquiring.LocalPayment{Amount: uah(4200), Status: acquiring.ProcessingStatus(acquiring.InvoiceReversed)}
-	assert.True(t, reconcileOne(reversed, paidRow(refundOf(4000, currency.UAH), refundOf(200, currency.UAH))).Clean())
+	reversed := func(refunded int64) acquiring.LocalPayment {
+		r := uah(refunded)
+
+		return acquiring.LocalPayment{Amount: uah(4200), Status: acquiring.ProcessingStatus(acquiring.InvoiceReversed), Refunded: &r}
+	}
+	reasons := func(lp acquiring.LocalPayment, row acquiring.StatementInvoice) (out []string) {
+		for _, m := range reconcileOne(lp, row).Mismatches {
+			out = append(out, m.Reason)
+		}
+
+		return out
+	}
+	whole := paidRow(refundOf(4000, currency.UAH), refundOf(200, currency.UAH))
+	assert.True(t, reconcileOne(reversed(4200), whole).Clean())
+	unknown := reversed(0)
+	unknown.Refunded = nil
+	assert.Equal(t, []string{"refund"}, reasons(unknown, whole), "the status fits, the refund is not known")
 
 	failed := paidRow(refundOf(4200, currency.UAH))
 	failed.Status = acquiring.StatusFailure
-	for name, row := range map[string]acquiring.StatementInvoice{
-		"a part returned":    paidRow(refundOf(4199, currency.UAH)),
-		"nothing returned":   paidRow(),
-		"another currency":   paidRow(refundOf(4200, currency.USD)),
-		"more than was paid": paidRow(refundOf(4201, currency.UAH)),
-		"not a paid row":     failed,
-		"two currencies":     paidRow(refundOf(4200, currency.UAH), refundOf(100, currency.USD)),
+	for name, tc := range map[string]struct {
+		refunded int64
+		row      acquiring.StatementInvoice
+		want     []string
+	}{
+		"a part returned":    {4199, paidRow(refundOf(4199, currency.UAH)), []string{"status"}},
+		"nothing returned":   {0, paidRow(), []string{"status"}},
+		"another currency":   {4200, paidRow(refundOf(4200, currency.USD)), []string{"status", "refund"}},
+		"more than was paid": {4201, paidRow(refundOf(4201, currency.UAH)), []string{"status"}},
+		"not a paid row":     {4200, failed, []string{"status"}},
+		"two currencies":     {4200, paidRow(refundOf(4200, currency.UAH), refundOf(100, currency.USD)), []string{"status", "refund"}},
 	} {
-		rec := reconcileOne(reversed, row)
-		require.Len(t, rec.Mismatches, 1, name)
-		assert.Equal(t, "status", rec.Mismatches[0].Reason)
+		assert.Equal(t, tc.want, reasons(reversed(tc.refunded), tc.row), name)
 	}
 }
 
@@ -331,6 +354,9 @@ func TestReconcileStatement_equalRowsWithoutADate(t *testing.T) {
 		want  []string // the reasons
 	}{
 		"a date":                    {paid, rows{row(paid, ten), row(paid, ten)}, nil},
+		"the moment in two zones":   {paid, rows{row(paid, ten), row(paid, "2026-06-01T13:00:00+03:00")}, nil},
+		"the moment with zeros":     {paid, rows{row(paid, ten), row(paid, "2026-06-01T10:00:00.000Z")}, nil},
+		"another moment":            {paid, rows{row(paid, ten), row(paid, "2026-06-01T10:00:00+03:00")}, []string{"extra"}},
 		"no date":                   {paid, rows{row(paid, ""), row(paid, "")}, []string{"extra"}},
 		"no date, three":            {paid, rows{row(paid, ""), row(paid, ""), row(paid, "")}, []string{"extra", "extra"}},
 		"an unreadable date":        {paid, rows{row(paid, "yesterday"), row(paid, "yesterday")}, []string{"extra"}},
@@ -387,32 +413,47 @@ func TestReconcileStatement_copiesInOnlyRemote(t *testing.T) {
 		}, nil).OnlyRemote)
 }
 
-// The place in the statement decides nothing but which of two paid rows that
-// fit alike is the extra one.
+// The order of the statement does not matter.
 func TestReconcileStatement_orderOfRows(t *testing.T) {
 	var pool []acquiring.StatementInvoice
 	for _, status := range []acquiring.ProcessingStatus{acquiring.StatusSuccess, acquiring.StatusHold, acquiring.StatusFailure} {
 		for _, date := range []string{"", "2026-06-01T09:00:00Z", "2026-06-01T10:00:00Z"} {
-			for _, minor := range []int64{100, 200} {
+			for _, amount := range []money.Money{uah(100), uah(200), money.New(200, currency.USD)} {
 				pool = append(pool, acquiring.StatementInvoice{
-					InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: uah(minor), Currency: currency.UAH,
+					InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: amount, Currency: amount.Code,
 				})
 			}
 		}
 	}
-	reasons := func(rows ...acquiring.StatementInvoice) (out []string) {
-		for _, m := range reconcileOne(acquiring.LocalPayment{Amount: uah(100), Status: acquiring.StatusSuccess}, rows...).Mismatches {
-			out = append(out, m.Reason)
-		}
-		slices.Sort(out)
-
-		return out
+	a, b := refundOf(40, currency.UAH), refundOf(60, currency.USD)
+	for _, refunds := range [][]acquiring.StatementRefund{{a}, {b}, {a, b}, {b, a}} {
+		pool = append(pool, paidRow(refunds...))
 	}
+	lp := acquiring.LocalPayment{Amount: uah(100), Status: acquiring.StatusSuccess}
 	for _, a := range pool {
 		for _, b := range pool {
 			for _, c := range pool {
-				assert.Equal(t, reasons(a, b, c), reasons(c, b, a), "%v %v %v", a, b, c)
+				require.Equal(t, reconcileOne(lp, a, b, c).Mismatches, reconcileOne(lp, c, b, a).Mismatches, "%v %v %v", a, b, c)
+				require.Equal(t, reconcileOne(lp, a, b, c).Mismatches, reconcileOne(lp, b, a, c).Mismatches, "%v %v %v", a, b, c)
 			}
 		}
 	}
+}
+
+// The dates of the refunds are moments too.
+func TestReconcileStatement_copiesInTwoZones(t *testing.T) {
+	refund, same := refundOf(40, currency.UAH), refundOf(40, currency.UAH)
+	refund.Date, same.Date = "2026-06-02T10:00:00Z", "2026-06-02T13:00:00+03:00"
+	first, second := paidRow(refund), paidRow(same)
+	first.Date, second.Date = "2026-06-01T10:00:00Z", "2026-06-01T13:00:00+03:00"
+	refunded := uah(40)
+	assert.True(t, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &refunded}, first, second).Clean())
+	assert.Equal(t, []acquiring.StatementInvoice{second},
+		acquiring.ReconcileStatement([]acquiring.StatementInvoice{second, first}, nil).OnlyRemote, "the first as it is")
+	assert.Equal(t, "2026-06-02T13:00:00+03:00", second.CancelList[0].Date)
+
+	hold := first
+	hold.Status, hold.Date = acquiring.StatusHold, "2026-06-01T09:00:00Z"
+	assert.True(t, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &refunded}, second, hold).Clean(),
+		"the refund of an explained row is that of the paid one")
 }

@@ -285,11 +285,11 @@ type LocalPayment struct {
 	// match, so set [StatusSuccess] for an invoice you count as paid.
 	Status ProcessingStatus
 	// Refunded is the total the merchant knows was refunded on this
-	// invoice, in minor units of the payment's currency. When it is
-	// set, it is compared with the sum of the row's CancelList, so a
-	// refund made outside your system (in the web cabinet, or by the
-	// bank) shows up as a "refund" mismatch. Point it at a zero amount
-	// for an invoice with no known refunds; nil skips the check. Its
+	// invoice, in minor units of the payment's currency; nil means that
+	// you know of none. It is compared with the sum of the row's
+	// CancelList, so a refund made outside your system (in the web
+	// cabinet, or by the bank) shows up as a "refund" mismatch. If you do
+	// not keep track of refunds, skip the mismatches with that Reason. Its
 	// currency is compared like that of Amount.
 	Refunded *money.Money
 }
@@ -354,11 +354,10 @@ func (r *Reconciliation) Clean() bool {
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
 // with a different currency, amount, status or refunded total
 // (Mismatches). Currency is compared only when both the local Amount
-// and the row carry a currency code, Status only when the local record
-// sets one, and refunds only
-// when the local record sets Refunded (see [LocalPayment]). The
-// statement's refund entries carry no status, so every entry in
-// CancelList counts as refunded.
+// and the row carry a currency code, and Status only when the local record
+// sets one. Refunds are always compared (see [LocalPayment]): without
+// Refunded any refund is a mismatch. The statement's refund entries carry no
+// status, so every entry in CancelList counts as refunded.
 //
 // If the statement has several rows of one invoice, a row with
 // [StatusSuccess] explains its rows with [StatusFailure], and those with
@@ -368,11 +367,13 @@ func (r *Reconciliation) Clean() bool {
 // local record stands for one payment, so each further row with
 // [StatusSuccess] is an "extra" mismatch, and the refunds of all the compared
 // rows are added up. A local Status of "reversed" ([InvoiceReversed]) matches
-// a [StatusSuccess] row whose refunds add up to its amount.
+// a [StatusSuccess] row whose refunds add up to its amount; Refunded is
+// compared all the same.
 //
 // Rows that are the same in every field count as one, in OnlyRemote too, if
-// their Date can be read. So a payment taken twice is not found when the
-// statement shows it with two such rows, equal to the second. Without a
+// their Date can be read; one moment written in two time zones is the same
+// Date. So a payment taken twice is not found when the statement shows it with
+// two such rows, equal to the second. Without a
 // readable Date each row counts, and a second paid one is an "extra" mismatch.
 // A Date in year 1 is no date. OnlyRemote has all the other rows.
 //
@@ -380,15 +381,16 @@ func (r *Reconciliation) Clean() bool {
 // sum is that of the local record. Two different rows with [StatusHold] that
 // match the local record are read as clean.
 //
-// No status of a row shows a refund. A refunded row with [StatusSuccess]
-// therefore matches a local record without Refunded, and
-// [Reconciliation.Clean] can be true. To see refunds, set Refunded on
-// every record, to a zero amount when you know of none.
+// The order of the rows in the statement does not matter. Of two paid rows
+// that fit the local record alike, the newer one is compared, then the one of
+// the lower amount, and the other is the "extra" one.
+//
+// No status of a row shows a refund: a refunded row stays [StatusSuccess], and
+// only its CancelList says that the money went back.
 //
 //	local := map[string]acquiring.LocalPayment{
 //	    "inv-1": {
 //	        Amount: money.UAH(149.99), Status: acquiring.StatusSuccess,
-//	        Refunded: &money.Money{}, // no known refunds: report any
 //	    },
 //	}
 //	rec := acquiring.ReconcileStatement(stmt, local)
@@ -400,11 +402,11 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 	var order []string // the IDs that both sides have, as the statement has them
 
 	for i := range statement {
-		row := &statement[i]
+		row := withMoments(&statement[i])
 		if _, ok := local[row.InvoiceID]; !ok {
 			if !repeats(row, unknown[row.InvoiceID]) {
 				unknown[row.InvoiceID] = append(unknown[row.InvoiceID], row)
-				rec.OnlyRemote = append(rec.OnlyRemote, *row)
+				rec.OnlyRemote = append(rec.OnlyRemote, statement[i])
 			}
 
 			continue
@@ -417,6 +419,7 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 		}
 	}
 	for _, id := range order {
+		slices.SortStableFunc(rows[id], orderRows)
 		compared, explained := splitExplained(rows[id])
 		rec.Mismatches = append(rec.Mismatches, compareRows(compared, explained, local[id])...)
 	}
@@ -494,12 +497,71 @@ func older(row, other *StatementInvoice) bool {
 	return okA && okB && a.Before(b)
 }
 
-// rowDate returns the date of row, false if it cannot be read. Some servers
-// write year 1 for "no date".
-func rowDate(row *StatementInvoice) (time.Time, bool) {
-	t, err := parseTimestamp("Date", row.Date)
+// rowDate returns the date of row, false if it has none.
+func rowDate(row *StatementInvoice) (time.Time, bool) { return readDate(row.Date) }
 
-	return t, err == nil && t.Year() > 1
+// readDate reads a date of the statement, false if it cannot be read. Some
+// servers write year 1 for "no date".
+func readDate(text string) (time.Time, bool) {
+	t, err := parseTimestamp("Date", text)
+	if err != nil || t.Year() <= 1 {
+		return time.Time{}, false
+	}
+
+	return t, true
+}
+
+// withMoments returns a copy of row whose dates are equal as texts if they are
+// the same moment.
+func withMoments(row *StatementInvoice) *StatementInvoice {
+	inUTC := func(text string) string {
+		if t, ok := readDate(text); ok {
+			return t.UTC().Format(time.RFC3339Nano)
+		}
+
+		return text
+	}
+	out := *row
+	out.Date = inUTC(row.Date)
+	out.CancelList = slices.Clone(row.CancelList)
+	for i := range out.CancelList {
+		out.CancelList[i].Date = inUTC(out.CancelList[i].Date)
+	}
+
+	return &out
+}
+
+// orderRows is the order in which the rows of an invoice are compared, so that
+// the one of the statement does not matter: the newest first, those without a
+// date last, then by what is compared.
+func orderRows(a, b *StatementInvoice) int {
+	dateA, okA := rowDate(a)
+	dateB, okB := rowDate(b)
+	if okA != okB {
+		if okA {
+			return -1
+		}
+
+		return 1
+	}
+	amountA, amountB := rowAmount(a), rowAmount(b)
+
+	return cmp.Or(
+		dateB.Compare(dateA),
+		cmp.Compare(a.Status, b.Status),
+		cmp.Compare(amountA.Minor, amountB.Minor),
+		cmp.Compare(amountA.Code, amountB.Code),
+		slices.CompareFunc(slices.SortedFunc(slices.Values(a.CancelList), orderRefunds),
+			slices.SortedFunc(slices.Values(b.CancelList), orderRefunds), orderRefunds),
+	)
+}
+
+func orderRefunds(a, b StatementRefund) int {
+	return cmp.Or(
+		cmp.Compare(a.Amount.Minor, b.Amount.Minor),
+		cmp.Compare(cmp.Or(a.Currency, a.Amount.Code), cmp.Or(b.Currency, b.Amount.Code)),
+		cmp.Compare(a.Date, b.Date),
+	)
 }
 
 // compareRows returns the differences between the rows of one invoice and
@@ -517,8 +579,8 @@ func compareRows(rows, explained []*StatementInvoice, lp LocalPayment) []Mismatc
 
 			continue
 		}
-		fit := cmp.Compare(len(compareRow(row, lp)), len(compareRow(paid, lp)))
-		if fit < 0 || (fit == 0 && older(paid, row)) {
+		// Of two that fit alike the first one in the order of orderRows stays.
+		if len(compareRow(row, lp)) < len(compareRow(paid, lp)) {
 			paid = row
 		}
 	}
@@ -554,12 +616,19 @@ func compareRows(rows, explained []*StatementInvoice, lp LocalPayment) []Mismatc
 	main := cmp.Or(paid, rows[0])
 	remoteCcy := rowAmount(main).Code
 	invoiceCcy := cmp.Or(remoteCcy, lp.Amount.Code)
+	found := len(refunds)
+	// The greatest first: what does not fit in int64 is then always the same.
+	slices.SortStableFunc(refunds, func(a, b StatementRefund) int { return orderRefunds(b, a) })
 	refunded, whole := sumRefunds(refunds, invoiceCcy)
-	if lp.Refunded != nil && (len(refunds) > inCompared || !whole || !sameRefund(*lp.Refunded, refunded, invoiceCcy)) {
+	known := money.New(0, lp.Amount.Code)
+	if lp.Refunded != nil {
+		known = *lp.Refunded
+	}
+	if found > inCompared || !whole || !sameRefund(known, refunded, invoiceCcy) {
 		out = append(out, Mismatch{
 			InvoiceID:      main.InvoiceID,
 			Reason:         "refund",
-			LocalRefunded:  *lp.Refunded,
+			LocalRefunded:  known,
 			RemoteRefunded: money.New(refunded, remoteCcy),
 		})
 	}

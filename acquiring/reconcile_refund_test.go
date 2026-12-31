@@ -74,16 +74,16 @@ func TestReconcileStatement_refundKnownLocally(t *testing.T) {
 	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
 }
 
-// Refunds are compared only when the local record says what it knows
-// about them; a nil Refunded keeps the previous behavior.
-func TestReconcileStatement_refundsNotTracked(t *testing.T) {
-	stmt := []acquiring.StatementInvoice{{
-		InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH,
-		CancelList: []acquiring.StatementRefund{{Amount: uah(3000), Currency: currency.UAH}},
-	}}
+// Without Refunded the local record knows of no refunds.
+func TestReconcileStatement_refundWithoutRefunded(t *testing.T) {
+	row := acquiring.StatementInvoice{InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH}
 	local := map[string]acquiring.LocalPayment{reconcileInvoiceID: {Amount: uah(10000)}}
+	assert.True(t, acquiring.ReconcileStatement([]acquiring.StatementInvoice{row}, local).Clean())
 
-	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
+	row.CancelList = []acquiring.StatementRefund{{Amount: uah(3000), Currency: currency.UAH}}
+	assert.Equal(t, []acquiring.Mismatch{{
+		InvoiceID: reconcileInvoiceID, Reason: "refund", LocalRefunded: uah(0), RemoteRefunded: uah(3000),
+	}}, acquiring.ReconcileStatement([]acquiring.StatementInvoice{row}, local).Mismatches)
 }
 
 // A row built without any currency code must still have its amount
