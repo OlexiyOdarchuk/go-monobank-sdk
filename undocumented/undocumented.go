@@ -16,7 +16,14 @@
 //
 // The webhook handlers of webhook, acquiring, corporate
 // (BankRequestHandler), installment and business make reports, and only of a
-// delivery whose signature they verified. No client makes them yet.
+// delivery whose signature they verified. Of the clients, those of bank,
+// personal, corporate, business and openbanking make them of the answer to
+// the last attempt of a call, after the call's hooks. The clients of
+// acquiring, installment and jar do not yet. A report changes neither the
+// result of the call nor its error.
+//
+// An answer without a field that the call needs gives the warn only: a report
+// has no form for it, so it is not sent and [Config].OnReport does not get it.
 package undocumented
 
 import (
@@ -80,7 +87,8 @@ type Config struct {
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the
-	// report is not sent. It is called once per report and process, in a
+	// report is not sent. The warn about a field that did not come is not a
+	// report. OnReport is called once per report and process, in a
 	// background goroutine and under the same limits: while it runs it holds
 	// one of the two places, and reports are dropped while both are busy, so
 	// keep it quick. If it panics, the SDK logs the panic's type at Warn and

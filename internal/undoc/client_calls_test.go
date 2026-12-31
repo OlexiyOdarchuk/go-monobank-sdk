@@ -620,22 +620,38 @@ type doFunc func(*http.Request) (*http.Response, error)
 
 func (f doFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// A call that a hook makes with the context of the request has an answer of
-// its own.
-func TestClientCalls_FromAHook(t *testing.T) {
+// readFunc is a body that calls a function before it is read.
+type readFunc struct {
+	io.Reader
+	before func()
+}
+
+func (r readFunc) Read(p []byte) (int, error) {
+	r.before()
+
+	return r.Reader.Read(p)
+}
+
+func (readFunc) Close() error { return nil }
+
+// A call that the transport makes with the context of the request, also after
+// the answer came, has an answer of its own.
+func TestClientCalls_FromTheTransport(t *testing.T) {
 	got := capture(t)
-	other := monobank.New(monobank.WithLogger(slog.New(slog.DiscardHandler)),
-		monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, `[]` })}))
+	other := monobank.New(monobank.WithHTTPClient(&http.Client{
+		Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, `[]` }),
+	}))
 	c := personal.New("t", monobank.WithLogger(slog.New(slog.DiscardHandler)),
-		monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
-			return http.StatusOK, `{"clientId":"a","accounts":[{"id":"b","type":"zz"}]}`
-		})}),
-		monobank.WithResponseHook(func(r *http.Response, _ error) {
-			req, err := http.NewRequestWithContext(r.Request.Context(), http.MethodGet, "/bank/currency", http.NoBody)
-			require.NoError(t, err)
-			var out any
-			assert.NoError(t, other.Do(req, &out, http.StatusOK))
-		}))
+		monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
+			body := readFunc{strings.NewReader(`{"clientId":"a","accounts":[{"id":"b","type":"zz"}]}`), func() {
+				req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "/bank/currency", http.NoBody)
+				require.NoError(t, err)
+				var out any
+				assert.NoError(t, other.Do(req, &out, http.StatusOK))
+			}}
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: r}, nil
+		})))
 	_, err := c.ClientInfo(t.Context())
 	require.NoError(t, err)
 	require.Len(t, *got, 1)
