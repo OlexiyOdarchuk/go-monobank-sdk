@@ -247,3 +247,44 @@ func (s SubscriptionStatusResponse) LogValue() slog.Value {
 func (s SubscriptionStatusResponse) Format(f fmt.State, verb rune) {
 	redact.Format(f, verb, s.LogValue())
 }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the settings of the handler, without
+// the ids of the deliveries it holds.
+func (h *WebhookHandler) LogValue() slog.Value {
+	if h == nil {
+		return slog.GroupValue()
+	}
+	o := &h.opts
+
+	return slog.GroupValue(
+		slog.Bool("onUnparsedSet", o.OnUnparsed != nil),
+		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
+		slog.Duration("eventTimeout", o.EventTimeout),
+		slog.Duration("maxAge", o.MaxAge),
+		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
+		slog.Bool("dedupSet", o.Dedup != nil),
+		slog.Bool("dedupContextSet", o.DedupContext != nil),
+		slog.Bool("dedupClaimSet", o.DedupClaim != nil),
+		slog.Bool("dedupTokenSet", o.DedupToken != nil),
+		slog.Bool("noDedup", o.NoDedup),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [WebhookHandler.LogValue] gives slog.
+func (h *WebhookHandler) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }

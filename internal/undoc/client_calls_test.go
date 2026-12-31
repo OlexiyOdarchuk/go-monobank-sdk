@@ -303,6 +303,7 @@ type outcome struct {
 	sent    bool // a JSON body, with the last request
 	results []any
 	err     string
+	failed  error
 	causes  []error
 	warns   []string
 	reports []*undoc.Report
@@ -367,7 +368,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				stop()
 				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
-					got.err = err.Error()
+					got.err, got.failed = err.Error(), err
 				}
 				for _, cause := range []error{monobank.ErrEmptyResponse, context.Canceled, monobank.ErrNotFound} {
 					if errors.Is(err, cause) {

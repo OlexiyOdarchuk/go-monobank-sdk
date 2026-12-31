@@ -34,8 +34,8 @@ import (
 )
 
 // WithTracer returns a [monobank.Option] that instruments the client
-// with OpenTelemetry tracing. Each HTTP request creates a span named
-// "monobank HTTP <method>" with the attributes:
+// with OpenTelemetry tracing. Each HTTP request creates a span of the kind
+// Client named "monobank HTTP <method>" with the attributes:
 //
 //   - http.method — request method
 //   - http.url — scheme, host and route template of the request
@@ -49,6 +49,13 @@ import (
 //   - error — on a transport failure, recorded with RecordError and
 //     SetStatus. Its text shows any URL in it as scheme, host and
 //     route template, without the query.
+//
+// The status of the span is Error for a transport failure and for a response
+// with a status of 400 and above. Otherwise it is left unset, as the
+// OpenTelemetry specification asks of a library: Ok is for the application to
+// set. So a refusal that comes with a status of success (an errCode in a 200)
+// leaves it unset too: it is in the body, which the hook cannot read. The call
+// returns it as an error, to record in a span of your own.
 //
 // The span of an attempt is put in the context of the request of that
 // attempt, so the spans of a transport are its children. The request passed
@@ -88,6 +95,7 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 			parent = prev.parent
 		}
 		ctx, span := tracer.Start(parent, "monobank HTTP "+r.Method,
+			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(
 				attribute.String("http.method", r.Method),
 				attribute.String("http.url", templateURL(r.URL)),
@@ -153,7 +161,5 @@ func (a *attempt) finish(resp *http.Response, err error) {
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
 	if resp.StatusCode >= 400 {
 		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
-	} else {
-		span.SetStatus(codes.Ok, "")
 	}
 }

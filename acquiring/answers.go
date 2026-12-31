@@ -60,6 +60,10 @@ type answerError struct {
 func (e *answerError) Error() string   { return e.text }
 func (e *answerError) Unwrap() []error { return e.causes }
 
+// UnusableAnswer marks the error as one of an answer that came, for
+// laravelmonobank. See [jsonfield.Unusable].
+func (*answerError) UnusableAnswer() {}
+
 // FieldAt implements [undoc.FieldError], for the reports of undocumented API
 // behaviour.
 func (e *answerError) FieldAt() (path string, missing bool) { return e.field, e.missing }

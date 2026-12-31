@@ -44,6 +44,8 @@ type pkgTypes struct {
 	logValue  map[string]bool
 	formatter map[string]bool
 	pointer   map[string][]string // LogValue and Format declared on a pointer
+	texts     map[string]bool     // a type made of a string or of another package's type
+	enums     map[string]bool     // a type with a constant of its own
 }
 
 func parsePackage(t *testing.T, dir string) pkgTypes {
@@ -54,6 +56,8 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 		logValue:  map[string]bool{},
 		formatter: map[string]bool{},
 		pointer:   map[string][]string{},
+		texts:     map[string]bool{},
+		enums:     map[string]bool{},
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -73,6 +77,9 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 			switch d := d.(type) {
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
+					if vs, ok := s.(*ast.ValueSpec); ok && d.Tok == token.CONST && vs.Type != nil {
+						p.enums[typeName(vs.Type)] = true
+					}
 					ts, ok := s.(*ast.TypeSpec)
 					if !ok {
 						continue
@@ -84,6 +91,10 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 						p.lists[ts.Name.Name] = elemName(typ)
 					case *ast.MapType:
 						p.lists[ts.Name.Name] = elemName(typ.Value)
+					case *ast.Ident:
+						p.texts[ts.Name.Name] = !ts.Assign.IsValid() && typ.Name == "string"
+					case *ast.SelectorExpr:
+						p.texts[ts.Name.Name] = !ts.Assign.IsValid()
 					}
 				}
 			case *ast.FuncDecl:
@@ -135,8 +146,17 @@ func TestMaskedTypesFormat(t *testing.T) {
 // pointerMasks are the masked types whose methods are declared on a
 // pointer: each is only handed out as a pointer.
 var pointerMasks = map[string]bool{
-	"auth.CorpAuthMaker":  true,
-	"webhook/relay.Relay": true,
+	"corporate.BankRequestHandler": true,
+	"webhook.Handler":              true,
+	"acquiring.WebhookHandler":     true,
+	"installment.CallbackHandler":  true,
+	"..KeyedLimiter":               true,
+	"acquiring.MemoryDeduper":      true,
+	"business.MemoryDeduper":       true,
+	"installment.MemoryDeduper":    true,
+	"webhook.MemoryDeduper":        true,
+	"auth.CorpAuthMaker":           true,
+	"webhook/relay.Relay":          true,
 }
 
 // TestMasksHaveValueReceivers keeps a value masked as well as a pointer:

@@ -438,7 +438,7 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 		"another receipt, then closed": {
 			cut:  []string{at(`{"id":"H","time":%d,"amount":-1000,"receiptId":"A","status":"PENDING"}`)},
 			next: []string{at(`{"id":"H","time":%d,"amount":-50,"receiptId":"B"}`), at(`{"id":"H","time":%d,"amount":-900,"receiptId":"A","status":"DONE"}`)},
-			want: []string{"W 1", "H -1000", "H -50"},
+			want: []string{"W 1", "H -1000", "H -50", "H -900"}, // which one is new is not certain
 		},
 		"the same amount, another receipt": {
 			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"receiptId":"A"}`)},
@@ -472,6 +472,14 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 			cut:  []string{at(hold), at(`{"id":"H","time":%d,"amount":-800}`)},
 			next: []string{at(hold), at(`{"id":"H","time":%d,"amount":-900}`)},
 			want: []string{"W 1", "H -1000", "H -800"},
+		},
+		"closed with a receipt, a new one without": {
+			next: []string{at(`{"id":"H","time":%d,"amount":-900,"receiptId":"A","status":"DONE"}`), at(`{"id":"H","time":%d,"amount":-50}`)},
+			want: []string{"W 1", "H -1000", "H -900", "H -50"},
+		},
+		"closed with a receipt": {
+			next: []string{at(`{"id":"H","time":%d,"amount":-900,"receiptId":"A","status":"DONE"}`)},
+			want: []string{"W 1", "H -1000", "H -900"},
 		},
 		"two without an id": {
 			cut:  []string{at(`{"time":%d,"amount":-800}`)},
@@ -511,86 +519,103 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 	}
 }
 
-// Random statements whose seconds hold operations with shared ids, receipts and
-// amounts, and holds that close, some with another amount, between two requests.
-// No operation of the bank may be missing: of the ones with the same stable
-// fields at least as many come as the bank has. Without a change each comes once.
+// Random statements, short and long, whose seconds hold operations with shared
+// ids, receipts and amounts, and holds that close between two requests, some
+// with another amount or with a receipt, reference or counterparty that was not
+// there. No operation of the bank may be missing: each has a yielded one of its
+// own that is equal to it before or after it closed.
 func TestStatementAll_propertyNothingMissing(t *testing.T) {
 	type op struct {
-		ts                    int64
-		id, receipt, name     string
-		hold, closed, reverse bool
-		amount, final         int
+		first, last  StatementItem
+		hold, closed bool
 	}
 	pick := func(rng *rand.Rand, of ...string) string { return of[rng.IntN(len(of))] }
-	stable := func(ts int64, id, receipt, name string, reverse bool) string {
-		return fmt.Sprintf("%d %s %s %s %t", ts, strings.TrimSpace(id), receipt, name, reverse)
-	}
 	changedAtACut, twice := 0, 0
-	for seed := range uint64(3000) {
+	for seed := range uint64(1500) {
 		rng := rand.New(rand.NewPCG(seed, 29))
+		seconds, most := 1+rng.IntN(3), 5
+		if seed%4 == 3 {
+			seconds, most = 5+rng.IntN(5), 9
+		}
 		var ops []op
-		for s := range int64(1 + rng.IntN(4)) {
-			for range rng.IntN(6) {
-				o := op{ts: t0 + s, id: pick(rng, "X", "X", "Y", " "), receipt: pick(rng, "", "A", "B"), name: pick(rng, "", "N"),
-					hold: rng.IntN(2) == 0, reverse: rng.IntN(5) == 0, amount: 1 + rng.IntN(3)}
-				o.final = o.amount
-				if rng.IntN(2) == 0 {
-					o.final = 1 + rng.IntN(3)
+		for s := range seconds {
+			for range rng.IntN(most) {
+				var o op
+				o.first = StatementItem{ID: pick(rng, "X", "X", "Y", " "), ReceiptID: pick(rng, "", "", "A"),
+					CounterName: pick(rng, "", "N"), Reverse: rng.IntN(6) == 0, Status: OperationDone}
+				o.first.Time.Time = time.Unix(t0+int64(s), 0)
+				o.first.Amount.Minor = int64(1 + rng.IntN(3))
+				o.last = o.first
+				if o.hold = rng.IntN(2) == 0; o.hold {
+					o.first.Status = OperationPending
+					o.last.Amount.Minor = int64(1 + rng.IntN(3))
+					for _, field := range []*string{&o.last.ReceiptID, &o.last.ExternalReference, &o.last.CounterName, &o.last.CounterIBAN, &o.last.CounterEdrpou} {
+						if *field == "" && rng.IntN(6) == 0 {
+							*field = pick(rng, "A", "N")
+						}
+					}
 				}
 				ops = append(ops, o)
 			}
 		}
-		changing := seed%2 == 0
-		w := statementWalk{pageSize: 2 + rng.IntN(5), lo: t0, hi: t0 + 5}
+		changing := seed%5 != 0
+		w := statementWalk{pageSize: 2 + rng.IntN(6), lo: t0, hi: t0 + 20}
 		w.fetch = func(lo, hi int64, limit int) (StatementItems, error) {
 			// The order within a second is not promised.
 			rng.Shuffle(len(ops), func(i, j int) { ops[i], ops[j] = ops[j], ops[i] })
-			slices.SortStableFunc(ops, func(a, b op) int { return int(a.ts - b.ts) })
+			slices.SortStableFunc(ops, func(a, b op) int { return a.first.Time.Compare(b.first.Time.Time) })
 			var page StatementItems
 			for i := range ops {
 				o := &ops[i]
 				if changing && len(w.seen) > 0 && o.hold && !o.closed && rng.IntN(2) == 0 {
-					o.closed, changedAtACut = true, changedAtACut+1
+					o.closed = true
+					changedAtACut++
 				}
-				item := StatementItem{ID: o.id, ReceiptID: o.receipt, CounterName: o.name, Reverse: o.reverse, Status: OperationDone}
-				item.Time.Time = time.Unix(o.ts, 0)
-				item.Amount.Minor = int64(o.amount)
+				item := o.first
 				if o.closed {
-					item.Amount.Minor = int64(o.final)
-				} else if o.hold {
-					item.Status = OperationPending
+					item = o.last
 				}
-				if o.ts >= lo && o.ts <= hi && len(page) < limit {
+				if ts := item.Time.Unix(); ts >= lo && ts <= hi && len(page) < limit {
 					page = append(page, item)
 				}
 			}
 
 			return page, nil
 		}
-		got, amounts := map[string]int{}, map[string]bool{}
-		n := 0
+		var got []StatementItem
 		for item, err := range w.run {
 			require.NoError(t, err, "seed %d", seed)
-			key := stable(item.Time.Unix(), item.ID, item.ReceiptID, item.CounterName, item.Reverse)
-			got[key]++
-			amounts[fmt.Sprint(key, item.Amount.Minor)] = true
-			n++
+			got = append(got, item)
 		}
-		want := map[string]int{}
-		for _, o := range ops {
-			key := stable(o.ts, o.id, o.receipt, o.name, o.reverse)
-			want[key]++
-			assert.True(t, amounts[fmt.Sprint(key, o.amount)] || amounts[fmt.Sprint(key, o.final)], "seed %d: %+v is missing", seed, o)
+		// Each operation is paired with one of got.
+		owner := make([]int, len(got))
+		for i := range owner {
+			owner[i] = -1
 		}
-		for key, count := range want {
-			assert.GreaterOrEqual(t, got[key], count, "seed %d: %s", seed, key)
+		var pair func(n int, tried []bool) bool
+		pair = func(n int, tried []bool) bool {
+			for i, item := range got {
+				if tried[i] || item != ops[n].first && item != ops[n].last {
+					continue
+				}
+				tried[i] = true
+				if owner[i] < 0 || pair(owner[i], tried) {
+					owner[i] = n
+
+					return true
+				}
+			}
+
+			return false
 		}
-		if twice += n - len(ops); !changing {
-			assert.Len(t, ops, n, "seed %d", seed)
+		for n, o := range ops {
+			require.True(t, pair(n, make([]bool, len(got))), "seed %d: missing %#v", seed, o.last.Amount)
+		}
+		if twice += len(got) - len(ops); !changing {
+			require.Len(t, got, len(ops), "seed %d", seed)
 		}
 	}
-	assert.Greater(t, changedAtACut, 500)
+	assert.Greater(t, changedAtACut, 600)
 	assert.Positive(t, twice)
 }
 
@@ -603,4 +628,10 @@ func TestStatementWalk_givenOnAPartOfTheSecond(t *testing.T) {
 	assert.Equal(t, []bool{false}, w.given(StatementItems{closed}, false))
 	assert.Equal(t, []bool{true}, w.given(StatementItems{closed}, true))
 	assert.Equal(t, []bool{false, true}, w.given(StatementItems{closed, hold}, false))
+
+	// One of two is gone from the bank: the other is still the one it was.
+	a, b, aClosed := hold, hold, closed
+	a.ReceiptID, b.ReceiptID, aClosed.ReceiptID = "A", "B", "A"
+	w = statementWalk{seen: map[statementKey]int{keyOf(a): 1, keyOf(b): 1}}
+	assert.Equal(t, []bool{true}, w.given(StatementItems{aClosed}, true))
 }

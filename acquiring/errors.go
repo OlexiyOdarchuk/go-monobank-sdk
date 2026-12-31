@@ -200,7 +200,9 @@ func AsAPIError(err error) (*APIError, bool) {
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
 	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
-		out.Code = ErrCode(banktext.Code(string(body.ErrCode)))
+		if strings.TrimSpace(string(body.ErrCode)) != "" {
+			out.Code = ErrCode(banktext.Code(string(body.ErrCode)))
+		}
 		out.Text = body.ErrText
 	}
 	// A body with errorDescription instead of errText: use it as the
