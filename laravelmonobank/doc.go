@@ -123,4 +123,27 @@
 // on WAITING_FOR_STORE_CONFIRM hand over the goods once per order id, then
 // call ConfirmOrder, as the godoc of
 // installment.CallbackHandlerOptions.OnEvent says.
+//
+// # Stopping
+//
+// Under Laravel's own server set SERVER_SHUTDOWN_TIMEOUT longer than the
+// webhooks' EventTimeout: its default of 20 s is less than the default
+// EventTimeout of 30 s, so the program would end while OnEvent still runs.
+// An accepted event takes at most EventTimeout and 7 s more (3 s of waiting,
+// 2 s for the deduper's check, 2 s for its record), and 4 s on top with a
+// relay that has a Record store: 37 s or 41 s by default, so 45 is enough.
+//
+// Behind an http.Server of its own the application stops its relay first,
+// if it has one, then the server, then calls [Monobank.WaitForHandlers], and
+// closes the application last:
+//
+//	err := errors.Join(events.Shutdown(relayCtx), srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
+//	_ = app.Close()
+//
+// Laravel's own server has no hook before it stops. There the application
+// calls Relay.Shutdown in a laravel.Tick with RunOnShutdown and an Every of
+// math.MaxInt64, so that it runs at no other time. It runs after the server
+// has stopped: the queue is sent in what is left of
+// SERVER_SHUTDOWN_TIMEOUT, and the rest is dropped and reported to the
+// relay's OnError.
 package laravelmonobank

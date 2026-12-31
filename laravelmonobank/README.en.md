@@ -166,4 +166,56 @@ is used, so a repeat after a restart, or after its key was evicted as the oldest
 warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
 are a test store published in the installment spec (sandbox or stage).
 
+## Stopping
+
+Under Laravel's own server (`laravel.Run`, `App.Serve`) one setting is enough: a
+`SERVER_SHUTDOWN_TIMEOUT` longer than the webhooks' `EventTimeout`. Its default of 20 s is
+less than the default `EventTimeout` of 30 s, so Laravel would end the program while
+`OnEvent` still runs.
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=45
+```
+
+An accepted event takes at most `EventTimeout` and 7 s more: up to 3 s of waiting, 2 s for
+the deduper's check and 2 s for its record; with a relay 4 s more for its `Record`. With the
+default `EventTimeout` that is 37 s, or 41 s with a relay. An `OnEvent` that ignores its `ctx`
+can take longer. Give a container a grace period a few seconds longer still.
+
+When the application is behind an `http.Server` of its own, call `Monobank.WaitForHandlers`
+after its `Shutdown`: over HTTP/2 `Shutdown` does not wait for an event whose connection the
+bank has closed. It waits for every mounted route, and when `ctx` ends first, the error names
+the handlers that are still busy. The order is (`mono` is what `laravelmonobank.New` returned,
+`events` your relay, if you have one, with a context of its own):
+
+```go
+// ctx: 45 s, as above
+relayErr := events.Shutdown(relayCtx)
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
+// only now: OnEvent may have used the database
+_ = app.Close()
+```
+
+The application stops its relay. Laravel's server has no hook before it stops, so call
+`Relay.Shutdown` in a `Tick` of your own:
+
+```go
+laravel.Options{
+	Ticks: []laravel.Tick{{
+		Name:          "relay:stop",
+		Every:         math.MaxInt64, // only when the program stops
+		RunOnShutdown: true,
+		Run:           events.Shutdown,
+	}},
+}
+```
+
+The server then stops first, and until then the relay still accepts events. After the server
+the relay sends its queue in what is left of `SERVER_SHUTDOWN_TIMEOUT`; what it could not send
+it drops and reports to the relay's `OnError`. The bank does not repeat those events, as it
+got a 200. A `GET /relay/v1/events/next` that waits for an event holds the server's stop for up
+to 25 s. Without this `Tick` the relay's queue is lost without a report.
+
+## Versions
+
 The tag is `laravelmonobank/v0.Y.Z`, where `Y` is Laravel Go's minor version.

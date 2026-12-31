@@ -218,6 +218,55 @@ callback підписано секретом самого магазину, то
   каже, чи банк повторює callback після помилки: стан замовлення, callback якого не
   прийшов чи не вдався, перевіряйте опитуванням (`OrderState`).
 
+## Зупинка
+
+Під власним сервером Laravel (`laravel.Run`, `App.Serve`) робити нічого не треба, крім одного:
+задайте `SERVER_SHUTDOWN_TIMEOUT`, довший за `EventTimeout` вебхуків. Типові 20 с менші за
+типові 30 с `EventTimeout`, тож Laravel завершив би програму, поки `OnEvent` ще працює.
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=45
+```
+
+Прийнята подія триває щонайбільше `EventTimeout` і ще 7 с: до 3 с очікування, 2 с перевірки
+дедуплікатора і 2 с запису; з relay ще 4 с на його `Record`. З типовим `EventTimeout` це
+37 с, з relay 41 с. `OnEvent`, який не зважає на свій `ctx`, може тривати довше. Час на
+зупинку контейнера задайте ще на кілька секунд більшим.
+
+Коли застосунок стоїть за власним `http.Server`, після його `Shutdown` викличте
+`Monobank.WaitForHandlers`: по HTTP/2 `Shutdown` не чекає на подію, з'єднання якої банк уже
+закрив. Він чекає на всі змонтовані маршрути, а коли `ctx` закінчився раніше, помилка називає
+обробники, що ще працюють. Порядок такий (`mono` — результат `laravelmonobank.New`, `events` —
+ваш relay, якщо він є, з окремим контекстом):
+
+```go
+// ctx: 45 с, як вище
+relayErr := events.Shutdown(relayCtx)
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
+// лише тепер: OnEvent міг користуватися базою
+_ = app.Close()
+```
+
+Relay зупиняє застосунок. Під сервером Laravel гачка перед зупинкою сервера немає, тож
+викличте `Relay.Shutdown` у власному `Tick`:
+
+```go
+laravel.Options{
+	Ticks: []laravel.Tick{{
+		Name:          "relay:stop",
+		Every:         math.MaxInt64, // лише під час зупинки
+		RunOnShutdown: true,
+		Run:           events.Shutdown,
+	}},
+}
+```
+
+Тоді першим зупиняється сервер, а relay до того приймає події й далі. Після сервера relay
+досилає чергу за час, що лишився від `SERVER_SHUTDOWN_TIMEOUT`; що не встиг, відкидає і
+повідомляє в `OnError` relay. Банк ці події вже не повторить, бо отримав 200. Запит
+`GET /relay/v1/events/next`, що чекає на подію, затримує зупинку сервера до 25 с. Без цього
+`Tick` черга relay губиться без повідомлення.
+
 ## Версії
 
 Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.7.x` працює з
