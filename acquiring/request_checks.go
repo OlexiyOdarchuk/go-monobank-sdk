@@ -1,6 +1,7 @@
 package acquiring
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,8 +74,9 @@ var (
 	//     AToken, no Currency or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
 	//     GooglePay, no Currency, an Exp of any of the three as for
-	//     [Client.PaymentDirect], or a PAN or a CVV that is not empty in
-	//     CardData as there;
+	//     [Client.PaymentDirect], an EciIndicator of any of them that is not
+	//     empty and not 1 to 3 digits, or a PAN or a CVV that is not empty in
+	//     CardData as for [Client.PaymentDirect];
 	//   - [Client.PaymentDirect]: a CardData.PAN other than 12 to 19 digits, an
 	//     Exp other than 4 digits as MMYY with a month from 01 to 12, or a CVV
 	//     other than 3 or 4 digits. Whether the card has expired is for the bank
@@ -215,16 +217,31 @@ func checkSyncPayment(in *SyncPaymentRequest) error {
 	case in.Currency <= 0:
 		return invalid("SyncPaymentRequest.Currency is required")
 	case in.ApplePay != nil:
-		return checkExpiry("SyncPaymentRequest.ApplePay.Exp", in.ApplePay.Exp)
+		return cmp.Or(checkExpiry("SyncPaymentRequest.ApplePay.Exp", in.ApplePay.Exp),
+			checkECI("SyncPaymentRequest.ApplePay.EciIndicator", in.ApplePay.EciIndicator))
 	case in.GooglePay != nil:
-		return checkExpiry("SyncPaymentRequest.GooglePay.Exp", in.GooglePay.Exp)
+		return cmp.Or(checkExpiry("SyncPaymentRequest.GooglePay.Exp", in.GooglePay.Exp),
+			checkECI("SyncPaymentRequest.GooglePay.EciIndicator", in.GooglePay.EciIndicator))
 	}
 	card := in.CardData
-	if err := checkCard("SyncPaymentRequest.CardData", card.PAN, card.Exp); err != nil || card.CVV == "" {
+	err := cmp.Or(checkCard("SyncPaymentRequest.CardData", card.PAN, card.Exp),
+		checkECI("SyncPaymentRequest.CardData.EciIndicator", card.EciIndicator))
+	if err != nil || card.CVV == "" {
 		return err // the spec does not require the CVV here
 	}
 
 	return checkCVV("SyncPaymentRequest.CardData.CVV", card.CVV)
+}
+
+// checkECI notices another value, such as the expiry, in the place of the
+// indicator. The spec only shows "02". It requires the field too, but whether
+// it may be empty is left to the bank.
+func checkECI(field, eci string) error {
+	if eci != "" && !isDigits(eci, 1, 3) {
+		return invalid(field + " must be 1 to 3 digits")
+	}
+
+	return nil
 }
 
 // checkCardData checks the form of the card of payment-direct.

@@ -651,7 +651,7 @@ one.
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
   `WalletPayment` and `SyncPayment`, their required fields, the form of a card's number (12 to 19
-  digits), expiry (`mmyy`) and CVV (3 or 4 digits), the form of a subscription's
+  digits), expiry (`mmyy`), CVV (3 or 4 digits) and ECI (1 to 3 digits, may be empty), the form of a subscription's
   interval, its only action, the page of a list, a blank monopay key or email, the two
   languages of a POS refund. An initiation kind the SDK does not know goes out.
   `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of

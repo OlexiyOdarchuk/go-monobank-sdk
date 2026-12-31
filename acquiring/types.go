@@ -792,18 +792,20 @@ const (
 // SyncCardData is the wire card payload for /sync-payment. PAN, Exp and a CVV
 // that is not empty have the form that [CardData] describes.
 type SyncCardData struct {
-	PAN          string       `json:"pan"`
-	Type         CardDataType `json:"type"`
-	Exp          string       `json:"exp"`
-	CVV          string       `json:"cvv,omitempty"`
-	EciIndicator string       `json:"eciIndicator"`
-	Cavv         string       `json:"cavv,omitempty"`
-	Tavv         string       `json:"tavv,omitempty"`
-	DsTranID     string       `json:"dsTranId,omitempty"`
-	TReqID       string       `json:"tReqID,omitempty"`
-	Mit          string       `json:"mit,omitempty"`
-	Sst          float64      `json:"sst,omitempty"`
-	Tid          string       `json:"tid,omitempty"`
+	PAN  string       `json:"pan"`
+	Type CardDataType `json:"type"`
+	Exp  string       `json:"exp"`
+	CVV  string       `json:"cvv,omitempty"`
+	// EciIndicator is the result of the authentication, for example "02":
+	// 1 to 3 digits.
+	EciIndicator string  `json:"eciIndicator"`
+	Cavv         string  `json:"cavv,omitempty"`
+	Tavv         string  `json:"tavv,omitempty"`
+	DsTranID     string  `json:"dsTranId,omitempty"`
+	TReqID       string  `json:"tReqID,omitempty"`
+	Mit          string  `json:"mit,omitempty"`
+	Sst          float64 `json:"sst,omitempty"`
+	Tid          string  `json:"tid,omitempty"`
 }
 
 // ApplePayPayload is the decrypted Apple Pay data for /sync-payment.
@@ -814,7 +816,8 @@ type SyncCardData struct {
 type ApplePayPayload struct {
 	Token string `json:"token"`
 	// Exp is the expiry date as mmyy, for example "0642".
-	Exp          string `json:"exp"`
+	Exp string `json:"exp"`
+	// EciIndicator is as in [SyncCardData].
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`
 }
@@ -826,7 +829,8 @@ type ApplePayPayload struct {
 type GooglePayPayload struct {
 	Token string `json:"token"`
 	// Exp is the expiry date as mmyy, for example "0642".
-	Exp          string `json:"exp"`
+	Exp string `json:"exp"`
+	// EciIndicator is as in [SyncCardData].
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`
 }

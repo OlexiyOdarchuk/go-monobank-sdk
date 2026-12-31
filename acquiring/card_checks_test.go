@@ -82,6 +82,20 @@ var (
 		{"12 ", false},
 		{"12٣", false},
 	}
+	// "02" in the docs, which require the field and say nothing more of its form.
+	indicators = []cardValue{
+		{"02", true},
+		{"5", true},
+		{"000", true},
+		{"", true}, // whether it may be absent is for the bank to say
+		{docsExp, false},
+		{"06/42", false},
+		{" ", false},
+		{"2 ", false},
+		{"-2", false},
+		{"0x", false},
+		{"0٢", false},
+	}
 )
 
 // cardCheck sends nothing if ok is false. The error names field and never value.
@@ -147,6 +161,18 @@ func TestSyncPayment_cardData(t *testing.T) {
 		})
 		check(v, "GooglePay.Exp", func(in *acquiring.SyncPaymentRequest) {
 			in.GooglePay = &acquiring.GooglePayPayload{Token: "t", Exp: v.value}
+		})
+	}
+	for _, v := range indicators {
+		check(v, "CardData.EciIndicator", func(in *acquiring.SyncPaymentRequest) {
+			in.CardData = docsSyncCard()
+			in.CardData.EciIndicator = v.value
+		})
+		check(v, "ApplePay.EciIndicator", func(in *acquiring.SyncPaymentRequest) {
+			in.ApplePay = &acquiring.ApplePayPayload{Token: "t", Exp: docsExp, EciIndicator: v.value}
+		})
+		check(v, "GooglePay.EciIndicator", func(in *acquiring.SyncPaymentRequest) {
+			in.GooglePay = &acquiring.GooglePayPayload{Token: "t", Exp: docsExp, EciIndicator: v.value}
 		})
 	}
 	// The spec does not require the CVV here.
