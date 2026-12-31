@@ -115,7 +115,7 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		}
 
 		// What some answer requires.
-		return `{"tokenRequestId":"rq-1","acceptUrl":"https://a","id":"k","grants":[],"status":"New","keyId":"k","requestId":"s","deeplink":"https://d"}`
+		return `{"tokenRequestId":"rq-1","acceptUrl":"https://a","id":"k","grants":[],"status":"New","keyId":"k","requestId":"sig-1","renameRequest":{"status":"canceled"},"deeplink":"https://d"}`
 	})
 	c := newSignedClient(t, m.maker, h)
 	ctx := context.Background()
@@ -146,7 +146,7 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 			return err
 		}},
 		{"RevokeGrant", "/personal/corp/grants/revoke", "", "", func() error {
-			_, err := c.RevokeGrant(ctx, "rq-1")
+			_, err := c.RevokeGrant(ctx, "sig-1")
 
 			return err
 		}},

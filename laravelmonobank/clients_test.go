@@ -171,16 +171,16 @@ func TestABankErrorAnswers502(t *testing.T) {
 // with it, and not the application's.
 func TestAnUnusableAnswerAnswers502(t *testing.T) {
 	for name, body := range map[string]string{
-		"a refusal in a 200":         `{"errCode":"X","errText":"y"}`,
-		"empty":                      "",
-		"null":                       "null",
-		"without the client id":      `{}`,
-		"a page":                     "<html>",
-		"cut short":                  `{"clientId":"a"`,
-		"more than one value":        `{"clientId":"a"} {}`,
-		"a field of another type":    `{"clientId":5}`,
-		"a list":                     `[]`,
-		"a type that decodes itself": `{"clientId":"a","accounts":[{"id":"b","currencyCode":"x"}]}`,
+		"a refusal in a 200":             `{"errCode":"X","errText":"y"}`,
+		"empty":                          "",
+		"null":                           "null",
+		"without the client id":          `{}`,
+		"a page":                         "<html>",
+		"cut short":                      `{"clientId":"a"`,
+		"more than one value":            `{"clientId":"a"} {}`,
+		"a field of another type":        `{"clientId":5}`,
+		"a list":                         `[]`,
+		"an account without a usable id": `{"clientId":"a","accounts":[{"id":["b"]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := monobanktest.NewServer(t)
@@ -218,6 +218,14 @@ func TestUnusableAnswersOfOtherCallsAnswer502(t *testing.T) {
 
 		return err
 	}
+	paymentStatus := func(r *web.Request, m *laravelmonobank.Monobank) error {
+		client, err := m.Personal()
+		if err == nil {
+			_, err = client.PaymentStatus(r, "a")
+		}
+
+		return err
+	}
 	for name, tc := range map[string]struct {
 		body string
 		cut  bool
@@ -226,6 +234,9 @@ func TestUnusableAnswersOfOtherCallsAnswer502(t *testing.T) {
 		"personal, the end of the range is ignored": {body: page(500, second+100), call: statement},
 		"personal, too many rows in one second":     {body: page(500, second-5), call: statement},
 		"personal, cut short":                       {body: page(2, second)[:60], cut: true, call: statement},
+		"personal, a row with an unreadable amount": {body: `[{"id":"a","time":1700000000,"amount":"x"}]`, call: statement},
+		"personal, another payment":                 {body: `{"paymentId":"b","status":"success"}`, call: paymentStatus},
+		"personal, a repeated field":                {body: `{"paymentId":"a","status":"success","Status":"failure"}`, call: paymentStatus},
 		"business, too many rows in one second": {
 			body: strings.ReplaceAll(page(business.StatementMaxLimit, second-10), "980", `"980"`),
 			call: func(r *web.Request, m *laravelmonobank.Monobank) error {

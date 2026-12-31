@@ -77,6 +77,9 @@ func jsonNames(t *testing.T, v any) []string {
 	var names []string
 	for f := range typ.Fields() {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
 		require.NotEmpty(t, name, "field %s has no json name", f.Name)
 		names = append(names, name)
 	}

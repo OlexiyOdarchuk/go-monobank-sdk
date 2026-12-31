@@ -40,11 +40,10 @@ func TestCheckAuthStatus(t *testing.T) {
 	}
 }
 
-// A 200 whose body does not decode still means access is granted: the
+// An object with a field that does not decode still confirms the access: the
 // zero status comes back with an error that says so.
 func TestCheckAuthStatus_unreadableBody(t *testing.T) {
 	for name, body := range map[string]string{
-		"not JSON":         `<html>ok</html>`,
 		"wrong date":       `{"validUntil":"31.01.2027"}`,
 		"wrong field type": `{"prolongStatus":5}`,
 	} {

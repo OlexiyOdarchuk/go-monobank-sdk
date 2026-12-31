@@ -3,6 +3,7 @@ package corporate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -32,8 +35,10 @@ type DocumentStatus string
 const (
 	// DocPending — the document is awaiting a signature.
 	DocPending DocumentStatus = "pending"
-	// DocSigned — the document has been signed by every required
-	// signer.
+	// DocSigned is the bank's word: the spec lists the value for
+	// "Статус підпису" (the status of the signature) and does not say how
+	// many signers that takes. The SDK does not verify the signature, see
+	// [SignatureStatusResponse.IsSigned].
 	DocSigned DocumentStatus = "signed"
 	// DocCanceled — the request was canceled (by the client or via
 	// [Client.SignatureCancel]).
@@ -101,11 +106,14 @@ type Document struct {
 
 // Signer is a single party that signed the document via monoKEP.
 // TIN is the РНОКПП (a personal taxpayer ID). The spec gives it as text;
-// [Client.SignatureStatus] also takes a JSON number, which cannot have leading
-// zeros: a TIN with fewer than 10 digits has lost them. EDRPOU/Company/Post
+// [Client.SignatureStatus] also takes a JSON number, for EDRPOU too, which
+// cannot have leading zeros: a TIN with fewer than 10 digits, or an EDRPOU with
+// fewer than 8, has lost them. EDRPOU/Company/Post
 // are populated when the signer signed on behalf of a legal entity.
 type Signer struct {
-	Name       string `json:"name"`
+	Name string `json:"name"`
+	// TIN is empty when the bank did not send it, so a comparison with the
+	// expected person must fail then.
 	TIN        string `json:"tin"`
 	CertSerial string `json:"certSerial"`
 	Signature  string `json:"signature"` // base64
@@ -121,6 +129,13 @@ type Signer struct {
 type signatureStatusWire struct {
 	RequestID string         `json:"requestId"`
 	Documents []documentWire `json:"documents"`
+}
+
+// strictStatus are the fields of it that must not look absent: who signed is
+// what a signature is checked by, and an EDRPOU tells a company from a person.
+var strictStatus = []string{
+	"requestId", "documents", "documents[]", "documents[].status",
+	"documents[].signers", "documents[].signers[]", "documents[].signers[].tin", "documents[].signers[].edrpou",
 }
 
 func (w signatureStatusWire) response() SignatureStatusResponse {
@@ -156,12 +171,13 @@ func (w documentWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.
 
 type signerWire struct {
 	Signer
-	// Shallower than Signer.TIN, so encoding/json fills this one.
-	TIN textOrNumber `json:"tin"`
+	// Shallower than those of Signer, so encoding/json fills these.
+	TIN    textOrNumber `json:"tin"`
+	EDRPOU textOrNumber `json:"edrpou"`
 }
 
 func (w signerWire) signer() Signer {
-	w.Signer.TIN = string(w.TIN)
+	w.Signer.TIN, w.Signer.EDRPOU = string(w.TIN), string(w.EDRPOU)
 
 	return w.Signer
 }
@@ -216,8 +232,16 @@ type SignatureStatusResponse struct {
 	Documents []Document `json:"documents"`
 }
 
-// IsSigned reports whether every document is signed. It is false when there
-// are no documents.
+// IsSigned reports whether every document has the status [DocSigned]. It is
+// false when there are no documents.
+//
+// It repeats what the bank says: the SDK does not verify the signatures. Before
+// you rely on them, compare the documents and their Hash with those you sent,
+// and the Signers with whom you expect. The spec: "Для підписаних документів
+// повертається список підписантів із підписом клієнта (signature, base64);
+// підпис можна перевірити, зокрема, на https://czo.gov.ua/verify." (signed
+// documents come with the list of signers and the client's signature, which can
+// be verified there among other places).
 func (r SignatureStatusResponse) IsSigned() bool {
 	return r.every(func(s DocumentStatus) bool { return s == DocSigned })
 }
@@ -256,7 +280,8 @@ func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
 // The request is sent once, also with monobank.WithUnsafeRetries: the spec
 // asks not to create a second request for a document while the first is not
 // finished. After a timeout or a 5xx the first may exist. An answer that
-// cannot be read, has an errCode, or no requestId or deeplink, is an error;
+// cannot be read, has an errCode, an errorCode or
+// an errorDescription that is not blank, or no requestId or deeplink, is an error;
 // if it has the requestId, the response is returned with the error, so
 // that the request can be canceled with [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1create/post
@@ -308,7 +333,12 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // character returns [ErrEmptyID] before the request. An answer without
 // requestId or the status of a document, which the spec requires, is an error
 // wrapping monobank.ErrEmptyResponse; the response beside it holds what could
-// be read.
+// be read. An answer about another request is an error without a result. Another
+// field of an unexpected JSON type reads as absent, but for the list of signers
+// and their TIN and EDRPOU, where it is an error.
+//
+// The SDK does not verify the signatures, see
+// [SignatureStatusResponse.IsSigned].
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
@@ -324,10 +354,15 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var wire signatureStatusWire
-	if err := c.do(req, c.authMaker.New(""), &wire, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&wire, strictStatus...).Once(), http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := wire.response()
+	if id := strings.TrimSpace(out.RequestID); id != "" && id != requestID {
+		seen.Drop()
+
+		return nil, jsonfield.Unusable(errors.New("corporate: the response is about another request"))
+	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return &out, err
 	}
@@ -336,6 +371,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 			return &out, err
 		}
 	}
+
 	return &out, nil
 }
 
@@ -348,6 +384,10 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // report a cancellation that worked as a failure. After a timeout or a
 // 5xx the request may already be canceled; [Client.SignatureStatus]
 // shows whether it is.
+//
+// An empty body or any JSON value without an error is a success; another body,
+// such as an HTML page, is an error that says that the operation may have been
+// done.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1cancel/delete
 //
 // A requestID that is empty, blank, or has spaces at its ends or a control
@@ -364,5 +404,6 @@ func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), nil, http.StatusOK, http.StatusNoContent)
+
+	return c.doneBy(req, c.authMaker.New(""))
 }
