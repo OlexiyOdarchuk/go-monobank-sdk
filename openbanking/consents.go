@@ -247,8 +247,9 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // and the read's error. An id set with [ContextWithRequestID] goes with the
 // DELETE; the read has its own. A 404 of that
 // read, after a 404 with an empty body or a JSON object too, is success. A 4xx is returned
-// as it is on the first attempt and after attempts refused with 429. After any other error, a timeout or a 5xx included, the consent
-// may or may not have been revoked: read its status before acting.
+// as it is on the first attempt and after attempts refused with 429.
+// After any other error, a timeout or a 5xx included, the consent may or may
+// not have been revoked: read its status before acting.
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 	if badID(consentID) {
 		return ErrEmptyID
