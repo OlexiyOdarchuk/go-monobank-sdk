@@ -89,3 +89,11 @@ var (
 	_ Authorizer = Personal{}
 	_ Authorizer = Corp{}
 )
+
+// A tab or a space inside a token is a character that a header can carry.
+func TestPersonal_innerSpaceIsSent(t *testing.T) {
+	r, err := http.NewRequest(http.MethodGet, "/", http.NoBody)
+	require.NoError(t, err)
+	require.NoError(t, NewPersonal("a b\tc").SetAuth(r))
+	assert.Equal(t, "a b\tc", r.Header.Get("X-Token"))
+}

@@ -61,7 +61,7 @@ func TestAPIErrorTextCut(t *testing.T) {
 
 // Without a code the text is that of the shared client's error.
 func TestAPIErrorTextWithoutCodeEscapes(t *testing.T) {
-	base := apiErr(502, "a\nb")
+	base := &monobank.APIError{StatusCode: 502, ErrorDescription: "a\nb"}
 	e, ok := acquiring.AsAPIError(base)
 	require.True(t, ok)
 	assert.Equal(t, base.Error(), e.Error())

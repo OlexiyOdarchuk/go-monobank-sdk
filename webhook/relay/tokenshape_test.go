@@ -178,7 +178,7 @@ func TestMalformedTokenLeavesTheCheckAsItIs(t *testing.T) {
 
 func TestOtherCredentialsNeedNotLookLikeAToken(t *testing.T) {
 	for name, secret := range map[string]string{
-		"other characters": `admin <secret> "for" tests, пароль`,
+		"other characters": `admin <secret> "for" tests, and so on`,
 		"over 128 bytes":   strings.Repeat("admin-secret-", 20),
 	} {
 		t.Run(name, func(t *testing.T) {

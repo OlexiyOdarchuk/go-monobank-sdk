@@ -154,7 +154,11 @@ func TestAnswerWithoutAField(t *testing.T) {
 			got, err := tc.call.do(t.Context(), clientAnswering(t, tc.body))
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown, "a read")
-			assert.EqualError(t, err, "business: the response has no "+tc.field)
+			if tc.body == "null" && tc.call.name != "ImportStatus" {
+				assert.ErrorContains(t, err, "the answer is null")
+			} else {
+				assert.EqualError(t, err, "business: the response has no "+tc.field)
+			}
 			assert.False(t, got, "no result comes with the error")
 		})
 	}

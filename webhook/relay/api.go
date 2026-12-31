@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
@@ -74,7 +75,8 @@ type APIOptions struct {
 	// /relay/v1 without the bank token. Optional; at least 32 characters,
 	// not in the form of a relay key, with no space or tab at either end
 	// and no other control character anywhere: X-Token cannot carry them,
-	// so the secret would never match. The relay keeps only its SHA-256.
+	// so the secret would never match. Nor with a character outside ASCII,
+	// which the SDK's own clients refuse in a token. The relay keeps only its SHA-256.
 	//
 	// Removing it pauses the admin's targets at the next start. Changing
 	// its value does not: delete by hand the targets that were added with
@@ -297,6 +299,11 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 		// net/http answers 400 to a request with one of these in a header.
 		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
 			return nil, fmt.Errorf("%w: AdminSecret has a control character, which no X-Token can carry", ErrInvalidAPIOptions)
+		}
+		// The rest of what a client of the SDK refuses as its token.
+		if auth.NewPersonal(s).SetAuth(&http.Request{Header: http.Header{}}) != nil {
+			return nil, fmt.Errorf("%w: AdminSecret has a character outside ASCII, or a space at an end, "+
+				"which the SDK's clients refuse in a token", ErrInvalidAPIOptions)
 		}
 		d := sha256.Sum256([]byte(s))
 		a.admin = &d

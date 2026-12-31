@@ -730,7 +730,9 @@ func TestAPIError_longCodeIsCut(t *testing.T) {
 // A request a hook makes with the context of the outer one is another API's:
 // its error keeps the ordinary text.
 func TestAPIError_textOfANestedCall(t *testing.T) {
-	srv := httptest.NewServer(jsonHandler(http.StatusBadRequest, `{"other":"tail"}`))
+	// Only this package reads the list; the root client does not know it.
+	const nestedBody = `{"apiClientMessages":[{"code":"C1","text":"tail"}]}`
+	srv := httptest.NewServer(jsonHandler(http.StatusBadRequest, nestedBody))
 	defer srv.Close()
 	inner := monobank.New(monobank.WithBaseURL(srv.URL))
 	var nested []error
@@ -740,14 +742,14 @@ func TestAPIError_textOfANestedCall(t *testing.T) {
 			nested = append(nested, inner.Do(req, nil))
 		}
 	}
-	cli, _ := newTestClient(t, jsonHandler(http.StatusBadRequest, `{"other":"tail"}`),
+	cli, _ := newTestClient(t, jsonHandler(http.StatusBadRequest, nestedBody),
 		monobank.WithRequestHook(func(r *http.Request) { call(r.Context()) }),
 		monobank.WithResponseHook(func(r *http.Response, _ error) { call(r.Request.Context()) }))
 	_, err := cli.ConsentStatus(t.Context(), "c1")
 	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "tail")
+	assert.ErrorContains(t, err, "tail")
 	require.Len(t, nested, 2)
 	for _, err := range nested {
-		assert.ErrorContains(t, err, "tail")
+		assert.NotContains(t, err.Error(), "tail")
 	}
 }

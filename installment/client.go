@@ -17,12 +17,12 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
@@ -500,8 +500,8 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 	if isInsecureBaseURL(c.baseURL) && !c.allowInsecureBaseURL {
 		return nil, fmt.Errorf("%w: got %q", ErrInsecureBaseURL, redact.URL(c.baseURL))
 	}
-	if err := checkBaseURL(c.baseURL); err != nil {
-		return nil, err
+	if problem := baseurl.Problem(c.baseURL); problem != "" {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidBaseURL, problem)
 	}
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
 	if c.userAgentErr != nil {
@@ -513,35 +513,6 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 // notInHeader reports whether r is a control character that net/http refuses
 // in the value of a header, which is every one except the tab.
 func notInHeader(r rune) bool { return (r < ' ' && r != '\t') || r == 0x7f }
-
-// checkBaseURL refuses a base URL that requests cannot be built from by adding
-// a path. The errors do not repeat u or the text of url.Parse, which quotes it.
-func checkBaseURL(u string) error {
-	parsed, err := url.Parse(u)
-	switch {
-	case err != nil:
-		return fmt.Errorf("%w: it cannot be parsed", ErrInvalidBaseURL)
-	case parsed.Scheme != "https" && parsed.Scheme != "http":
-		return fmt.Errorf("%w: the scheme must be https", ErrInvalidBaseURL)
-	case parsed.Hostname() == "":
-		return fmt.Errorf("%w: it has no host", ErrInvalidBaseURL)
-	case parsed.Port() != "" && !isPort(parsed.Port()):
-		return fmt.Errorf("%w: its port is not in 1..65535", ErrInvalidBaseURL)
-	case parsed.User != nil:
-		return fmt.Errorf("%w: it has user info", ErrInvalidBaseURL)
-	// url.Parse drops an empty query and an empty fragment.
-	case strings.ContainsAny(u, "?#"):
-		return fmt.Errorf("%w: it has a query or a fragment", ErrInvalidBaseURL)
-	}
-
-	return nil
-}
-
-func isPort(s string) bool {
-	n, err := strconv.ParseUint(s, 10, 16)
-
-	return err == nil && n > 0
-}
 
 // isInsecureBaseURL reports whether u has a non-https scheme AND
 // is not pointed at a loopback host. Mirrors monobank.isInsecureBaseURL
@@ -555,7 +526,7 @@ func isInsecureBaseURL(u string) bool {
 		return false
 	}
 	host := parsed.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {

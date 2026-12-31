@@ -120,11 +120,11 @@ func TestWriteAnswers_cutOffKeepTheID(t *testing.T) {
 	assert.Equal(t, &acquiring.POSTransactionCancelResponse{TranID: "555"}, pos)
 
 	// Half an id is not an id.
-	for _, body := range []string{`{"invoiceId":"p2_`, `{"invoiceId":123`} {
+	for _, body := range []string{`{"invoiceId":"p2_`, `{"invoiceId":4815162342`} {
 		_, err := paymentDirect(t.Context(), breakingOff(t, body))
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "p2_", body)
-		assert.NotContains(t, err.Error(), "123", body)
+		assert.NotContains(t, err.Error(), "4815162342", body)
 	}
 
 	// The answers without an id: that of the request.
