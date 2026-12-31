@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -23,6 +24,15 @@ const (
 	// notOwnerLimit is how many ids known not to be the owner's are
 	// remembered.
 	notOwnerLimit = 1024
+)
+
+// Why an event was not relayed although nobody could say whose account it is.
+// The text goes to OnError, so it names no account.
+var (
+	errAccountLate = errors.New("relay: an event was not relayed: 3 s after it arrived it was not known yet " +
+		"whether its account is the owner's")
+	errAccountNotDue = errors.New("relay: an event was not relayed: its account is not known, " +
+		"and client-info was read less than a minute ago")
 )
 
 // ClientInfoReader reads the account owner's client-info: [Options.Owner].
@@ -102,10 +112,15 @@ type owner struct {
 	reader ClientInfoReader
 	// sem lets one read run at a time; the others wait for its list. What
 	// a read has to report is returned, for the caller to pass to OnError
-	// once sem is free: an event of a known account needs sem too.
+	// once sem is free: a slow OnError must not hold up the next read.
 	sem chan struct{}
+	// lastAttempt is when the last read began; sem guards it.
+	lastAttempt time.Time
 
-	// Guarded by sem.
+	// mu guards what the reads have told: ids, id and notOwner. It is held
+	// for a look or a change only, never during a read, so an account known
+	// already is answered at once.
+	mu  sync.Mutex
 	ids map[string]struct{}
 	// id is the owner's clientId from the last read; "" until one
 	// succeeded.
@@ -113,34 +128,50 @@ type owner struct {
 	// notOwner holds ids a read did not list although it started after
 	// their event arrived: an id never changes owner, so they are not
 	// read for again.
-	notOwner    *recent
-	lastAttempt time.Time
+	notOwner *recent
 }
 
-// contains reports whether account is the owner's. When it cannot be
-// told (the list could not be read, or the last read was under 60 s
-// ago), the answer is no: the event is processed but not passed on.
-// It waits until 3 s after arrived at most. problem is what the caller is
-// to report, if anything.
+// look reports whether account is the owner's, and whether that is known.
+func (o *owner) look(account string) (owned, known bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, ok := o.ids[account]; ok {
+		return true, true
+	}
+
+	return false, o.notOwner.has(account)
+}
+
+// contains reports whether account is the owner's. A known account is
+// answered whatever ctx and the time say. When it cannot be told (the time
+// ran out, the list could not be read, or the last read was under 60 s
+// ago), the answer is no: the event is processed but not passed on, and
+// problem says why. It waits until 3 s after arrived at most, and starts no
+// read after that: such a read cannot succeed, and takes the place of the
+// next one, a minute later. problem is what the caller is to report, if
+// anything.
 func (o *owner) contains(ctx context.Context, account string, arrived time.Time) (ok bool, problem error) {
+	if owned, known := o.look(account); known {
+		return owned, nil
+	}
 	ctx, cancel := context.WithDeadline(ctx, arrived.Add(accountsWait))
 	defer cancel()
 	select {
 	case o.sem <- struct{}{}:
+		defer func() { <-o.sem }()
 	case <-ctx.Done():
-		return false, nil
 	}
-	defer func() { <-o.sem }()
-
-	if _, ok := o.ids[account]; ok {
-		return true, nil
+	// Again: a read may have ended meanwhile.
+	if owned, known := o.look(account); known {
+		return owned, nil
 	}
-	if o.notOwner.has(account) {
-		return false, nil
+	// Also when sem was free: select picks either.
+	if ctx.Err() != nil {
+		return false, errAccountLate
 	}
 	now := time.Now()
 	if !o.lastAttempt.IsZero() && now.Sub(o.lastAttempt) < clientInfoInterval {
-		return false, nil
+		return false, errAccountNotDue
 	}
 	o.lastAttempt = now
 	info, err := o.reader.ClientInfo(ctx)
@@ -159,17 +190,19 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time)
 			"events of accounts not known yet are not relayed until a later read: %w", err)
 	}
 	if info == nil {
-		return false, nil
+		return false, errors.New("relay: the owner's accounts could not be read from client-info: the answer is empty; " +
+			"events of accounts not known yet are not relayed until a later read")
 	}
 	o.remember(info)
-	if _, ok := o.ids[account]; ok {
+	if owned, _ := o.look(account); owned {
 		return true, nil
 	}
-	// A read that started before the event arrived may predate a jar
-	// made just now; only a later one tells the id is someone else's.
-	if !now.Before(arrived) {
-		o.notOwner.add(account)
-	}
+	// The read began after the event arrived (now is not before arrived), so
+	// it is not older than a jar made just before the event: the id is
+	// someone else's.
+	o.mu.Lock()
+	o.notOwner.add(account)
+	o.mu.Unlock()
 
 	return false, nil
 }
@@ -205,7 +238,7 @@ func (r *recent) add(id string) {
 	}
 }
 
-// remember keeps what a read of client-info tells; o.sem is held.
+// remember keeps what a read of client-info tells.
 func (o *owner) remember(info *bank.ClientInfo) {
 	ids := make(map[string]struct{}, len(info.Accounts)+len(info.Jars))
 	for _, acc := range info.Accounts {
@@ -214,8 +247,17 @@ func (o *owner) remember(info *bank.ClientInfo) {
 	for _, jar := range info.Jars {
 		ids[jar.ID] = struct{}{}
 	}
-	o.ids = ids
-	o.id = info.ID
+	o.mu.Lock()
+	o.ids, o.id = ids, info.ID
+	o.mu.Unlock()
+}
+
+// knownID is the owner's clientId; "" until a read succeeded.
+func (o *owner) knownID() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	return o.id
 }
 
 // clientID returns the owner's clientId, read from client-info when no
@@ -226,14 +268,17 @@ func (o *owner) remember(info *bank.ClientInfo) {
 // also decides whose events are relayed, and the next read is a minute
 // away, so it must not depend on one API client staying connected.
 func (o *owner) clientID(ctx context.Context) (id string, ok bool, problem error) {
+	if id := o.knownID(); id != "" {
+		return id, true, nil
+	}
 	select {
 	case o.sem <- struct{}{}:
 	case <-ctx.Done():
 		return "", false, nil
 	}
 	defer func() { <-o.sem }()
-	if o.id != "" {
-		return o.id, true, nil
+	if id := o.knownID(); id != "" {
+		return id, true, nil
 	}
 	now := time.Now()
 	if !o.lastAttempt.IsZero() && now.Sub(o.lastAttempt) < clientInfoInterval {
@@ -249,5 +294,5 @@ func (o *owner) clientID(ctx context.Context) (id string, ok bool, problem error
 	}
 	o.remember(info)
 
-	return o.id, o.id != "", nil
+	return info.ID, info.ID != "", nil
 }

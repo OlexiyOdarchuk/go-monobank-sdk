@@ -78,18 +78,33 @@
 // handled by the handler as usual, but not relayed (AnyAccount relays
 // both) and causes no read.
 //
-// When client-info cannot be read, the event is not relayed and is still
-// answered 200 (an error answer counts toward the bank switching the
-// webhook off), so the bank never delivers it again. The relay waits for
-// client-info at most until 3 s after the delivery arrived. The reads
-// share the token's limit of one client-info call a minute: if your
-// program read client-info less than a minute ago, the relay's read is
+// An event of an account the relay knows to be the owner's is relayed
+// however late it is, also while client-info is being read. An event is not
+// relayed when it cannot be told in time whose account it is:
+//
+//   - 3 s have passed since it arrived, which a slow body or a wait for the
+//     bank's key may have taken already: the relay waits no longer, and
+//     starts no read then;
+//   - client-info could not be read;
+//   - client-info was read less than a minute ago, and the account was not in
+//     it, or that read failed. It may be a jar made since.
+//
+// Such an event is still answered 200 (an error answer counts toward the
+// bank switching the webhook off), so the bank never delivers it again, and
+// [Options.OnError] gets one report for it, without the account's id. An
+// event of an account known to be someone else's is not reported: an id a
+// read did not list is remembered (the last 1024 of them), so a shared card
+// does not cost a read a minute either. A shared card the relay has not met
+// yet can give a report for each event, until the next read a minute later
+// at most.
+//
+// The reads share the token's limit of one client-info call a minute: if
+// your program read client-info less than a minute ago, the relay's read is
 // refused, and for up to a minute no event of an account not known yet is
 // relayed, the owner's included. When no event may be missed, list the
 // owner's ids in Accounts too: listed ids need no read. Give Owner a
 // personal.Client of its own, not one whose rate limiter your program
-// shares. An id a read did not list is remembered as someone else's (the
-// last 1024 of them), so a shared card does not cost a read a minute.
+// shares.
 //
 // # Delivery
 //
@@ -116,7 +131,9 @@
 // # Background work
 //
 // A relay starts goroutines: a target with deliveries queued or due has
-// one goroutine that sends them, and one more per delivery in flight; a
+// one goroutine that sends them, and one more per delivery in flight; while
+// a target registered over HTTP or adopted is being connected to, there is
+// one per address tried, and all end with the connection; a
 // target with nothing to send has none, so an idle relay has none of its
 // own (the idle keep-alive connections of its HTTP client have net/http
 // goroutines until Shutdown closes them). [Relay.Shutdown] stops them:
@@ -374,7 +391,9 @@
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
 // host must have only globally reachable addresses, which is checked on
-// every connection. A URL that may be read as another address, with a path
+// every connection, all of them before the first is tried. When an address
+// has not answered after 300 ms, the next one is tried beside it, and the
+// first connection made is used. A URL that may be read as another address, with a path
 // segment "." or ".." for example (also written with %2e), is refused too.
 // With [APIOptions.AllowPrivateTargets] the account and
 // the admin may register other addresses, a key may not. Before a target
@@ -418,9 +437,12 @@
 //
 // A target registered over HTTP or adopted is removed, with a report to
 // [Options.OnError], at the first failed attempt more than
-// [APIOptions.FailureTTL] (24 hours) after it began to fail. One that gets
-// no events is not failing. Failures count anew once it has answered the
-// GET of a new registration, or is no longer paused.
+// [APIOptions.FailureTTL] (24 hours) after it began to fail, if at least
+// three events have been given up for it since then. The attempts of one
+// event count once, and an event lost to a pause, a full queue or Shutdown
+// does not count. One that gets no events is not failing. Both the time and
+// the events count anew after a success, once it has answered the GET of a
+// new registration, or is no longer paused; the events also after a restart.
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. When it
@@ -493,8 +515,9 @@
 // Keys, and targets registered over HTTP or adopted, are kept in
 // [APIOptions.StateFile], replaced atomically and written with mode 0600,
 // or only in memory without one. It holds the targets' full URLs: keep it
-// as a secret. A file that is damaged stops [New], with an error that names
-// the field and the entry: every field the relay writes is required (only
+// as a secret. The format is shared with monobank-rs: either SDK reads the
+// file the other wrote. A file that is damaged stops [New], with an error
+// that names the field and the entry: every field the relay writes is required (only
 // "targets" and a target's "slot" may be left out, when empty), names are
 // matched exactly, and a repeated or unknown field, a value of another type
 // or text after the object is refused, and so is a key's expiresAt
