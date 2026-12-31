@@ -58,7 +58,8 @@ const repeatWindow = 20 * time.Minute
 // WebhookHandlerOptions configures [NewWebhookHandler].
 //
 // [WebhookHandlerOptions.LogValue] and [WebhookHandlerOptions.Format] hide
-// the signing secrets.
+// the signing secrets. Do not keep the options after the handler is built:
+// their fields hold the secrets as they are.
 type WebhookHandlerOptions struct {
 	// SigningSecrets is required: the [WebhookRequest.SigningSecret] given
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one

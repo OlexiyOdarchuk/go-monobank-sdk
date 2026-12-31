@@ -145,6 +145,9 @@ const unrecordedCapacity = 1024
 const repeatWindow = 11 * time.Minute
 
 // BankRequestOptions configures [NewBankRequestHandler].
+//
+// [BankRequestOptions.LogValue] and [BankRequestOptions.Format] show how many
+// accounts there are, not their ids.
 type BankRequestOptions struct {
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// request that needs the key (or in [BankRequestHandler.Warm]), and

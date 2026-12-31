@@ -245,3 +245,43 @@ func (p Payment) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Payment.LogValue] gives slog.
 func (p Payment) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the settings of the handler, without
+// the ids of the deliveries it holds.
+func (h *CallbackHandler) LogValue() slog.Value {
+	if h == nil {
+		return slog.GroupValue()
+	}
+	o := &h.opts
+
+	return slog.GroupValue(
+		slog.Bool("clientSet", o.Client != nil),
+		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
+		slog.Duration("eventTimeout", o.EventTimeout),
+		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
+		slog.Bool("dedupSet", o.Dedup != nil),
+		slog.Bool("dedupContextSet", o.DedupContext != nil),
+		slog.Bool("dedupClaimSet", o.DedupClaim != nil),
+		slog.Bool("dedupTokenSet", o.DedupToken != nil),
+		slog.Bool("noDedup", o.NoDedup),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [CallbackHandler.LogValue] gives slog.
+func (h *CallbackHandler) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }

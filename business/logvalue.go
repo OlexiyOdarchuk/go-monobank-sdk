@@ -429,3 +429,17 @@ func (s SalaryRegistryStatus) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [SalaryRegistryStatus.LogValue] gives slog.
 func (s SalaryRegistryStatus) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
