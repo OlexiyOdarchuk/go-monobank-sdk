@@ -48,10 +48,21 @@ func stateRows(t *testing.T, data []byte, list string) map[string]any {
 	return out
 }
 
-// A state file written before the reader became strict loads whole, and is
-// written again with the same content.
-func TestStateFileOfAnEarlierVersionLoads(t *testing.T) {
-	data := interopFile(t, "go/state.json")
+// The directories of testdata/interop, by the SDK whose relay wrote the files.
+var interopSDKs = []string{"go", "rust"}
+
+// A state file that a relay of either SDK wrote loads whole, and is written
+// again with the same content. The one of this SDK is from before the reader
+// became strict.
+func TestStateFileOfEitherSDKLoads(t *testing.T) {
+	for _, sdk := range interopSDKs {
+		t.Run(sdk, func(t *testing.T) { stateFileLoads(t, sdk+"/state.json") })
+	}
+}
+
+func stateFileLoads(t *testing.T, name string) {
+	t.Helper()
+	data := interopFile(t, name)
 	path := filepath.Join(t.TempDir(), "state.json")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 	r, err := New(Options{
@@ -73,7 +84,7 @@ func TestStateFileOfAnEarlierVersionLoads(t *testing.T) {
 	require.Len(t, byName, 3, "every key but the expired one")
 	named := byName[`Бот "Донатики" 🥰`]
 	assert.Equal(t, 3, named.MaxTargets)
-	// The file has the last second of the year 9999, later than the maximum.
+	// The file of Go has the last second of the year 9999, later than the maximum.
 	assert.Equal(t, int64(253402207200), named.ExpiresAt.Unix())
 	assert.EqualValues(t, 946684800, named.CreatedAt.Unix())
 	assert.EqualValues(t, 946684800, named.LastUsedAt.Unix())
@@ -129,11 +140,18 @@ func TestStateFileOfAnEarlierVersionLoads(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Deliveries as a relay sent them, and a pulled event, pass a receiver of
-// this SDK: the signature is checked over the exact bytes.
+// Deliveries as a relay of either SDK sent them, and a pulled event, pass a
+// receiver of this one: the signature is checked over the exact bytes.
 func TestRecordedDeliveriesAreAccepted(t *testing.T) {
+	for _, sdk := range interopSDKs {
+		t.Run(sdk, func(t *testing.T) { deliveriesAreAccepted(t, sdk+"/deliveries.json") })
+	}
+}
+
+func deliveriesAreAccepted(t *testing.T, name string) {
+	t.Helper()
 	var file interopDeliveries
-	require.NoError(t, json.Unmarshal(interopFile(t, "go/deliveries.json"), &file))
+	require.NoError(t, json.Unmarshal(interopFile(t, name), &file))
 	point, err := base64.StdEncoding.DecodeString(file.PublicKey)
 	require.NoError(t, err)
 	public, err := secp256k1.ParsePubKey(point)

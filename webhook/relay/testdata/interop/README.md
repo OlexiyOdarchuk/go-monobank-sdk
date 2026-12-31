@@ -2,8 +2,7 @@
 
 go-monobank-sdk and monobank-rs both implement the webhook relay (protocol `relay/1`).
 These files were written by a relay, so that the tests of either SDK can check that it
-reads what the other one writes. Each SDK has a directory: `go/`, and `rust/` once
-monobank-rs writes its own.
+reads what the other one writes. Each SDK has a directory, `go/` and `rust/`.
 
 Everything in them is made up: the ids, the names, the events, the `example.com`
 addresses. The keys were made for these files only. No private key and no relay key is
@@ -13,15 +12,17 @@ stored, only the public key and the SHA-256 digests that the formats hold.
 |---|---|---|
 | `go/state.json` | The relay's state file | go-monobank-sdk, commit `5d237466` |
 | `go/deliveries.json` | Requests as a target got them, and the answer to a pull | go-monobank-sdk, commit `5d237466` |
+| `rust/state.json`, `rust/deliveries.json` | The same cases; ids, keys, times and some headers differ | monobank-rs, copied from its commit `12ca62ef` |
 
 ## `state.json`
 
 Exactly as the relay wrote it. The times are in January 2000.
 
 - Keys: with every field set (a scope with every filter field, 3 targets, used, and an
-  `expiresAt` later than the maximum is now, 253402207200, so it is read as the maximum; a
-  file written again has 253402207200 there); with nothing set; one that pulled events; one
-  that expired in 2000, which a relay drops at start together with its target.
+  `expiresAt` that in `go/` is later than the maximum is now, 253402207200, so it is read as
+  the maximum; `rust/` and a file written again have 253402207200 there); with nothing set;
+  one that pulled events; one that expired in 2000, which a relay drops at start together
+  with its target.
 - Targets: of keys, of the account token and the admin with a slot and without one, adopted;
   two paused, one with a last success, one that is failing; one target for each filter field.
   A target set in code (`static`) was there too, and is never in the file.
