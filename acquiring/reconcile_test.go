@@ -31,6 +31,7 @@ func TestInvoiceStatus_IsTerminal(t *testing.T) {
 }
 
 func TestPollInvoice_reachesTerminal(t *testing.T) {
+	t.Parallel()
 	srv := monobanktest.NewServer(t)
 	// Перші дві відповіді — processing, третя — success.
 	srv.Handle(http.MethodGet, "/api/merchant/invoice/status", monobanktest.Sequence(
