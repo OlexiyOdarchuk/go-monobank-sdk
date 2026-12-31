@@ -209,6 +209,7 @@ func TestIncompleteBusinessWebhookOptionsStopTheStart(t *testing.T) {
 		"SigningSecrets": {SigningSecrets: full.SigningSecrets},
 		"Tokens":         {Tokens: full.Tokens},
 		"OnUnparsed":     {OnUnparsed: full.OnUnparsed},
+		"OnEvent":        {OnEvent: full.OnEvent},
 	} {
 		t.Run("only "+name, func(t *testing.T) {
 			assertContains(t, startError(t, nil, func(cfg *laravelmonobank.Config) { cfg.BusinessWebhook = only }),

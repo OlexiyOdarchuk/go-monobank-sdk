@@ -199,7 +199,10 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 				Name(AcquiringWebhookRoute)
 		}
 		if businessHandler != nil {
-			route.Post(businessWebhookPath, web.WrapHandler(businessHandler)).Name(BusinessWebhookRoute)
+			// Handle and not Post, which parses a JSON body first: Laravel's
+			// 400 for one it refuses would be final, and neither OnUnparsed
+			// nor OnError would hear of the event.
+			route.Handle("POST "+businessWebhookPath, businessHandler).Name(BusinessWebhookRoute)
 		}
 		if installmentHandler != nil {
 			route.Post(installmentCallbackPath, web.WrapHandler(installmentHandler)).Name(InstallmentCallbackRoute)

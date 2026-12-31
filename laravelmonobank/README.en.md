@@ -60,6 +60,10 @@ disables it), not the total time. A body the handler reads itself is also limite
 `BodyTimeout` in the webhook's options, for the whole body: 0 means 10 s, a negative value no
 limit of the handler's own. The limit that ends first applies.
 
+The corp-api handler reads every body itself, JSON too, so its `BodyTimeout` and `MaxBodyBytes`
+apply, and a signed body that is not valid JSON reaches `OnUnparsed`. Laravel's own limit of a
+body's size (2 MiB by default) applies on top of them.
+
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
 as a `laravelmonobank.WebhookPath`. `fmt` and `slog`'s text handler print it with `***`
@@ -82,14 +86,18 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 with the host.
 
 The corp-api payment webhook is mounted when `cfg.BusinessWebhook.OnEvent` is set;
-`SigningSecrets`, `Tokens` and `OnUnparsed` are then required. Options without `OnEvent`
-stop the start. It has no path secret: the handler checks the Bearer token your application
+`SigningSecrets`, `Tokens` and `OnUnparsed` are then required. When only some of the four are
+set, the app does not start. It has no path secret: the handler checks the Bearer token your application
 issued and the HMAC signature. The route does not need `MONOBANK_BUSINESS_TOKEN`.
 
 The package does not mount the address where the bank gets its tokens: the application
 serves it, most simply with `business.NewTokenHandler`. A Laravel package of your own can
-hold both parts, reading the secrets from `.env` and adding `laravelmonobank` itself;
-`laravel.Options.Packages` then lists only `Payments{}`:
+hold both parts, reading the secrets from `.env` and adding `laravelmonobank` itself.
+
+Add `Payments{}` to `laravel.Options.Packages`. If `laravelmonobank.New(…)` is already listed
+there, remove it and move its settings into the function below. Laravel runs each package type
+once and skips the second one silently: there would be no corp-api route, and the bank would get
+a 404.
 
 ```go
 // app/payments/package.go

@@ -102,7 +102,8 @@ type Config struct {
 	// of the whole body by the handler: 0 means 10 s, a negative value no
 	// limit of its own. Laravel reads a JSON body before the handler, so
 	// only Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a
-	// body may go without new data.
+	// body may go without new data. The business handler reads every body
+	// itself, so for it both limits apply, and the earlier one ends the read.
 
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
@@ -244,7 +245,7 @@ func (cfg Config) LogValue() slog.Value {
 }
 
 // Format implements [fmt.Formatter], so every verb prints the masked
-// [Config.LogValue].
+// [Config.LogValue], except %p, and %w with a value that is no error.
 func (cfg Config) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprint(f, cfg.LogValue())
 }

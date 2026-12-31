@@ -94,7 +94,8 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //     secret, or the path secret without OnEvent, or the acquiring route
 //     without an acquiring token, or the installment route without the
 //     installment client;
-//   - Config.BusinessWebhook is set in part.
+//   - Config.BusinessWebhook has OnEvent, SigningSecrets, Tokens or
+//     OnUnparsed set, but not all four, or options its handler refuses.
 //
 // With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
 // application starts and logs a warning. So it does with
