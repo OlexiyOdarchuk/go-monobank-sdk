@@ -178,7 +178,7 @@ func (c *Client) posTransactionCancel(
 	}
 	a, err := c.send(req)
 	if err != nil {
-		o := beside[POSTransactionCancelResponse](err)
+		o := beside(err)
 		o.asText("tranId")
 		out, _ := decode[POSTransactionCancelResponse](o)
 		err = noteRefusal(err, operation(in.RRN))

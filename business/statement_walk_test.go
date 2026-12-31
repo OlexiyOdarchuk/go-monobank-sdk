@@ -812,6 +812,28 @@ func TestStatementAll_manyRowsWithoutATime(t *testing.T) {
 	}
 }
 
+// Such rows before the first one with a time.
+func TestStatementAll_rowsWithoutATimeFirst(t *testing.T) {
+	for at, text := range map[int64]string{
+		t0:     "499 operations of a full page have no usable time",
+		t0 + 5: "may have hidden operations before it: 499 without a usable time came",
+	} {
+		var rows []string
+		for i := range StatementMaxLimit - 1 {
+			rows = append(rows, fmt.Sprintf(`{"id":"b%d","amount":1,"time":null}`, i))
+		}
+		rows = append(rows, fmt.Sprintf(`{"id":"g1","amount":1,"time":%d}`, at))
+		got := drain(clientAnswering(t, "["+strings.Join(rows, ",")+"]").StatementAll(t.Context(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(t0+9, 0), 0), false)
+		require.Len(t, got.errs, StatementMaxLimit, at)
+		_, ok := errors.AsType[*monobank.RowError](got.errs[0])
+		assert.True(t, ok)
+		last := got.errs[StatementMaxLimit-1]
+		require.ErrorIs(t, last, ErrStatementOrder)
+		require.ErrorContains(t, last, text)
+	}
+}
+
 // One between two of the same second is of that second.
 func TestStatementAll_overflowAroundARowWithoutATime(t *testing.T) {
 	crowd := rowsAt("x", t0, StatementMaxLimit+1)
