@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,12 @@ import (
 // error must not wrap the one of the *personal.Client either: if both paths
 // end with one error value, such as [context.DeadlineExceeded] or a
 // sentinel of a shared rate limiter, the relay cannot tell them apart.
+//
+// A transport or a retry layer of your own under the *personal.Client must
+// not repeat the call: the SDK sees only its last answer, so a refusal of a
+// repeat hides that the first request may have been carried out. The next
+// AdoptExisting may then find the relay's address at the bank, and the old one
+// is not kept.
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
@@ -96,6 +103,13 @@ func (e *bankError) Error() string {
 	if op, ok := errors.AsType[*net.OpError](e.cause); ok {
 		return networkFailure(op)
 	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](e.cause); ok {
+		return "the bank's certificate was not accepted"
+	}
+	// Such as that of a TLS handshake.
+	if timed, ok := errors.AsType[net.Error](e.cause); ok && timed.Timeout() {
+		return "timeout"
+	}
 
 	return "the call failed"
 }
@@ -105,6 +119,8 @@ func (e *bankError) Error() string {
 func networkFailure(err *net.OpError) string {
 	doing := "the call"
 	switch err.Op {
+	case "remote error", "local error": // of crypto/tls
+		return "the TLS connection failed"
 	case "dial", "proxyconnect", "read", "write", "close":
 		switch err.Net {
 		case "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "unix":
@@ -240,9 +256,10 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // ended while it waited. The error then says that nothing was sent, and the
 // same call fails again until the cause is gone. Only a *personal.Client
 // can say so, also inside another [WebhookClient] that passes its ctx on
-// and returns the error, as it is or wrapped with a single %w; joined or
-// wrapped together with another error, the result is unknown. It is told
-// by the error's identity, so two calls inside one SetWebHook that end
+// and returns the error, as it is or wrapped with a single %w, not joined
+// or wrapped together with another error: then the result is unknown, unless
+// a [*monobank.APIError] is among them, which counts as the answer. It is
+// told by the error's identity, so two calls inside one SetWebHook that end
 // with the same value, such as [context.Canceled],
 // [context.DeadlineExceeded] or another shared sentinel, look alike: see
 // [WebhookClient] for a client that sends in more ways than one.

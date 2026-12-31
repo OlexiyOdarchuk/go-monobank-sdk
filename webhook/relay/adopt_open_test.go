@@ -3,9 +3,11 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -372,10 +374,46 @@ func TestBankErrorNamesTheKindOfANetworkFailure(t *testing.T) {
 		"syscall and errno": {op(&os.SyscallError{Syscall: adoptedURL, Err: syscall.EPIPE}), "dial tcp: " + syscall.EPIPE.Error()},
 		"another op":        {&net.OpError{Op: adoptedURL, Net: "tcp", Err: syscall.EPIPE}, "the call: " + syscall.EPIPE.Error()},
 		"another net":       {&net.OpError{Op: "dial", Net: adoptedURL, Err: secret}, "the call failed"},
+		"TLS, remote":       {&net.OpError{Op: "remote error", Err: secret}, "the TLS connection failed"},
+		"TLS, local":        {&net.OpError{Op: "local error", Err: secret}, "the TLS connection failed"},
+		"certificate":       {&url.Error{Op: "Post", URL: adoptedURL, Err: &tls.CertificateVerificationError{Err: secret}}, "the bank's certificate was not accepted"},
+		"timeout elsewhere": {&url.Error{Op: "Post", URL: adoptedURL, Err: os.ErrDeadlineExceeded}, "timeout"},
+		"no timeout":        {&url.Error{Op: "Post", URL: adoptedURL, Err: secret}, "the call failed"},
 		"not a network one": {secret, "the call failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tt.want, (&bankError{cause: tt.cause}).Error())
+		})
+	}
+}
+
+// A TLS handshake that fails got no connection, and its error says why.
+func TestAdoptionWithoutATLSConnection(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	defer srv.Close()
+	// Takes connections and never answers.
+	silent, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer silent.Close()
+	for name, tt := range map[string]struct{ base, want string }{
+		"certificate": {srv.URL, "the bank's certificate was not accepted"},
+		"timeout":     {"https://" + silent.Addr().String(), "timeout"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := &http.Transport{TLSHandshakeTimeout: 100 * time.Millisecond}
+			if name == "certificate" {
+				tr.TLSHandshakeTimeout = 10 * time.Second
+			}
+			adoptThrough(t, adoptedInto, "token", func(func()) []monobank.Option {
+				return []monobank.Option{monobank.WithBaseURL(tt.base), monobank.WithHTTPClient(&http.Client{Transport: tr}), monobank.WithRetry(1, 0, 0)}
+			}, func(t *testing.T, r *Relay, before []storedTarget, err error) {
+				t.Helper()
+				assert.Equal(t, "relay: set the bank's webhook: "+tt.want, err.Error())
+				sayUnknown(t, err, false)
+				assert.Equal(t, before, adoptedTargets(r))
+			})
 		})
 	}
 }
