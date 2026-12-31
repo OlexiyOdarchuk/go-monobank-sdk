@@ -577,9 +577,19 @@
 // with ErrStateFileInUse: that user's process may have the state file. On NFS
 // the user has to be allowed to write it.
 //
-// Where no lock can be had (the lock file cannot be created, or the file
-// system or the system has no such locks, as Solaris, AIX and Plan 9 here),
-// New reports it once to [Options.OnError], and the relay works without:
-// then see to it yourself that one process has the file. Keep the file on a
-// local disk: over a network, a lock may not be seen by other machines.
+// The directory of the state file has to exist: without it New fails, with
+// an error that matches [fs.ErrNotExist], and does not create it. A relay
+// that started without a lock there would not keep out a second one once the
+// directory is made.
+//
+// Give every process the same path. A state file reached by two names (a
+// symbolic or a hard link) counts as two files for the lock, which is beside
+// the name.
+//
+// Where no lock can be had (the lock file cannot be created in a directory
+// that exists, or the file system or the system has no such locks, as
+// Solaris, AIX and Plan 9 here), New reports it once to [Options.OnError],
+// and the relay works without: then see to it yourself that one process has
+// the file. Keep the file on a local disk: over a network, a lock may not be
+// seen by other machines.
 package relay

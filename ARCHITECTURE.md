@@ -1488,11 +1488,15 @@ never deleted: one that waits has it open, and the next would lock another file.
 
 | The system answers | `New` |
 |---|---|
+| The directory of the state file does not exist, or a part of its path is not a directory (looked at before the lock, also on a system without locks) | an error at once that wraps `fs.ErrNotExist`, not `ErrStateFileInUse`; nothing is created and `OnError` is not called |
 | Somebody has the lock (also `EACCES` of `flock`, from the SMB client of Linux, and a sharing violation on Windows) | tries again, after 30 s `ErrStateFileInUse` |
 | The lock file exists, and no open mode is permitted, or only reading where a lock needs writing (`EBADF` on NFS) | `ErrStateFileInUse` at once, which also wraps `fs.ErrPermission` |
-| The lock file cannot be created | one warning to `OnError`, works without a lock |
+| The lock file cannot be created in a directory that exists | one warning to `OnError`, works without a lock |
 | Anything else: no such lock in the file system or the system | the same warning |
 
+A missing directory is no warning, because it may be made later: a second relay would then lock
+the file that the first one writes without a lock. The lock is beside the name of the state file,
+so a file reached by two names (a symbolic or a hard link) counts as two files for it.
 A failed creation is followed by another look, because the file may have appeared meanwhile.
 Solaris, AIX, Plan 9, js and wasip1 have no such lock in `syscall`, and no lock file is made there.
 
