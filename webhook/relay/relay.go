@@ -107,7 +107,10 @@ type Options struct {
 	// (accounts[].id and jars[].id; managed clients are other people's
 	// FOP accounts and are left out). Usually personal.New(token), with
 	// a client of its own. See "Whose events" in the package
-	// documentation.
+	// documentation. ClientInfo is called in a goroutine of the relay and
+	// has to return when its context ends: Shutdown waits for it, though
+	// not past its own context. It must not call Shutdown with a context
+	// that has no deadline: each would wait for the other.
 	Owner ClientInfoReader
 
 	// Accounts are more account and jar ids whose events are relayed: a
@@ -237,8 +240,11 @@ func (o Options) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.LogVa
 type Relay struct {
 	targets  []*target
 	accounts *accounts // nil: every account
-	record   webhook.ContextDeduper
-	memory   *webhook.MemoryDeduper
+	// owner reads client-info for accounts and for the account-token check,
+	// so the two share one limit; nil without Options.Owner.
+	owner  *owner
+	record webhook.ContextDeduper
+	memory *webhook.MemoryDeduper
 	// recordLocks serializes Forward per record key, so two concurrent
 	// deliveries of one event do not both queue it. By design Record and
 	// OnError are called under it, and Match when a filter changed
@@ -302,7 +308,8 @@ func New(opts Options) (*Relay, error) {
 		parsed.id = staticTargetID(parsed.url, n)
 		targets[i] = parsed
 	}
-	accounts, err := newAccounts(&opts, len(targets) > 0 || opts.API != nil)
+	owner := newOwner(opts.Owner)
+	accounts, err := newAccounts(&opts, owner, len(targets) > 0 || opts.API != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -310,6 +317,7 @@ func New(opts Options) (*Relay, error) {
 	r := &Relay{
 		targets:  targets,
 		accounts: accounts,
+		owner:    owner,
 		record:   opts.Record,
 		memory:   webhook.NewMemoryDeduper(recordCapacity),
 		onError:  opts.OnError,
@@ -321,7 +329,7 @@ func New(opts Options) (*Relay, error) {
 	}
 	r.send = r.post
 	if opts.API != nil {
-		a, err := newAPI(opts.API, apiOwner(&opts, accounts), targets, r.reportError)
+		a, err := newAPI(opts.API, owner, targets, r.reportError)
 		if err != nil {
 			cancel()
 
@@ -676,7 +684,8 @@ func incomingHops(h http.Header) (int, bool) {
 // Shutdown stops the relay: from now on the handler answers every POST
 // 503 ([webhook.ErrShuttingDown]), so the bank delivers it again later,
 // to the next instance of your program, and the queued deliveries get
-// until ctx ends to be sent. Retries due after ctx's deadline are not
+// until ctx ends to be sent. A read of the owner's client-info is
+// cancelled at once. Retries due after ctx's deadline are not
 // hurried: they are dropped. When ctx ends first, the attempts in flight
 // are cancelled. What is not sent is dropped, counted in
 // [TargetStatus.Dropped] and reported to OnError per target.
@@ -685,7 +694,9 @@ func incomingHops(h http.Header) (int, bool) {
 // queued before Shutdown takes the queues, and then sent like the rest,
 // or answered 503. Shutdown returns when every goroutine of the relay
 // has ended: when everything is sent, when all that is left are retries
-// due after the deadline, or when ctx ends, then with ctx.Err(). A nil ctx
+// due after the deadline, or when ctx ends, then with ctx.Err(). Only a
+// read of client-info can be left then, if ClientInfo of [Options.Owner] has
+// not returned yet; its late answer is not used. A nil ctx
 // is an error, and the relay is not stopped: call Shutdown again with a
 // context. Without a deadline it waits for the retries too, up to 11
 // minutes.
@@ -696,7 +707,7 @@ func incomingHops(h http.Header) (int, bool) {
 //
 // An OnError that a delivery called is part of that delivery: Shutdown
 // waits for it to return, even past ctx, because it promises that no
-// goroutine of the relay is left. It does not wait for an OnError called
+// delivery is still being made. It does not wait for an OnError called
 // by Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
 // RevokeKey or AdoptExisting: such a report may come after Shutdown has
 // returned. It reports what it dropped before it returns, so an OnError
@@ -726,6 +737,8 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		r.stopping.Store(true)
 	}
 	r.gate.Unlock()
+	// Its answer is of no use now: the events that wait for it get 503.
+	readDone := r.owner.stop()
 
 	select {
 	case r.shutdownSem <- struct{}{}:
@@ -792,7 +805,13 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	}
 	r.reportLosses(lostMail)
 
-	return err
+	// Last, because the caller's reader may ignore that it was cancelled.
+	select {
+	case <-readDone:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // TargetStatus is how a target is doing, from [Relay.Targets].
@@ -885,19 +904,4 @@ func (r *Relay) reportError(err error) {
 	}
 	defer func() { _ = recover() }()
 	r.onError(err)
-}
-
-// apiOwner is the owner the account-token check reads the clientId with:
-// the account rule's, so the two share one limit of client-info reads,
-// or one of its own when the rule has none (AnyAccount); nil without
-// Options.Owner.
-func apiOwner(opts *Options, a *accounts) *owner {
-	if opts.Owner == nil {
-		return nil
-	}
-	if a != nil && a.owner != nil {
-		return a.owner
-	}
-
-	return &owner{reader: opts.Owner, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
 }

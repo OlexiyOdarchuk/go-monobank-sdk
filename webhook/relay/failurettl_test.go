@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -153,6 +154,118 @@ func TestRepeatsOfOneEventCountOnce(t *testing.T) {
 				sendTo(t, r, "3")
 				assert.Empty(t, r.Targets())
 			})
+		})
+	}
+}
+
+// heldAttempt is a target that has failed for more than FailureTTL and lost
+// lost events, with one more attempt on its way until end is called.
+func heldAttempt(t *testing.T, lost int) (r *Relay, key string, end func()) {
+	t.Helper()
+	r, key, status := failingRelay(t)
+	for i := range lost {
+		sendTo(t, r, "lost "+strconv.Itoa(i))
+	}
+	time.Sleep(25 * time.Hour)
+	held := make(chan struct{})
+	r.send = func(context.Context, *target, *forward) outcome { <-held; return *status }
+	sendTo(t, r, "held")
+
+	return r, key, func() { close(held); synctest.Wait() }
+}
+
+func setPaused(t *testing.T, r *Relay, key, paused string) {
+	t.Helper()
+	path := pathTargets + "/" + r.Targets()[0].ID
+	require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, path, key, `{"paused":`+paused+`}`).Code)
+}
+
+// An attempt that fails after its target was paused does not remove it, and
+// says nothing about its health.
+func TestAttemptThatEndsAfterAPauseDoesNotCount(t *testing.T) {
+	for _, lost := range []int{0, 2, 3} {
+		synctest.Test(t, func(t *testing.T) {
+			r, key, end := heldAttempt(t, lost)
+			g := r.api.targets[0].target
+			since := g.failingSince
+			setPaused(t, r, key, "true")
+			end()
+			require.Len(t, r.Targets(), 1)
+			assert.Equal(t, since, g.failingSince)
+			assert.Equal(t, lost, g.lost)
+			assert.Equal(t, uint64(lost+1), r.Targets()[0].Dropped)
+
+			setPaused(t, r, key, "false")
+			r.send = func(context.Context, *target, *forward) outcome { return outcome{kind: refused, reason: "HTTP 400"} }
+			sendTo(t, r, "1")
+			sendTo(t, r, "2")
+			sendTo(t, r, "3")
+			time.Sleep(24 * time.Hour)
+			require.Len(t, r.Targets(), 1, "the count began anew")
+			time.Sleep(time.Second)
+			sendTo(t, r, "4")
+			assert.Empty(t, r.Targets())
+		})
+	}
+}
+
+// A delivery that succeeds after the pause does say something.
+func TestSuccessAfterAPauseCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, status := failingRelay(t)
+		sendTo(t, r, "1")
+		held := make(chan struct{})
+		r.send = func(context.Context, *target, *forward) outcome { <-held; return *status }
+		sendTo(t, r, "2")
+		setPaused(t, r, key, "true")
+		*status = ok200
+		close(held)
+		synctest.Wait()
+		g := r.api.targets[0].target
+		assert.Equal(t, time.Now(), g.lastSuccess)
+		assert.Zero(t, g.failingSince)
+		assert.Zero(t, g.lost)
+	})
+}
+
+// The pause may be saved while the removal waits for its turn.
+func TestTargetPausedJustBeforeItsRemovalStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, end := heldAttempt(t, 2)
+		w := holdWrites(r)
+		go setPaused(t, r, key, "true")
+		synctest.Wait() // the pause is being saved
+		end()           // the third lost event: the removal waits for the save
+		w.letGo()
+		synctest.Wait()
+		require.Len(t, r.Targets(), 1)
+		assert.True(t, r.api.targets[0].paused)
+	})
+}
+
+// Nor does an attempt count that began before a pause and fails after it
+// ended. One that delivers its event does.
+func TestAttemptFromBeforeAPauseDoesNotCountAfterIt(t *testing.T) {
+	for _, status := range []outcome{{kind: refused, reason: "HTTP 400"}, ok200} {
+		synctest.Test(t, func(t *testing.T) {
+			r, key, now := failingRelay(t)
+			held := make(chan struct{})
+			r.send = func(context.Context, *target, *forward) outcome { <-held; return *now }
+			sendTo(t, r, "held")
+			setPaused(t, r, key, "true")
+			setPaused(t, r, key, "false")
+			*now = status
+			close(held)
+			synctest.Wait()
+			g := r.api.targets[0].target
+			assert.Zero(t, g.failingSince)
+			assert.Zero(t, g.lost)
+			assert.Equal(t, status.kind == delivered, !g.lastSuccess.IsZero())
+
+			*now = outcome{kind: refused, reason: "HTTP 400"}
+			sendTo(t, r, "after")
+			assert.Equal(t, time.Now(), g.failingSince)
+			assert.Equal(t, 1, g.lost)
 		})
 	}
 }

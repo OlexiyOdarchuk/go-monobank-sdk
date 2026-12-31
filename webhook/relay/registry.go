@@ -302,6 +302,7 @@ func (t *target) close(removed bool, why string) []error {
 	t.mu.Lock()
 	t.removed = t.removed || removed
 	t.paused, t.why = true, why
+	t.closes++
 	n := len(t.waiting) + len(t.starting)
 	t.dropped += uint64(n)
 	for _, j := range t.starting {
@@ -464,7 +465,7 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 }
 
 // removeFailing removes t if it has had no success for FailureTTL and has
-// lost lostToRemove events.
+// lost lostToRemove events, unless it was paused meanwhile.
 func (r *Relay) removeFailing(t *target) {
 	a := r.api
 	if err := a.lockChanges(r.ctx); err != nil {
@@ -473,7 +474,7 @@ func (r *Relay) removeFailing(t *target) {
 	removed := false
 	err := a.applyTargets(func(gs []registration) ([]registration, error) {
 		return slices.DeleteFunc(gs, func(g registration) bool {
-			if g.target == t && t.failedFor(a.failureTTL, time.Now()) {
+			if g.target == t && !g.off() && t.failedFor(a.failureTTL, time.Now()) {
 				removed = true
 			}
 
