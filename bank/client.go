@@ -4,8 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Client is a wrapper around the base [monobank.Client] that exposes
@@ -24,7 +29,10 @@ type Client struct {
 //	cli := bank.New()
 //	rates, err := cli.Rates(ctx)
 func New(opts ...monobank.Option) *Client {
-	return &Client{c: monobank.New(opts...)}
+	c := &Client{c: monobank.New(opts...)}
+	undocopt.Install(&c.c, undocumented)
+
+	return c
 }
 
 // Close releases the client's background resources (see
@@ -36,19 +44,23 @@ func (c *Client) Close() error { return c.c.Close() }
 // 5 хвилин", so cache the result for at least 5 minutes: fetching more
 // often returns the same table and invites 429. The corporate spec
 // describes the same endpoint with a limit of 1 request per minute from
-// one IP address.
+// one IP address. An answer of null instead of the table is an error
+// wrapping [monobank.ErrEmptyResponse]. A row that is no object, or whose
+// currency code cannot be read, is left out, and a [monobank.RowError] comes
+// beside the others.
 // Docs: https://api.monobank.ua/docs/#operation/getCurrency
 func (c *Client) Rates(ctx context.Context) (Rates, error) {
-	// monobank:endpoint GET /bank/currency
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/currency", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Rates
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var out ratesAnswer
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.rows, seen.Rows(out.lostRows())
 }
 
 // ServerKey fetches the bank's current public key from /bank/sync.
@@ -57,14 +69,37 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 // [ServerKey.ID]. [webhook.Handler] does this automatically.
 // Docs: https://api.monobank.ua/docs/#operation/getServerKey
 func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
-	// monobank:endpoint GET /bank/sync
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/sync", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	keyfetch.Bind(req)
 	var raw bankSyncResponse
-	if err := c.c.Do(req, &raw, http.StatusOK); err != nil {
+	if err := c.do(req, lenient.Into(&raw, "serverKeyId", "serverPubKey"), http.StatusOK); err != nil {
 		return nil, err
 	}
-	return raw.asServerKey()
+	key, err := raw.asServerKey()
+	switch {
+	case raw.ServerPubKey == "":
+		return nil, seen.Missing("serverPubKey", err)
+	case strings.TrimSpace(raw.ServerKeyID) == "":
+		return nil, seen.Missing("serverKeyId", err)
+	case err != nil:
+		seen.Drop()
+
+		return nil, err
+	}
+
+	return key, nil
+}
+
+// do is [monobank.Client.Do] of this package: an errCode, an errorCode or an
+// errorDescription in the answer is an error whatever stands beside it, see
+// package errcode.
+func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	*req = *req.WithContext(errcode.Strict(req.Context()))
+
+	return c.c.Do(req, v, statuses...)
 }

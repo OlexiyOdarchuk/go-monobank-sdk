@@ -22,8 +22,6 @@ import (
 const (
 	reportAccounts = "relay: the owner's accounts could not be read from client-info; " +
 		"events of accounts not known yet are not relayed until a later read: down"
-	reportAccountsSlow = "relay: reading the owner's accounts from client-info took too long; " +
-		"events of accounts not known yet are not relayed until a later read"
 	reportClientID = "relay: the owner's clientId could not be read from client-info; " +
 		"account tokens cannot be checked until a later read"
 	reportMismatch = "relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
@@ -81,7 +79,8 @@ func queued(t *testing.T, r *Relay) error {
 }
 
 // checked makes an account-token request, which must be answered rather
-// than given up.
+// than given up. Call it in a bubble: on the real clock a slow machine looks
+// like a check that waited.
 func checked(r *Relay, token string) error {
 	start := time.Now()
 	rec := checkToken(r, token)
@@ -93,6 +92,23 @@ func checked(r *Relay, token string) error {
 	}
 
 	return nil
+}
+
+// stuckGuard ends a test in a bubble that hangs, in real time.
+const stuckGuard = time.Minute
+
+// onFakeClock runs f in a synctest bubble. There a check that waits for a
+// lock it can give up on (a channel) takes its whole second, and any other
+// takes no time, however slow the machine is. A goroutine that waits for a
+// mutex or a sync.Once is not idle for synctest: the fake clock stands still,
+// no guard inside the bubble fires, and the test hangs. stuckGuard says so
+// before the -timeout of go test does.
+func onFakeClock(t *testing.T, f func(t *testing.T)) {
+	t.Helper()
+	name := t.Name()
+	stuck := time.AfterFunc(stuckGuard, func() { panic(name + ": stuck, a mutex is held while OnError runs") })
+	defer stuck.Stop()
+	synctest.Test(t, f)
 }
 
 // lockSites are the reports about the owner's client-info and the
@@ -142,34 +158,36 @@ func TestBlockedOnErrorHoldsUpNoOtherWork(t *testing.T) {
 	for _, site := range lockSites {
 		for _, work := range lockedWork {
 			t.Run(site.name+"/"+work.name, func(t *testing.T) {
-				entered, release := make(chan error, 1), make(chan struct{})
-				letGo := sync.OnceFunc(func() { close(release) })
-				t.Cleanup(letGo)
-				var calls atomic.Int32
-				r, cause := site.make(t, func(err error) {
-					if calls.Add(1) == 1 {
-						entered <- err
-						<-release
+				onFakeClock(t, func(t *testing.T) {
+					entered, release := make(chan error, 1), make(chan struct{})
+					letGo := sync.OnceFunc(func() { close(release) })
+					t.Cleanup(letGo)
+					var calls atomic.Int32
+					r, cause := site.make(t, func(err error) {
+						if calls.Add(1) == 1 {
+							entered <- err
+							<-release
+						}
+					})
+					caused := make(chan struct{})
+					go func() { defer close(caused); cause() }()
+					select {
+					case err := <-entered:
+						require.EqualError(t, err, site.report)
+					case <-time.After(hookGuard):
+						require.FailNow(t, "no report")
 					}
-				})
-				caused := make(chan struct{})
-				go func() { defer close(caused); cause() }()
-				select {
-				case err := <-entered:
-					require.EqualError(t, err, site.report)
-				case <-time.After(hookGuard):
-					require.FailNow(t, "no report")
-				}
 
-				worked := make(chan struct{})
-				var err error
-				go func() { defer close(worked); err = work.do(t, r) }()
-				returned(t, worked, work.name)
-				require.NoError(t, err)
-				letGo()
-				returned(t, caused, "the call that reported")
-				assert.Equal(t, int32(1), calls.Load(), "reported once")
-				shutdownNow(t, r)
+					worked := make(chan struct{})
+					var err error
+					go func() { defer close(worked); err = work.do(t, r) }()
+					returned(t, worked, work.name)
+					require.NoError(t, err)
+					letGo()
+					returned(t, caused, "the call that reported")
+					assert.Equal(t, int32(1), calls.Load(), "reported once")
+					shutdownNow(t, r)
+				})
 			})
 		}
 	}
@@ -180,21 +198,23 @@ func TestOnErrorMayCallTheRelay(t *testing.T) {
 	for _, site := range lockSites {
 		for _, work := range lockedWork {
 			t.Run(site.name+"/"+work.name, func(t *testing.T) {
-				var r *Relay
-				var calls atomic.Int32
-				var report, err error
-				r, cause := site.make(t, func(e error) {
-					if calls.Add(1) == 1 {
-						report, err = e, work.do(t, r)
-					}
+				onFakeClock(t, func(t *testing.T) {
+					var r *Relay
+					var calls atomic.Int32
+					var report, err error
+					r, cause := site.make(t, func(e error) {
+						if calls.Add(1) == 1 {
+							report, err = e, work.do(t, r)
+						}
+					})
+					caused := make(chan struct{})
+					go func() { defer close(caused); cause() }()
+					returned(t, caused, "the call whose OnError calls the relay")
+					require.EqualError(t, report, site.report)
+					require.NoError(t, err)
+					assert.Equal(t, int32(1), calls.Load(), "reported once")
+					shutdownNow(t, r)
 				})
-				caused := make(chan struct{})
-				go func() { defer close(caused); cause() }()
-				returned(t, caused, "the call whose OnError calls the relay")
-				require.EqualError(t, report, site.report)
-				require.NoError(t, err)
-				assert.Equal(t, int32(1), calls.Load(), "reported once")
-				shutdownNow(t, r)
 			})
 		}
 	}
@@ -252,7 +272,8 @@ func TestOwnerReportsKeepTheirOrderAndText(t *testing.T) {
 		event()
 		want += reportAccounts + "\n"
 		assert.Equal(t, want, log.text())
-		event() // no read, so no report
+		event() // no read, but this event is not relayed either
+		want += reportNotDue + "; that read failed: " + reportAccounts + "\n"
 		check()
 		assert.Equal(t, want, log.text())
 
@@ -260,10 +281,11 @@ func TestOwnerReportsKeepTheirOrderAndText(t *testing.T) {
 		down := info.answer
 		info.answer = func(ctx context.Context) (*bank.ClientInfo, error) { <-ctx.Done(); return nil, ctx.Err() }
 		event()
-		want += reportAccountsSlow + "\n"
+		want += reportLate + "\n"
 		assert.Equal(t, want, log.text())
 
 		time.Sleep(clientInfoInterval)
+		synctest.Wait() // for -race: the read has ended
 		info.answer = down
 		check()
 		want += reportClientID + "\n"

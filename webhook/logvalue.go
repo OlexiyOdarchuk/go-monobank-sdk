@@ -33,3 +33,60 @@ func (d Data) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Data.LogValue] gives slog.
 func (d Data) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. The ids of the accounts are reduced to
+// their number, and a function or a deduper to whether it is set.
+func (o Options) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("keysSet", o.Keys != nil),
+		slog.Bool("onEventSet", o.OnEvent != nil),
+		slog.Int("accounts", len(o.Accounts)),
+		slog.Bool("onOtherAccountSet", o.OnOtherAccount != nil),
+		slog.Bool("onUnknownEventSet", o.OnUnknownEvent != nil),
+		slog.Bool("onUnknownTypeSet", o.OnUnknownType != nil),
+		slog.Bool("onPaymentSet", o.OnPayment != nil),
+		slog.Bool("onUnparsedSet", o.OnUnparsed != nil),
+		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Bool("relaySet", o.Relay != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
+		slog.Duration("eventTimeout", o.EventTimeout),
+		slog.Duration("maxEventAge", o.MaxEventAge),
+		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
+		slog.Bool("dedupSet", o.Dedup != nil),
+		slog.Bool("dedupContextSet", o.DedupContext != nil),
+		slog.Bool("dedupClaimSet", o.DedupClaim != nil),
+		slog.Bool("dedupTokenSet", o.DedupToken != nil),
+		slog.Bool("noDedup", o.NoDedup),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [Options.LogValue] gives slog.
+func (o Options) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the view of the handler's [Options].
+func (h *Handler) LogValue() slog.Value {
+	if h == nil {
+		return slog.GroupValue()
+	}
+
+	return h.opts.LogValue()
+}
+
+// Format prints, for every verb, the masked view that
+// [Handler.LogValue] gives slog.
+func (h *Handler) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }

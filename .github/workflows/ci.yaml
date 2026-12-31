@@ -18,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.26.x']
+        # The minimum version of go.mod and the newest one. Branch protection
+        # names these jobs, so a changed entry needs a changed rule there.
+        go: ['1.26.x', '1.27.x']
     runs-on: ubuntu-latest
     # CI tests each module in isolation, so disable workspace mode here
     # and let every go.mod stand on its own.
@@ -28,6 +30,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: test check-spec-drift.py
         run: python3 scripts/test_check_spec_drift.py
+      - name: check the endpoint table of internal/undoc
+        run: |
+          python3 scripts/test_check_undocumented.py
+          python3 scripts/check-undocumented.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
@@ -42,6 +48,19 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      - name: vet the live tests
+        # Compiles them, runs none: nothing else in pull request CI does.
+        run: go vet -tags=integration ./...
+      # An int has 32 bits there, so a constant or an amount may not fit it.
+      # The race detector has no 32-bit support, and needs cgo.
+      - name: vet and test for 32-bit
+        if: matrix.go == '1.26.x'
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test ./...
       - name: Check Agent Skill examples and SDK names
         run: python3 scripts/check-skill.py
       - name: build examples
@@ -63,7 +82,7 @@ jobs:
       # Keep the uploads last: the action writes the Codecov token to
       # $GITHUB_ENV, so every later step would inherit it.
       - if: matrix.go == '1.26.x'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./coverage.txt
           disable_search: true
@@ -71,7 +90,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
       - if: matrix.go == '1.26.x'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./otelmonobank/coverage.txt
           disable_search: true
@@ -111,7 +130,7 @@ jobs:
       # code. continue-on-error there keeps this step running.
       # The job default directory is laravelmonobank/: set the action's own
       # explicitly so the paths it sends are relative to the repository root.
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           working-directory: ${{ github.workspace }}
           files: laravelmonobank/coverage.txt
@@ -120,12 +139,20 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
-  race-stress:
-    name: race-stress (10x)
+  race-stress-part:
+    name: race-stress part ${{ matrix.part }}
     # 10× repeat of the race-detected test suite. Catches schedule-
     # dependent races (singleflight, sweeper) that pass a single -race
-    # run by chance. Only runs on one Go version to keep the job under
-    # ~2 min.
+    # run by chance. Only runs on one Go version. The packages are dealt out
+    # to five runners: on one they share its processors, and the slowest
+    # came close to the time limit. -short leaves out the tests that would
+    # give the same result ten times: they read the sources, compare a table
+    # one call after another, or have goroutines that only split the work of a
+    # pure function. Both test jobs run them, with -race too.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4] # NR % 5 below: change both
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
@@ -136,7 +163,29 @@ jobs:
           go-version: '1.26.x'
           check-latest: true
           cache: true
-      - run: go test -count=10 -race -timeout=300s ./...
+      - run: |
+          # The ten slowest come first, so that each part gets two of them: the
+          # five slowest, then the next five from the fastest to the slowest.
+          # The order is of a measurement of 2026-12-31.
+          slow=$(go list ./webhook/relay ./webhook ./business ./internal/undoc ./acquiring \
+            . ./corporate ./internal/bodyread ./internal/statement ./installment)
+          all=$(go list ./...)
+          rest=$(grep -vxF "$slow" <<<"$all")
+          part=$(awk 'NR % 5 == ${{ matrix.part }}' <<<"$slow"$'\n'"$rest")
+          test -n "$part"
+          go test -short -count=10 -race -timeout=300s $part
+
+  race-stress:
+    # Branch protection names this job. It runs also when a part failed or was
+    # cancelled: a skipped job would count as passed.
+    name: race-stress (10x)
+    needs: race-stress-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.race-stress-part.result }}
 
   vuln:
     name: govulncheck

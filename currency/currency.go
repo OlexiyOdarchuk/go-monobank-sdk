@@ -7,7 +7,8 @@ package currency
 
 import "strconv"
 
-// Code is an ISO 4217 numeric currency code.
+// Code is an ISO 4217 numeric currency code, 1 to 999. The zero value is no
+// currency.
 type Code int
 
 // Currency codes seen in Mono payloads. The list is non-exhaustive —
@@ -36,7 +37,8 @@ const (
 	KRW Code = 410 // South Korean won (0 decimals)
 )
 
-// alpha3 maps every numeric code of ISO 4217 List One to its alpha-3 name.
+// alpha3 maps every numeric code of ISO 4217 List One, and the codes
+// withdrawn since 2017, to its alpha-3 name.
 // Kept package-private; access through [Code.String]. The map is
 // effectively read-only at runtime — do not mutate.
 var alpha3 = map[Code]string{
@@ -58,7 +60,8 @@ var alpha3 = map[Code]string{
 	TND: "TND",
 	KRW: "KRW",
 
-	// The rest of List One as published on 2026-09-17:
+	// The rest of List One as published on 2026-09-17 (the three r in the
+	// addresses of these lists are SIX's own spelling):
 	// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
 	784: "AED",
 	971: "AFN",
@@ -221,10 +224,25 @@ var alpha3 = map[Code]string{
 	710: "ZAR",
 	967: "ZMW",
 	924: "ZWG",
+
+	// Withdrawn from ISO 4217 since 2017-01, but still in old statements;
+	// List One has none of their numbers. From List Three as published on
+	// 2026-01-01:
+	// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-three.xml
+	974: "BYR", // Belarusian ruble, 2017-01; now BYN
+	478: "MRO", // Mauritanian ouguiya, 2017-12; now MRU
+	678: "STD", // São Tomé and Príncipe dobra, 2017-12; now STN
+	937: "VEF", // Venezuelan bolívar, 2018-08; now VES
+	931: "CUC", // Cuban convertible peso, 2021-06
+	191: "HRK", // Croatian kuna, 2023-01; now EUR
+	694: "SLL", // Sierra Leonean leone, 2023-12; now SLE
+	932: "ZWL", // Zimbabwe dollar, 2024-09; now ZWG
+	975: "BGN", // Bulgarian lev, 2026-01; now EUR
 }
 
 // fromAlpha3 is the reverse map of [alpha3]: "UAH" → 980. It is
-// populated in init() from alpha3 to keep a single source of truth.
+// populated in init() from alpha3 to keep a single source of truth; only
+// ANG, whose number has another name now, is added there.
 // Kept package-private; access through [FromAlpha3].
 var fromAlpha3 map[string]Code
 
@@ -233,11 +251,17 @@ func init() {
 	for code, name := range alpha3 {
 		fromAlpha3[name] = code
 	}
+	// Withdrawn in 2025-03 (List Three). XCG replaced ANG at par and has its
+	// number, so 532 prints as XCG.
+	fromAlpha3["ANG"] = 532
 }
 
 // FromAlpha3 returns the numeric code for an alpha-3 name (for
-// example "UAH" → 980). ok=false when the name is not in ISO 4217
-// List One, which leaves out withdrawn currencies (HRK, for example).
+// example "UAH" → 980). It knows the names of ISO 4217 List One and those
+// withdrawn since 2017, which old statements still have: BYR, MRO, STD,
+// VEF, CUC, HRK, SLL, ZWL and BGN. ANG, withdrawn too, gives 532, the number
+// it left to its successor XCG at par, so the code prints as "XCG". ok=false
+// for any other name.
 //
 // Used by APIs that ship the currency as a string (for example
 // corp-api /ext/v1/statement: `"currencyCode": "UAH"`).
@@ -253,10 +277,11 @@ func FromAlpha3(s string) (Code, bool) {
 // observed "UAH" in the wild while the published spec documents "980".
 // Parse copes with both so callers get a typed [Code] regardless.
 //
-// ok=false when the string is neither a known alpha-3 name nor a
-// syntactically valid numeric code. A numeric code that is
-// syntactically valid but unknown to the SDK still returns ok=true —
-// the [Code] round-trips even if the SDK carries no alpha-3 for it.
+// ok=false when the string is neither a known alpha-3 name nor a number
+// from 1 to 999: a code of ISO 4217 has three digits, and "000" is none. A
+// number in that range that the SDK does not know still returns ok=true —
+// the [Code] round-trips even if the SDK carries no alpha-3 for it. The
+// rest of the SDK follows the same rule for the codes it reads and sends.
 func Parse(s string) (Code, bool) {
 	if c, ok := fromAlpha3[s]; ok {
 		return c, true
@@ -266,11 +291,14 @@ func Parse(s string) (Code, bool) {
 	if !isDigits(s) {
 		return 0, false
 	}
-	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= maxCode {
 		return Code(n), true
 	}
 	return 0, false
 }
+
+// maxCode is the largest number of three digits.
+const maxCode = 999
 
 func isDigits(s string) bool {
 	for _, r := range s {
@@ -286,7 +314,7 @@ func isDigits(s string) bool {
 // fallback for unknown currencies. That makes the type fmt-printable
 // directly:
 //
-//	fmt.Println(currency.Code(t.CurrencyCode)) // "UAH" or "7777"
+//	fmt.Println(currency.Code(t.CurrencyCode)) // "UAH" or "7"
 func (c Code) String() string {
 	if s, ok := alpha3[c]; ok {
 		return s
@@ -294,7 +322,7 @@ func (c Code) String() string {
 	return strconv.Itoa(int(c))
 }
 
-// decimals lists every ISO 4217 currency whose minor unit is not 2
+// decimals lists every currency of the alpha3 table whose minor unit is not 2
 // decimal places, from List One as published on 2026-09-17:
 // https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
 // Kept package-private; access through [Code.Decimals].
@@ -317,6 +345,7 @@ var decimals = map[Code]int{
 	950: 0, // XAF CFA franc BEAC
 	952: 0, // XOF CFA franc BCEAO
 	953: 0, // XPF CFP franc
+	974: 0, // BYR Belarusian ruble, withdrawn
 	// 3 decimals.
 	BHD: 3,
 	368: 3, // IQD Iraqi dinar

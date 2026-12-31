@@ -2,8 +2,9 @@ package installment
 
 import (
 	"context"
-	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // DailyReport returns the merchant's daily report of operations
@@ -11,33 +12,45 @@ import (
 // format. A response of up to 32 MiB is read; a longer one is
 // [ErrResponseTooLarge].
 //
+// The date is checked before sending, in this order: empty or only
+// whitespace is [ErrEmptyDate]; one that is not a real date in that form,
+// for example 2024-1-15, 2024-02-30 or a date with a time or with spaces
+// around it, is [ErrInvalidDate]. Whether there is a report for the date, a
+// future one included, is left to the bank.
+//
 // A day without operations is expected as "orders":[] and is an empty
-// list; the SDK has not seen the bank's answer for such a day. A response without the
-// list, or with an operation that has no order_id, is
-// [ErrIncompleteResponse], and no operations are returned: a report cut
-// short would not add up. The error names the operation by its position,
-// counting from 1. Any other field of an operation may be missing and is
-// then zero.
+// list; the SDK has not seen the bank's answer for such a day. A response
+// without the list is [ErrIncompleteResponse].
+//
+// An operation that is not an object, has no order_id, or whose total_sum,
+// transferred_sum or commission is missing or cannot be read is left out: it is
+// never one of 0.00. The error has a [monobank.RowError] for it, which is an
+// ErrIncompleteResponse too and names it by its position, counting from 1, and
+// comes beside the other operations, so the sums of the result are then not those
+// of the day.
+// Any other field may be missing or have an odd type and is then zero or
+// empty. A commission_percent or pay_parts that is a string holding a number
+// is read as that number; decoding a [ReportOrder] yourself does not do that.
 //
 // POST /api/store/report  (200 → DailyReportResponse)
 func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, error) {
-	// monobank:endpoint POST /api/store/report
-	if date == "" {
-		return nil, ErrEmptyDate
+	if err := checkReportDate(date); err != nil {
+		return nil, err
 	}
-	var out DailyReportResponse
+	var out reportWire
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSONLimit(ctx, "/api/store/report",
-		DailyReportRequest{Date: date}, &out, http.StatusOK, maxDailyReportResponseBytes); err != nil {
+		DailyReportRequest{Date: date}, &out, maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Orders == nil {
-		return nil, fmt.Errorf("%w: no orders", ErrIncompleteResponse)
+		return nil, incomplete(seen, "orders", "no orders")
 	}
-	for i := range out.Orders {
-		if out.Orders[i].OrderID == "" {
-			return nil, fmt.Errorf("%w: operation %d: no order_id", ErrIncompleteResponse, i+1)
-		}
+	orders, lost := out.read()
+	if err := lost.err(); err != nil {
+		return orders, seen.Rows(err)
 	}
 
-	return out.Orders, nil
+	return orders, nil
 }

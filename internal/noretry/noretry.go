@@ -4,9 +4,12 @@
 // The root client decides retries by method: GET and DELETE are
 // repeated after a 5xx, POST and PATCH only with an Idempotency-Key or
 // WithUnsafeRetries. Some endpoints are not safe to repeat even though
-// their method is, for example a GET that makes the bank send an email.
+// their method is, for example a GET that makes the bank send an email,
+// and a call that moves money must not be repeated on any setting.
 // The package that owns such an endpoint marks the request's context,
-// and Client.Do sends a marked request once. The key is unexported and
+// and Client.Do sends a marked request once. An attempt that got no
+// connection sent nothing, so another one may follow it (see package
+// notsent). A request hook gets a context without the mark. The key is unexported and
 // the package is internal, so only the SDK can set the mark: it is not
 // part of the public API, and a caller cannot turn retries back on for
 // a marked endpoint.
@@ -14,8 +17,9 @@
 // The root client's loop is not the only one that repeats a request:
 // net/http's transport sends a GET again by itself after a reused
 // connection breaks. [DisableReplay] closes that one, and [Guard] does
-// the same for a body-less POST or PATCH without changing how it looks
-// on the wire.
+// the same without changing how the request looks on the wire. In the root
+// client a write is repeated only by the SDK's own retries, and every
+// attempt is counted.
 package noretry
 
 import (
@@ -31,21 +35,35 @@ type key struct{}
 // Mark only the request's context: a context derived from the result
 // carries the mark too, so passing it on to another call would stop
 // that call's retries as well.
+//
+// A nil ctx stays nil, for net/http to refuse with its error.
 func With(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+
 	return context.WithValue(ctx, key{}, true)
+}
+
+// Without returns a copy of ctx without the mark, for code of the caller's
+// that may use it for a call of its own.
+func Without(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, false)
 }
 
 // Is reports whether ctx carries the mark set by [With].
 func Is(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
 	marked, _ := ctx.Value(key{}).(bool)
 
 	return marked
 }
 
 // DisableReplay makes net/http's transport put req on the wire at most
-// once. Call it just before the request is sent, on a marked request or
-// on a POST or PATCH with a body that the retry rules do not allow to
-// repeat; [Guard] is for one without a body and without a key.
+// once. Call it just before the request is sent. [Guard] is for a request
+// that must look the same on the wire.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -80,11 +98,10 @@ func Is(ctx context.Context) bool {
 // Content-Length: 0, on HTTP/2 without content-length: 0 and with the
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
-// HTTP/2 transport repeats. The client uses [Guard] for one
-// without an idempotency key, marked or not, so only a marked one with a
-// key is sealed.
+// HTTP/2 transport repeats. The client seals only a marked one with a
+// key and uses [Guard] for the others.
 //
-// Other body-less methods are left alone: the SDK sends no body-less
+// Other body-less methods are left alone: the SDK marks no body-less
 // PUT, and TRACE must not carry a body at all. The mark alone does not
 // cover them.
 //

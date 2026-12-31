@@ -3,10 +3,13 @@ package openbanking
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // paymentsPath is the payment-initiation collection; the payment
@@ -45,11 +48,17 @@ type PaymentLinks struct {
 }
 
 // CreatePaymentResponse is the body of a successful
-// [Client.CreatePayment].
+// [Client.CreatePayment]. The bank assigns PaymentID. Calls using it in
+// a path send the ID as given after the [ErrEmptyID] checks and leave the
+// max70Text limit of 70 characters to the bank.
 type CreatePaymentResponse struct {
 	TransactionStatus TransactionStatus `json:"transactionStatus"`
 	PaymentID         string            `json:"paymentId"`
 	Links             PaymentLinks      `json:"_links,omitzero"`
+	// SCAApproach is the approach the bank chose, from the
+	// ASPSP-SCA-Approach header; empty when there is none. It is not part of
+	// the body, so it is not in the JSON either.
+	SCAApproach SCAApproach `json:"-"`
 }
 
 // PaymentStatusResponse is the status-only projection of a payment.
@@ -83,7 +92,7 @@ type AuthorisationStatusResponse struct {
 // does not list with [ErrInvalidRequest]. suffix is appended verbatim
 // ("", "/status", "/authorisations", …).
 func paymentPath(product PaymentProduct, paymentID, suffix string) (string, error) {
-	if badPathSegment(string(product)) || badPathSegment(paymentID) {
+	if badPathSegment(string(product)) || badID(paymentID) {
 		return "", ErrEmptyID
 	}
 	if err := checkPaymentProduct(product); err != nil {
@@ -97,6 +106,14 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // CreatePayment initiates a single credit transfer. The payment is
 // only registered here — no money moves until the PSU authorises it
 // through [Client.StartPaymentAuthorisation].
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could register a second payment. After a timeout or a 5xx the
+// payment may be registered.
+//
+// After a 201 whose answer cannot be used or has an errCode, an errorCode or an
+// errorDescription the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then.
 //
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
@@ -130,7 +147,6 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 func (c *Client) CreatePayment(
 	ctx context.Context, product PaymentProduct, in *CreatePaymentRequest, opts InitiationOptions,
 ) (*CreatePaymentResponse, error) {
-	// monobank:endpoint POST /v2/payments/{paymentProduct}
 	if badPathSegment(string(product)) {
 		return nil, ErrEmptyID
 	}
@@ -150,29 +166,26 @@ func (c *Client) CreatePayment(
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "openbanking", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	uri := paymentsPath + "/" + url.PathEscape(string(product))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	opts.PSU.apply(req.Header)
 	setIfNotEmpty(req.Header, HeaderTPPRedirectURI, opts.TPPRedirectURI)
 
-	var out CreatePaymentResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
+	out, err := create[createPaymentWire](c, req, "CreatePayment", "paymentId", "transactionStatus")
 
-	return &out, nil
+	return out.response(), err
 }
 
 // Payment reads back a payment: its status, amount and both parties.
+// See [CreatePaymentResponse] for the length of paymentID.
 func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID string) (*Payment, error) {
-	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {
 		return nil, err
@@ -182,12 +195,7 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out Payment
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[Payment](c, req, "transactionStatus", "paymentId")
 }
 
 // PaymentStatus reads only the transaction status. Use it for
@@ -198,7 +206,6 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 func (c *Client) PaymentStatus(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) (*PaymentStatusResponse, error) {
-	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/status
 	uri, err := paymentPath(product, paymentID, "/status")
 	if err != nil {
 		return nil, err
@@ -208,12 +215,7 @@ func (c *Client) PaymentStatus(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out PaymentStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[PaymentStatusResponse](c, req, "transactionStatus")
 }
 
 // CancelPayment cancels a payment; [StatusCancelled] is the state
@@ -221,19 +223,20 @@ func (c *Client) PaymentStatus(
 // body. The spec states no precondition, so which payments are still
 // cancellable is up to the bank — check the status afterwards.
 //
-// By default a 5xx is retried ([monobank.WithRetry]), so the first
-// attempt may cancel the payment while a gateway answers 502, and the
-// repeated attempt then gets a 4xx for a payment that is no longer
-// cancellable. So when a repeated attempt ends in a 4xx,
-// CancelPayment reads [Client.PaymentStatus]: [StatusCancelled] is
-// success, any other status returns the bank's 4xx, and a failed read
-// returns an error wrapping [ErrOutcomeUnknown], the 4xx
-// [monobank.APIError] and the read's error. A 4xx on the first
-// attempt is returned as it is. After any other error, a timeout or a
-// 5xx included, the payment may or may not have been cancelled: read
-// its status before acting.
+// By default the request is repeated after a 5xx but 501 and 505, and after
+// an attempt that got no answer ([monobank.WithRetry]). The first attempt may cancel the
+// payment all the same, and the repeated one then gets a 4xx for a payment
+// that is no longer cancellable. So when a repeated attempt ends in a 4xx,
+// CancelPayment reads [Client.PaymentStatus]: [StatusCancelled] is success,
+// any other status returns the bank's 4xx, and a failed read returns an
+// error wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError] and the
+// read's error. An id set with [ContextWithRequestID] goes with the DELETE;
+// the read has its own. A 404 of that read, after a 404 with an empty body
+// or a JSON object too, is success. A 4xx is returned as it is on the first
+// attempt and after attempts refused with 429. After any other error, a
+// timeout or a 5xx included, the payment may or may not have been
+// cancelled: read its status before acting.
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {
-	// monobank:endpoint DELETE /v2/payments/{paymentProduct}/{paymentId}
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {
 		return err
@@ -243,22 +246,26 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	repeated, err := c.sendCounted(req, http.StatusNoContent)
-	if !repeated || !isClientError(err) {
-		return err
-	}
-	st, stErr := c.PaymentStatus(ctx, product, paymentID)
-	if stErr != nil {
-		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
-	}
-	if st.TransactionStatus == StatusCancelled {
-		return nil
-	}
+	return c.remove(req, func(ctx context.Context) (bool, error) {
+		st, err := c.PaymentStatus(ctx, product, paymentID)
+		if err != nil {
+			return false, err
+		}
 
-	return err
+		return st.TransactionStatus == StatusCancelled, nil
+	})
 }
 
 // StartPaymentAuthorisation opens the SCA process for a payment.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could start a second process. After a timeout or a 5xx
+// [Client.PaymentAuthorisations] lists the processes that were started.
+//
+// After a 201 whose answer cannot be used or has an errCode, an errorCode or an
+// errorDescription the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then. A
+// scaRedirect link without an address is such an answer.
 //
 // Under [SCARedirect] the response carries Links.SCARedirect — send
 // the PSU there. Under [SCADecoupled] it does not: the PSU confirms
@@ -271,7 +278,6 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 func (c *Client) StartPaymentAuthorisation(
 	ctx context.Context, product PaymentProduct, paymentID string, opts AuthorisationOptions,
 ) (*StartAuthorisationResponse, error) {
-	// monobank:endpoint POST /v2/payments/{paymentProduct}/{paymentId}/authorisations
 	uri, err := paymentPath(product, paymentID, "/authorisations")
 	if err != nil {
 		return nil, err
@@ -279,18 +285,15 @@ func (c *Client) StartPaymentAuthorisation(
 	if err := checkSCAPreference(opts.SCAApproachPreference); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	setIfNotEmpty(req.Header, HeaderTPPSCAApproachPreference, string(opts.SCAApproachPreference))
 
-	var out StartAuthorisationResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
+	out, err := create[startAuthorisationWire](c, req, "StartPaymentAuthorisation", "authorisationId", "scaStatus")
 
-	return &out, nil
+	return out.response(), err
 }
 
 // PaymentAuthorisations lists the ids of the authorisation processes
@@ -299,7 +302,6 @@ func (c *Client) StartPaymentAuthorisation(
 func (c *Client) PaymentAuthorisations(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) ([]string, error) {
-	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations
 	uri, err := paymentPath(product, paymentID, "/authorisations")
 	if err != nil {
 		return nil, err
@@ -309,9 +311,13 @@ func (c *Client) PaymentAuthorisations(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out PaymentAuthorisationsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := read[PaymentAuthorisationsResponse](c, req, "authorisationIds")
+	if err != nil {
 		return nil, err
+	}
+
+	if slices.ContainsFunc(out.AuthorisationIDs, isBlank) {
+		return nil, noField("authorisationIds")
 	}
 
 	return out.AuthorisationIDs, nil
@@ -326,8 +332,7 @@ func (c *Client) PaymentAuthorisations(
 func (c *Client) PaymentAuthorisationStatus(
 	ctx context.Context, product PaymentProduct, paymentID, authorisationID string,
 ) (*AuthorisationStatusResponse, error) {
-	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations/{authorisationId}
-	if badPathSegment(authorisationID) {
+	if badID(authorisationID) {
 		return nil, ErrEmptyID
 	}
 	uri, err := paymentPath(product, paymentID, "/authorisations/"+url.PathEscape(authorisationID))
@@ -339,10 +344,5 @@ func (c *Client) PaymentAuthorisationStatus(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out AuthorisationStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[AuthorisationStatusResponse](c, req, "scaStatus")
 }

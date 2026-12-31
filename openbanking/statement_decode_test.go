@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // The bookingStatus parameter of the published spec takes "booked", "pending"
@@ -19,12 +21,12 @@ import (
 // statementPage gets a page whose "transactions" value is report.
 func statementPage(t *testing.T, status BookingStatus, report string) (*TransactionsResponse, error) {
 	t.Helper()
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK,
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK,
 		`{"account":{"iban":"UA41","currency":"UAH"},"transactions":`+report+`}`))
 	page, err := cli.Transactions(t.Context(), "acc", TransactionsOptions{
 		AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: status,
 	})
-	assert.Equal(t, []string{string(status)}, got.Query["bookingStatus"], "the filter is sent as asked")
+	assert.Equal(t, []string{string(status)}, last().Query["bookingStatus"], "the filter is sent as asked")
 
 	return page, err
 }
@@ -88,7 +90,8 @@ func TestAccountReport_logHasTheCountOfPendingRows(t *testing.T) {
 		Booked:  TransactionList{{TransactionID: "b1"}},
 		Pending: TransactionList{{TransactionID: "p1", Creditor: &Party{Name: "SECRETNAME"}}, {TransactionID: "p2"}},
 	}
-	for _, v := range []any{report, TransactionsResponse{Transactions: &report}} {
+	wire := reportWire{Booked: rowerr.List[Transaction]{Rows: report.Booked}, Pending: rowerr.List[Transaction]{Rows: report.Pending}}
+	for _, v := range []any{report, TransactionsResponse{Transactions: &report}, wire, statementWire{Transactions: &wire}} {
 		out := fmt.Sprintf("%+v", v)
 		assert.Contains(t, out, "booked:1")
 		assert.Contains(t, out, "pending:2")
@@ -150,18 +153,6 @@ func TestTransactions_badCardTimeKeepsThePage(t *testing.T) {
 			want := time.Date(2024, 1, 2, 13, 4, 5, 123456789, time.UTC)
 			assert.True(t, want.Equal(good.CardTransaction.TransactionDateTime))
 		})
-	}
-}
-
-// Only the dates are read this way: a field of another type elsewhere still
-// refuses the page.
-func TestTransactions_otherFieldsStayStrict(t *testing.T) {
-	for _, row := range []string{
-		`{"transactionId":5}`, `{"transactionAmount":"1"}`, `{"cardTransaction":{"tradeName":5}}`,
-		`{"bookingDate":"bad","transactionId":5}`,
-	} {
-		_, err := statementPage(t, BookingBooked, `{"booked":[`+row+`]}`)
-		assert.Error(t, err, row)
 	}
 }
 

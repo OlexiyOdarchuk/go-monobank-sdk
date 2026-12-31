@@ -7,17 +7,21 @@
 // bank's webhook, cannot tell from the error alone: a context that ended
 // in the client's rate limiter and one that ended while the answer was
 // awaited give the same error. The client knows which it was. It says so
-// through the request's context, as package noretry does, and not by
-// wrapping the error: callers may compare that with ==.
+// through the request's context, as package noretry does. A caller of the SDK
+// has the simpler [IsNotSent], for which [Call] marks the error: it knows of
+// one call and gives no reason.
 //
 // A report belongs to the error it was made with. The tracked call may
 // return another one, from a request that a client of the user's made by
 // itself, and the report says nothing about that.
 //
-// No report counts once the transport was called, not even for a failed DNS
-// lookup or a refused connection: that costs the caller one more call, a
-// wrong "not sent" gives it a wrong answer. monobank-rs draws the line in
-// the same place.
+// No report of a [Tracker] counts once the transport was called, not even for
+// a failed DNS lookup or a refused connection: that costs the caller one more
+// call, a wrong "not sent" gives it a wrong answer. monobank-rs draws the line
+// in the same place.
+//
+// The counterpart, [IsOpen], tells the errors of a call that may have been done:
+// see [Openf]. It is here so that the two cannot both be true.
 //
 // The tracker also keeps what a 4xx cannot say of the attempts before it:
 // a call that is retried may take effect on one attempt and be refused on
@@ -41,7 +45,10 @@ type key struct{}
 type Tracker struct {
 	reached   atomic.Bool
 	unsettled atomic.Bool
-	last      atomic.Pointer[report] // nil until something is reported
+	// pending is what [Attempted] said of the last attempt, earlier whether it
+	// was true of one before.
+	pending, earlier, cut atomic.Bool
+	last                  atomic.Pointer[report] // nil until something is reported
 }
 
 // report is one call that ended with err.
@@ -57,6 +64,15 @@ func Track(ctx context.Context) (context.Context, *Tracker) {
 
 	return context.WithValue(ctx, key{}, t), t
 }
+
+// Untrack returns a copy of ctx without the tracker, for code of the caller's
+// that may use it for a call of its own.
+func Untrack(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, (*Tracker)(nil))
+}
+
+// Tracked reports whether ctx has a tracker.
+func Tracked(ctx context.Context) bool { return from(ctx) != nil }
 
 // from returns the tracker of ctx, nil if there is none. A nil ctx is
 // allowed, because the checks that report come before anything uses it.
@@ -98,8 +114,9 @@ func Refusal(status int) bool {
 		status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
-// Unsettled says that an attempt to change something ended without a
-// [Refusal], so it may have taken effect. A later refusal does not undo it.
+// Unsettled says that an attempt to change something had a connection and
+// ended without a [Refusal], so it may have taken effect. A later refusal does
+// not undo it.
 func Unsettled(ctx context.Context) {
 	if t := from(ctx); t != nil {
 		t.unsettled.Store(true)
@@ -109,6 +126,34 @@ func Unsettled(ctx context.Context) {
 // Unsettled reports whether any attempt of the tracked call may have taken
 // effect. false says nothing of attempts that nobody told the tracker of.
 func (t *Tracker) Unsettled() bool { return t.unsettled.Load() }
+
+// Attempted says how an attempt to change something ended: whether it may
+// have been carried out. That is so after an answer that was lost or broke
+// off, a 408, a 5xx and a success; not after another 4xx, 429 included, nor
+// without a connection.
+func Attempted(ctx context.Context, mayBeDone bool) {
+	if t := from(ctx); t != nil {
+		t.cut.Store(false)
+		if t.pending.Swap(mayBeDone) {
+			t.earlier.Store(true)
+		}
+	}
+}
+
+// EarlierMayBeDone reports whether an attempt before the last one may have
+// been carried out.
+func (t *Tracker) EarlierMayBeDone() bool { return t.earlier.Load() }
+
+// CutErrorBody says that the body of the last answer, an error, did not
+// arrive whole.
+func CutErrorBody(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.cut.Store(true)
+	}
+}
+
+// ErrorBodyCut reports what [CutErrorBody] said of the last attempt.
+func (t *Tracker) ErrorBodyCut() bool { return t.cut.Load() }
 
 // NotSent reports whether err, which the tracked call returned, is or wraps
 // the error reported last, and the transport was never reached; why is the

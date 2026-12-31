@@ -2,12 +2,17 @@ package installment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // maxPhoneDigits is the most digits an international number has after the
@@ -93,28 +98,24 @@ func checkProducts(products []Product) error {
 // isUUID reports whether s is 8-4-4-4-12 hexadecimal digits, in either
 // case, and not the nil UUID. Other spellings of a UUID (braces, a
 // urn:uuid: prefix, no hyphens) are not what format uuid means.
-func isUUID(s string) bool {
-	if len(s) != len(nilUUID) || s == nilUUID {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-				return false
-			}
-		}
+func isUUID(s string) bool { return s != nilUUID && sameid.IsUUID(s) }
+
+var errInsecureResultCallback = fmt.Errorf(
+	"%w: it must be https for non-loopback hosts (WithInsecureResultCallback allows http)", ErrInvalidResultCallback)
+
+// checkResultCallback refuses an address that cannot get a callback, and one
+// with http on a host that is not loopback unless allowHTTP is set. That check
+// is the last one of webhookurl.Check, so allowHTTP hides no other fault.
+func checkResultCallback(address string, allowHTTP bool) error {
+	err := webhookurl.Check(address, ErrInvalidResultCallback, errInsecureResultCallback)
+	if allowHTTP && errors.Is(err, errInsecureResultCallback) {
+		return nil
 	}
 
-	return true
+	return err
 }
 
-func checkQRCart(in *CreateQRCartRequest) error {
+func (c *Client) checkQRCart(in *CreateQRCartRequest) error {
 	switch {
 	case in == nil:
 		return ErrNilRequest
@@ -126,6 +127,9 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
 	}
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil {
+		return err
+	}
 
 	return checkProducts(in.Products)
 }
@@ -134,7 +138,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 // SDK's own rules for values that cannot be right, in the order of its
 // fields. The godoc of [Client.CreateOrder] promises that
 // order.
-func checkOrder(in *CreateOrderRequest) error {
+func (c *Client) checkOrder(in *CreateOrderRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -155,6 +159,9 @@ func checkOrder(in *CreateOrderRequest) error {
 		return err
 	}
 	if err := checkProducts(in.Products); err != nil {
+		return err
+	}
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil { // an empty one is not sent
 		return err
 	}
 	if err := checkAdditionalParams(in.AdditionalParams); err != nil {
@@ -188,6 +195,18 @@ func checkReturn(in *ReturnRequest) error {
 	return nil
 }
 
+// checkReportDate drops the error of time.Parse, which quotes the value.
+func checkReportDate(date string) error {
+	if isBlank(date) {
+		return ErrEmptyDate
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return ErrInvalidDate
+	}
+
+	return nil
+}
+
 // checkLetter holds the limits of the three guarantee letter calls in the
 // order that the godoc of [Client.GuaranteeLetterPDF] promises, the one of
 // monobank-rs.
@@ -201,7 +220,18 @@ func checkLetter(in *OrderDataRequest) error {
 	case in.Invoice != nil && in.Invoice.Number != "" && isBlank(in.Invoice.Number):
 		return fmt.Errorf("%w: invoice.number is only whitespace", ErrInvalidInvoice)
 	}
+	if in.Invoice != nil && in.Invoice.Date != "" {
+		return checkInvoiceDate(in.Invoice.Date)
+	}
 
+	return nil
+}
+
+func checkInvoiceDate(date string) error {
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		// A parse error would quote the invoice date.
+		return fmt.Errorf("%w: invoice.date must be a date in the form YYYY-MM-DD", ErrInvalidInvoice)
+	}
 	return nil
 }
 
@@ -209,9 +239,8 @@ func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
 	}
-	// The error of time.Parse quotes the value, so it is not wrapped.
-	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
-		return fmt.Errorf("%w: invoice.date must be a date in the form YYYY-MM-DD", ErrInvalidInvoice)
+	if err := checkInvoiceDate(in.Date); err != nil {
+		return err
 	}
 	if in.Source != SourceInternet && in.Source != SourceStore {
 		return fmt.Errorf("%w: invoice.source must be %s or %s", ErrInvalidInvoice, SourceInternet, SourceStore)
@@ -282,31 +311,33 @@ func onlyDigits(s string) bool {
 // ValidateClientLegacy is the deprecated client validation. It
 // returns the full information (full name, INN) when the client is
 // found. A response without found is [ErrIncompleteResponse], not a
-// client who was not found.
+// client who was not found. A Client that is not an object is nil, and a field
+// of it that is not text is empty.
 //
 // POST /api/client/validate  (200 → ValidateClientResponse)
 //
 // Deprecated: use [Client.ValidateClient] (v2) for every new
 // integration.
 func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*ValidateClientResponse, error) {
-	// monobank:endpoint POST /api/client/validate
 	if err := validatePhone(phone); err != nil {
 		return nil, err
 	}
 	// A pointer tells a found that was not sent from false.
 	var out struct {
-		Found  *bool       `json:"found"`
-		Client *ClientInfo `json:"client"`
+		Found  *bool             `json:"found"`
+		Client soft[*clientWire] `json:"client"`
 	}
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, "/api/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Found == nil {
-		return nil, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+		return nil, incomplete(seen, "found", "no found")
 	}
 
-	return &ValidateClientResponse{Found: *out.Found, Client: out.Client}, nil
+	return &ValidateClientResponse{Found: *out.Found, Client: out.Client.v.info()}, nil
 }
 
 // ValidateClient checks whether the phone belongs to a monobank
@@ -318,19 +349,20 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 //
 // POST /api/v2/client/validate  (200 → ValidateClientSimpleResponse)
 func (c *Client) ValidateClient(ctx context.Context, phone string) (bool, error) {
-	// monobank:endpoint POST /api/v2/client/validate
 	if err := validatePhone(phone); err != nil {
 		return false, err
 	}
 	var out struct {
 		Found *bool `json:"found"`
 	}
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, "/api/v2/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return false, err
 	}
 	if out.Found == nil {
-		return false, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+		return false, incomplete(seen, "found", "no found")
 	}
 
 	return *out.Found, nil

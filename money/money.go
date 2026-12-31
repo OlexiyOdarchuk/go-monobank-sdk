@@ -147,7 +147,9 @@ func UAH(major float64) Money {
 // "0.10" do not pick up the float64 representation error of the
 // literal 0.10. The number of fractional digits accepted is capped
 // by the currency's decimals; extra digits are an error rather than
-// being silently truncated, so a typo cannot quietly drop kopecks.
+// being silently truncated, so a typo cannot quietly drop kopecks. Extra
+// zeros at the end lose nothing and are accepted: "1.500" UAH is 1.50,
+// since the dot is always the decimal point.
 // An amount whose minor units do not fit in int64 is [ErrOverflow].
 //
 //	m, err := money.ParseMajor("149.99", currency.UAH) // {14999, 980}
@@ -174,6 +176,9 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 
 	decimals := code.Decimals()
 	if len(fracPart) > decimals {
+		fracPart = strings.TrimRight(fracPart, "0") // the padding below restores those that count
+	}
+	if len(fracPart) > decimals {
 		return Money{}, fmt.Errorf("money: %q has more than %d fractional digits for %s", input, decimals, code)
 	}
 
@@ -188,6 +193,9 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 	// range-checks the digits, the shift, the fraction and the sign at
 	// once, math.MinInt64 included.
 	digits := intPart + fracPart + strings.Repeat("0", decimals-len(fracPart))
+	if digits == "" {
+		digits = "0" // ".0" in a currency without decimals
+	}
 	if neg {
 		digits = "-" + digits
 	}
@@ -292,6 +300,10 @@ func (m Money) Mul(n int64) (Money, error) {
 // arithmetic, such as 1/rate: while the amount is at most 2^53 and the
 // result is below 2^52 it is applied in float64, so 4221 × (1/42) is
 // 100.5 and gives 101. Larger amounts and results are computed exactly.
+//
+// Such a factor stands for a number that float64 does not hold exactly, so a
+// product that is a half in the exact arithmetic may be rounded either way. To
+// convert by a rate of the bank use bank.Rates.Convert, which is exact.
 //
 // There is no error result: a result that does not fit in int64
 // (including an infinite factor) saturates at math.MaxInt64 or

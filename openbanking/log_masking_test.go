@@ -24,11 +24,11 @@ func TestMaskedView(t *testing.T) {
 		{V: openbanking.CreateConsentResponse{
 			ConsentID: "consent-1", ConsentStatus: openbanking.ConsentReceived,
 			Links: openbanking.ConsentLinks{StartAuthorisation: link("start")},
-		}, Want: "{consentId:consent-1 consentStatus:received startAuthorisationSet:true}"},
+		}, Want: "{consentId:***nt-1 consentStatus:received startAuthorisationSet:true locationSet:false}"},
 		{V: openbanking.CreatePaymentResponse{
 			TransactionStatus: openbanking.StatusReceived, PaymentID: "payment-1",
 			Links: openbanking.PaymentLinks{StartAuthorisation: link("start")},
-		}, Want: "{transactionStatus:RCVD paymentId:payment-1 startAuthorisationSet:true}"},
+		}, Want: "{transactionStatus:RCVD paymentId:payment-1 startAuthorisationSet:true scaApproach:}"},
 		{V: openbanking.CardTransactionDetails{
 			TransactionDateTime: time.Date(2026, 12, 24, 10, 30, 0, 0, time.UTC), TradeName: "MARKtrade",
 			MerchantCategoryCode: "5411",
@@ -40,8 +40,8 @@ func TestMaskedView(t *testing.T) {
 		// Masked before #464.
 		{V: openbanking.Party{Name: "ТMARKparty"}, Want: "{name:Т***}"},
 		{V: openbanking.StartAuthorisationResponse{
-			AuthorisationID: "auth-1", SCAStatus: openbanking.SCAStarted,
+			AuthorisationID: "MARKauth", SCAStatus: openbanking.SCAStarted,
 			Links: openbanking.AuthorisationLinks{SCARedirect: link("redirect")},
-		}, Want: "{authorisationId:auth-1 scaStatus:started scaRedirectSet:true scaStatusLinkSet:false}"},
+		}, Want: "{authorisationIdSet:true scaStatus:started scaRedirectSet:true scaStatusLinkSet:false scaApproach: locationSet:false}"},
 	})
 }

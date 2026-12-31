@@ -8,16 +8,20 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrInsecureCallback is returned by [Client.Auth] when the
@@ -30,13 +34,16 @@ import (
 var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for non-loopback hosts")
 
 // ErrInvalidCallback is returned by [Client.Auth] when a non-empty
-// callbackURL fails to parse or is not an absolute http(s) URL with a
-// host. An empty callbackURL is valid: it means "no callback, I will
-// poll".
-var ErrInvalidCallback = errors.New("corporate: X-Callback is unparseable")
+// callbackURL fails to parse, is not an absolute http(s) URL with a
+// host, or contains whitespace, userinfo, a fragment, characters outside
+// ASCII or a port that cannot be, or may be read as another address (see
+// [Client.SetWebHook]). The error text does not contain the address. An
+// empty callbackURL is valid: it means "no callback, I will poll".
+var ErrInvalidCallback = errors.New("corporate: invalid X-Callback")
 
 // ErrInvalidPermissions is returned by [Client.Auth] and
-// [Client.AuthWithOptions] for an empty permission, and for a permission
+// [Client.AuthWithOptions] for an empty permission, for one with anything
+// but ASCII letters, and for a permission
 // set the bank is documented to refuse with 400: "i" together with other
 // letters, "j" without [AuthOptions.SendIDs] (Auth sends none), or
 // SendIDs with permissions that do not include "j".
@@ -68,9 +75,11 @@ func (t TokenRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.
 
 const urlPathAuth = "/personal/auth/request"
 
-// AllowInsecureCallback toggles the opt-out for the X-Callback
-// scheme guard in [Client.Auth]. Call it once during setup if you
-// really need an http callback (debugging via a recorded proxy).
+// AllowInsecureCallback lets an http callback address on a non-loopback host
+// through: X-Callback of [Client.Auth] and
+// [SignatureCreateRequest.CallbackURL] of [Client.SignatureCreate]. It is for
+// tests and debugging only, for example through a recorded proxy; the other
+// checks of the address stay. Call it once during setup.
 //
 //	cli.AllowInsecureCallback(true)
 //	tok, err := cli.Auth(ctx, "http://debug.internal/cb", auth.PermSt)
@@ -105,9 +114,18 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // be captured and replayed against the bank to mimic your service.
 // Override deliberately via [Client.AllowInsecureCallback] for
 // debugging through a recorded proxy.
+//
+// The request is sent once, also with monobank.WithUnsafeRetries: a repeat
+// would make a second access request. An answer that cannot be read, or has
+// no tokenRequestId or acceptUrl, is an error that says that the
+// request may have been created; it is of no use without them, so create a
+// new one. The bank deletes an unapproved request after 24 hours.
+//
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the tokenRequestId too, the result comes
+// with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
-	// monobank:endpoint POST /personal/auth/request
 	return c.AuthWithOptions(ctx, callbackURL, AuthOptions{}, permissions...)
 }
 
@@ -120,8 +138,8 @@ type AuthOptions struct {
 	// "jar/XXXXXXXXXX"; the client has to give it to you. The spec
 	// makes sendIds required for permission "j" and allowed only with
 	// it; the jars must belong to one client. A value given twice is
-	// sent once. The SDK does not check the format: the bank answers a
-	// malformed or unknown sendId with 400.
+	// sent once. One that is not of that form is [ErrInvalidSendID]; the
+	// bank answers an unknown one with 400.
 	SendIDs []string
 
 	// DisableDeeplink sends X-Use-Deeplink: false so the client is
@@ -152,28 +170,34 @@ type authBody struct {
 // permissions, given explicitly, do not include "j". With no
 // permissions the bank requests all of the company's, so SendIDs is
 // sent as is and the bank decides.
+//
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the tokenRequestId too, the result comes
+// with the error: something may have been created.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) AuthWithOptions(
 	ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission,
 ) (*TokenRequest, error) {
-	// monobank:endpoint POST /personal/auth/request
 	if err := validateCallbackURL(callbackURL, c.allowInsecureCallback); err != nil {
 		return nil, err
 	}
 	sendIDs := dedup(opts.SendIDs)
+	if err := checkSendIDs(sendIDs); err != nil {
+		return nil, err
+	}
 	permissions, err := permissionLetters(permissions, len(sendIDs) > 0)
 	if err != nil {
 		return nil, err
 	}
 	body := io.Reader(http.NoBody)
 	if len(sendIDs) > 0 {
-		b, merr := json.Marshal(authBody{SendIDs: sendIDs})
+		b, merr := reqtext.Marshal(authBody{SendIDs: sendIDs}, "corporate", ErrInvalidSendID)
 		if merr != nil {
-			return nil, fmt.Errorf("marshal: %w", merr)
+			return nil, merr
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlPathAuth, body)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, urlPathAuth, body)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -185,9 +209,22 @@ func (c *Client) AuthWithOptions(
 		req.Header.Set("X-Use-Deeplink", "false")
 	}
 
+	const what = "the access request"
 	var out TokenRequest
-	if err := c.do(req, c.authMaker.NewPermissions(permissions...), &out, http.StatusOK); err != nil {
+	seen, err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out)
+	defer seen.Done()
+	if err != nil {
+		if nofield.Beside(err, &out) && strings.TrimSpace(out.RequestID) != "" {
+			return &out, err
+		}
+
 		return nil, err
+	}
+	if err := requireField(seen, "tokenRequestId", out.RequestID); err != nil {
+		return nil, mayExist(what, err)
+	}
+	if err := requireField(seen, "acceptUrl", out.AcceptURL); err != nil {
+		return nil, mayExist(what, err)
 	}
 	return &out, nil
 }
@@ -220,6 +257,9 @@ func permissionLetters(permissions []auth.Permission, withSendIDs bool) ([]auth.
 		if strings.TrimSpace(string(p)) == "" {
 			return nil, fmt.Errorf("%w: permission %d of %d is empty", ErrInvalidPermissions, i+1, len(permissions))
 		}
+		if strings.ContainsFunc(string(p), notLetter) {
+			return nil, fmt.Errorf("%w: permission %d of %d has a character that is not a letter", ErrInvalidPermissions, i+1, len(permissions))
+		}
 		for _, l := range string(p) {
 			if !slices.Contains(letters, auth.Permission(l)) {
 				letters = append(letters, auth.Permission(l))
@@ -240,34 +280,15 @@ func permissionLetters(permissions []auth.Permission, withSendIDs bool) ([]auth.
 	return letters, nil
 }
 
-// validateCallbackURL accepts an empty URL (no callback), refuses
-// anything but an absolute http(s) URL with a host, and http:// on
-// non-loopback hosts unless explicitly allowed. Mirrors the loopback
-// definition used by [monobank.WithBaseURL].
+// notLetter reports whether r is not an ASCII letter, which every permission
+// of the spec is.
+func notLetter(r rune) bool { return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') }
+
+// validateCallbackURL accepts an empty URL (no callback) and checks another
+// like a webhook address. http:// on a non-loopback host is refused unless
+// explicitly allowed.
 func validateCallbackURL(callbackURL string, allowInsecure bool) error {
-	if callbackURL == "" {
-		return nil
-	}
-	u, err := url.Parse(callbackURL)
-	// "https:host" and "https://" parse without a host; the bank has
-	// nowhere to send the GET.
-	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-		return ErrInvalidCallback
-	}
-	if u.Scheme == "https" {
-		return nil
-	}
-	if allowInsecure {
-		return nil
-	}
-	host := u.Hostname()
-	if host == "localhost" {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return ErrInsecureCallback
+	return checkCallback(callbackURL, allowInsecure, ErrInvalidCallback, ErrInsecureCallback)
 }
 
 // CheckAuth checks the status of an access request by requestID. It
@@ -279,16 +300,67 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 // not found" means the request is unknown or was not approved within
 // 24 hours. Polling every 3-5 seconds is a typical strategy.
 //
-// CheckAuth ignores the body of the 200; [Client.CheckAuthStatus]
-// returns it.
+// Only an answer that the spec describes confirms the access: a 200 with an
+// empty JSON object or with an object that has validUntil or prolongStatus,
+// a null one, which is read as absent, included. Any other body is an error, an empty one too, and so is a
+// status answer without any described field. One with an errCode, an errorCode
+// or an errorDescription that is not blank is a [monobank.APIError],
+// and a repeated key of a field that is read is an error too.
+//
+// CheckAuth judges the answer as [Client.CheckAuthStatus] does and returns the
+// same errors, [ErrAccessStatusUnreadable] included: a status answer whose
+// fields could not be read is an error.
+//
+// An empty or blank requestID, and one with spaces at its ends or a control
+// character, is [ErrEmptyID], and nothing is sent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
-	// monobank:endpoint GET /personal/auth/request
+	_, err := c.CheckAuthStatus(ctx, requestID)
+
+	return err
+}
+
+// accessStatus asks for the state of the access. A nil err means that the
+// answer confirms it; unreadable is then the error of a field of the answer.
+func (c *Client) accessStatus(ctx context.Context, seen *undocopt.Answer, requestID string) (out AccessStatus, unreadable, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return out, nil, fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(requestID), nil, http.StatusOK)
+	var body []byte
+	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
+		return out, nil, err
+	}
+	body = jsonfield.WithoutMark(body)
+	const unconfirmed = "corporate: the answer does not confirm the access: %w"
+	if len(bytes.TrimSpace(body)) == 0 {
+		return out, nil, fmt.Errorf(unconfirmed, monobank.ErrEmptyResponse)
+	}
+	var object map[string]json.RawMessage
+	if err = jsonfield.Unmarshal(body, &object); err == nil && object == nil {
+		err = jsonfield.Unusable(errors.New("it is null"))
+	}
+	if err != nil {
+		seen.Decoded(&out, body, err)
+
+		return out, nil, fmt.Errorf(unconfirmed, err)
+	}
+	if err := lenient.Repeated(body, &out); err != nil {
+		return out, nil, fmt.Errorf(unconfirmed, err)
+	}
+	out, described, unreadable := readAccessStatus(body)
+	if errors.Is(unreadable, errNoEnd) {
+		seen.Decoded(&out, body, nil)
+
+		return out, seen.Missing("validUntil", unreadable), nil
+	}
+	seen.Decoded(&out, body, unreadable)
+	if len(object) > 0 && !described {
+		return AccessStatus{}, nil, fmt.Errorf(unconfirmed,
+			seen.Missing("validUntil", nofield.Error("it has neither validUntil nor prolongStatus")))
+	}
+
+	return out, unreadable, nil
 }
 
 // ProlongStatus is the state of the bank's offer to the client to
@@ -299,11 +371,15 @@ type ProlongStatus string
 // access and has not answered yet.
 const ProlongWaitDecision ProlongStatus = "waitDecision"
 
-// AccessStatus is the body of a 200 from GET /personal/auth/request:
-// access is granted.
+// AccessStatus is the body of a 200 from GET /personal/auth/request.
 type AccessStatus struct {
 	// ValidUntil is when the access ends; zero for access without an
-	// end, for which the bank returns an empty object. Granted access
+	// end, for which the bank returns an empty object, and when the answer
+	// has no validUntil; a null one is read as absent. With a
+	// [ProlongStatus] beside it the zero time comes with
+	// [ErrAccessStatusUnreadable], since an offer to prolong means that there
+	// is an end. A time in the past is returned as it is: compare it with the
+	// current time. Granted access
 	// lasts 90 days, and a day before the end the client is offered to
 	// prolong it.
 	ValidUntil time.Time `json:"validUntil,omitzero"`
@@ -312,40 +388,76 @@ type AccessStatus struct {
 	ProlongStatus ProlongStatus `json:"prolongStatus,omitempty"`
 }
 
-// ErrAccessStatusUnreadable is returned by [Client.CheckAuthStatus]
-// when the bank answered 200, so access is granted, but the body could
-// not be decoded. The status returned with it is the zero value.
-var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but its status could not be read")
+// ErrAccessStatusUnreadable is returned by [Client.CheckAuth] and
+// [Client.CheckAuthStatus] when the bank answered 200 with a status whose
+// fields could not be read: a validUntil or a prolongStatus of another form, or
+// a prolongStatus without a readable validUntil. The status that
+// CheckAuthStatus returns with it holds what could be read; do not take its
+// zero ValidUntil for access without an end. A caller that only needs to know
+// that the bank answered 200 can test for it with errors.Is.
+var ErrAccessStatusUnreadable = errors.New("corporate: the bank answered 200, but the access status could not be read")
 
 // CheckAuthStatus is [Client.CheckAuth] that also returns the body of
 // the 200: until when the access is valid and whether the client has
-// been offered to prolong it. Errors are the same as for CheckAuth,
-// with one more: if the 200 body cannot be decoded, CheckAuthStatus
-// returns a zero [AccessStatus] together with an error that matches
-// [ErrAccessStatusUnreadable], because access is granted all the same.
-// An empty body is not an error: CheckAuth takes any 200 as granted.
+// been offered to prolong it. Errors are the same as for CheckAuth. With
+// [ErrAccessStatusUnreadable] the [AccessStatus] holds what could be read. For
+// access without an end the bank returns an empty object; a null validUntil is
+// read as an absent one, and a prolongStatus beside an absent validUntil is
+// [ErrAccessStatusUnreadable].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
-	// monobank:endpoint GET /personal/auth/request
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	// The body is read raw so that a 200 that does not decode can be
-	// told apart from a request the bank refused.
-	var body []byte
-	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
+	if err := checkRequestID(requestID); err != nil {
 		return nil, err
 	}
-	var out AccessStatus
-	if len(bytes.TrimSpace(body)) == 0 {
-		return &out, nil
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
+	out, unreadable, err := c.accessStatus(ctx, seen, requestID)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return &AccessStatus{}, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
+	if unreadable != nil {
+		return &out, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, unreadable)
 	}
 
 	return &out, nil
+}
+
+// errNoEnd is the error of an offer to prolong an access that has no end.
+var errNoEnd = jsonfield.Unusable(errors.New("prolongStatus came without validUntil"))
+
+// readAccessStatus reads the fields of the object one by one, so that one that
+// cannot be read does not take the other with it. described says that the
+// object has one of them.
+func readAccessStatus(body []byte) (out AccessStatus, described bool, err error) {
+	var sent struct {
+		ValidUntil    json.RawMessage `json:"validUntil"`
+		ProlongStatus json.RawMessage `json:"prolongStatus"`
+	}
+	if err := jsonfield.Unmarshal(body, &sent); err != nil {
+		return out, false, err
+	}
+	described = len(sent.ValidUntil) > 0 || len(sent.ProlongStatus) > 0
+	var problems []error
+	if len(sent.ProlongStatus) > 0 {
+		if err := jsonfield.Unmarshal(sent.ProlongStatus, &out.ProlongStatus); err != nil {
+			problems = append(problems, fmt.Errorf("prolongStatus: %w", err))
+		}
+	}
+	if len(sent.ValidUntil) > 0 && string(sent.ValidUntil) != "null" {
+		var at time.Time
+		if json.Unmarshal(sent.ValidUntil, &at) != nil || at.IsZero() {
+			// The zero time stands for an access without an end.
+			problems = append(problems, jsonfield.Unusable(errors.New("validUntil is not a date")))
+		} else {
+			out.ValidUntil = at
+		}
+	}
+
+	if len(problems) == 0 && out.ValidUntil.IsZero() && len(sent.ProlongStatus) > 0 && string(sent.ProlongStatus) != "null" {
+		problems = append(problems, errNoEnd)
+	}
+
+	return out, described, errors.Join(problems...)
 }
 
 // AuthReason is the errorDescription of a 401 the bank returns for a
@@ -399,4 +511,32 @@ func IsAuthPending(err error) bool {
 	r := AuthReasonOf(err)
 
 	return strings.EqualFold(string(r), string(AuthReasonPending)) || strings.EqualFold(string(r), legacyAuthPending)
+}
+
+// KeyReason is the errorDescription of a 403, with which the bank refuses
+// the company's key on any signed call. A string type: an undocumented
+// description comes back as it is.
+type KeyReason string
+
+// The 403 descriptions in the corporate spec (v261113).
+const (
+	// KeyReasonUnknown: no key with this X-Key-Id, or its application is
+	// not approved yet (see [Client.RegistrationStatus]).
+	KeyReasonUnknown KeyReason = "Unknown 'X-Key-Id'"
+	// KeyReasonNotActive: the provider's agreement is not signed. After it is
+	// signed in the cabinet at https://api.monobank.ua/ the key works.
+	KeyReasonNotActive KeyReason = "Key is not active: agreement is not signed"
+	// KeyReasonInvalidSign: X-Sign does not match the request.
+	KeyReasonInvalidSign KeyReason = "Invalid header 'X-Sign'"
+)
+
+// KeyReasonOf returns the reason of a 403 in err, or "" if err holds no
+// [monobank.APIError] with status 403.
+func KeyReasonOf(err error) KeyReason {
+	var apiErr *monobank.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+		return ""
+	}
+
+	return KeyReason(strings.TrimSpace(apiErr.ErrorDescription))
 }

@@ -88,7 +88,7 @@ func (o OrderShortInfo) LogValue() slog.Value {
 		slog.String("store_order_id", o.StoreOrderID),
 		slog.String("create_timestamp", o.CreateTimestamp),
 		slog.Int("reverse_list", len(o.ReverseList)),
-		slog.String("maskedCard", lastFour(o.MaskedCard)),
+		slog.String("maskedCard", redact.CardMask(o.MaskedCard)),
 		slog.String("iban", redact.IBAN(o.IBAN)),
 	)
 }
@@ -97,22 +97,8 @@ func (o OrderShortInfo) LogValue() slog.Value {
 // [OrderShortInfo.LogValue] gives slog.
 func (o OrderShortInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
-// lastFour keeps the last four characters of a card mask: the bank's
-// mask still shows the first six digits, which name the issuer. A value
-// too short to hide anything, or with a non-ASCII character, is hidden.
-func lastFour(m string) string {
-	if m == "" {
-		return ""
-	}
-	if len(m) <= 6 || !redact.ASCII(m) {
-		return "****"
-	}
-
-	return "****" + m[len(m)-4:]
-}
-
-// LogValue implements [slog.LogValuer]. Sign and Stamp are images and
-// are logged as their length.
+// LogValue implements [slog.LogValuer]. Sign and Stamp are hidden; an
+// empty one is shown as empty.
 func (d OrderData) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Group("header",
@@ -152,8 +138,8 @@ func (e Expansion) LogValue() slog.Value {
 	}
 
 	return slog.GroupValue(append(attrs,
-		slog.Int("sign_len", len(e.Sign)),
-		slog.Int("stamp_len", len(e.Stamp)),
+		slog.String("sign", redact.Secret(e.Sign)),
+		slog.String("stamp", redact.Secret(e.Stamp)),
 	)...)
 }
 
@@ -259,3 +245,43 @@ func (p Payment) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Payment.LogValue] gives slog.
 func (p Payment) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the settings of the handler, without
+// the ids of the deliveries it holds.
+func (h *CallbackHandler) LogValue() slog.Value {
+	if h == nil {
+		return slog.GroupValue()
+	}
+	o := &h.opts
+
+	return slog.GroupValue(
+		slog.Bool("clientSet", o.Client != nil),
+		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
+		slog.Duration("eventTimeout", o.EventTimeout),
+		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
+		slog.Bool("dedupSet", o.Dedup != nil),
+		slog.Bool("dedupContextSet", o.DedupContext != nil),
+		slog.Bool("dedupClaimSet", o.DedupClaim != nil),
+		slog.Bool("dedupTokenSet", o.DedupToken != nil),
+		slog.Bool("noDedup", o.NoDedup),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [CallbackHandler.LogValue] gives slog.
+func (h *CallbackHandler) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }

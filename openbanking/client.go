@@ -33,14 +33,29 @@
 // [ContextWithRequestID] to pin a specific value when correlating
 // with your own tracing or with a support ticket.
 //
+// # Answers and errors
+//
+// An answer without a field the spec requires (an id, a status, the list of
+// accounts or balances, the account they belong to) is an error wrapping
+// [monobank.ErrEmptyResponse], not an empty value. Not checked are _links,
+// which the SDK does not need: a link that cannot be read is left out. An
+// account or a balance of a list that cannot be read is left out too, and the
+// error, which wraps [ErrUnreadableRow], comes beside the other rows. When
+// a call that creates or starts something was accepted with 201 and its
+// answer cannot be used or has an errCode, an errorCode or an errorDescription, the error is an [AcceptedError].
+//
+// The text of a [monobank.APIError] is the code and the text of the bank's
+// first message; see [Messages] for all of them.
+//
 // # Typical scenarios
 //
 //   - Account information: [Client.CreateConsent] listing the exact
 //     accounts and rights → [Client.StartConsentAuthorisation] →
 //     send the PSU to _links.scaRedirect → poll
-//     [Client.ConsentStatus] until [ConsentValid] → call
-//     [Client.Accounts], [Client.Balances], [Client.Transactions]
-//     with that consent id.
+//     [Client.ConsentStatus] until [ConsentStatus.IsValid] or
+//     [ConsentStatus.IsFinal] → call [Client.Accounts],
+//     [Client.Balances], [Client.TransactionsAll] with that consent
+//     id.
 //   - Payment initiation: [Client.CreatePayment] →
 //     [Client.StartPaymentAuthorisation] → the PSU confirms (by
 //     redirect, or in their own app when the approach is
@@ -50,7 +65,7 @@
 //   - Housekeeping: [Client.RevokeConsent] when the customer
 //     unsubscribes, [Client.CancelPayment] while a payment is still
 //     cancellable.
-//   - Onboarding in the sandbox:
+//   - Onboarding with a client of [NewSandbox]:
 //     [Client.RequestTestCertificate] →
 //     [Client.TestCertificateStatus] until the CSR is approved.
 //
@@ -69,22 +84,12 @@
 //
 // Two pieces of protocol data arrive in headers rather than bodies:
 // ASPSP-SCA-Approach (which approach the bank chose) and Location
-// (the URI of a created resource). The shared [monobank.Client]
-// decodes bodies, so read them with a response hook:
+// (the URI of a created resource). Where the spec lists them, they are in the
+// SCAApproach and Location fields of [CreateConsentResponse],
+// [CreatePaymentResponse] and [StartAuthorisationResponse].
 //
-//	var approach string
-//	cli := openbanking.New(
-//		monobank.WithHTTPClient(tls),
-//		monobank.WithResponseHook(func(resp *http.Response, err error) {
-//			if resp != nil {
-//				approach = resp.Header.Get(openbanking.HeaderASPSPSCAApproach)
-//			}
-//		}),
-//	)
-//
-// For the common case the body is enough: for a payment
-// authorisation the spec states that _links.scaRedirect is present
-// only under the [SCARedirect] approach. It does not repeat that
+// For a payment authorisation the spec states that _links.scaRedirect is
+// present only under the [SCARedirect] approach. It does not repeat that
 // guarantee for a consent authorisation, so treat the link there as
 // present-or-not rather than as a signal of the approach.
 //
@@ -97,8 +102,14 @@
 // single 429 in the whole spec belongs to
 // [Client.RequestTestCertificate]. Budget on your side rather than
 // waiting for a status code to tell you. A read that keeps getting a 5xx
-// is sent up to 3 times by default, so one call can spend 3 requests of
+// but 501 and 505 is sent up to 3 times by default, so one call can spend 3 requests of
 // that budget; [monobank.WithRetry](1, 0, 0) turns the repeats off.
+//
+// With a [monobank.KeyedLimiter] these calls use the consent id as the
+// default key, so each consent has a bucket of its own; the other calls share
+// the empty one. A key set with [monobank.WithLimiterKey] wins. Give the
+// limiter an idleTTL above zero: without it the buckets of old consents are
+// never removed.
 package openbanking
 
 import (
@@ -112,11 +123,15 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"sync/atomic"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Base URLs of the three environments the spec publishes. Production
@@ -155,15 +170,19 @@ const pathPrefix = "/ext"
 // the form of the spec is [ErrInvalidRequest].
 var (
 	// ErrEmptyID is returned when a path-parameter identifier
-	// (consentId, accountId, paymentId, authorisationId,
-	// paymentProduct) is empty, "." or "..", and when the CSR given to
-	// [Client.TestCertificateStatus] is empty or only whitespace.
+	// (consentId, accountId, paymentId, authorisationId) is empty, only
+	// whitespace, "." or "..", when paymentProduct is empty, "." or "..",
+	// and when the CSR given to [Client.TestCertificateStatus] is empty or
+	// only whitespace. That whitespace counts as empty is the SDK's own
+	// rule: such an identifier names nothing. A paymentProduct of
+	// whitespace is [ErrInvalidRequest], like any other the spec does not
+	// list.
 	ErrEmptyID = errors.New("openbanking: empty identifier")
 	// ErrNilRequest is returned by methods that take a request body
 	// when it is nil.
 	ErrNilRequest = errors.New("openbanking: request body is nil")
 	// ErrMissingConsentID is returned when [AccountOptions.ConsentID]
-	// is empty — the Consent-ID header is mandatory on every
+	// is empty or only whitespace. The Consent-ID header is mandatory on every
 	// account-information call.
 	ErrMissingConsentID = errors.New("openbanking: Consent-ID is required")
 	// ErrMissingPSUIPAddress is returned when
@@ -187,7 +206,9 @@ var (
 	// earlier attempt may have applied: it is not known whether the
 	// change was made. Read the state back before repeating or giving
 	// up on it. See [Client.CancelPayment] and [Client.RevokeConsent].
-	ErrOutcomeUnknown = errors.New("openbanking: an earlier attempt may have applied the request")
+	// [monobank.MayHaveBeenDone] is true for it, and for other errors that
+	// leave the outcome open.
+	ErrOutcomeUnknown = notsent.OpenSentinel("openbanking: an earlier attempt may have applied the request")
 )
 
 // Client talks to the monobank Open Banking API. It wraps
@@ -200,14 +221,12 @@ type Client struct {
 
 // New returns a [Client] aimed at [BaseURLProduction].
 //
-// New does not require a client certificate, because the
-// test-certificate desk ([Client.RequestTestCertificate],
-// [Client.TestCertificateStatus]) is served without one. Every other
-// operation authenticates in the TLS handshake: without a transport
-// that presents the QWAC, the first such call fails there. For those
-// operations prefer [NewMTLS], which takes the certificate as an
-// argument. Use New with a transport of your own when you need to wrap
-// it:
+// New does not require a client certificate. Every operation but the two of
+// the test-certificate desk (see [NewSandbox]) authenticates in the TLS
+// handshake: without a transport that presents the QWAC, the first such call
+// fails there. For those operations prefer [NewMTLS], which takes the
+// certificate as an argument. Use New with a transport of your own when you
+// need to wrap it:
 //
 //	httpCli, err := openbanking.NewMTLSHTTPClientFromFiles(
 //		"qwac.pem", "qwac.key", "")
@@ -222,24 +241,33 @@ type Client struct {
 //	defer cli.Close()
 //
 // Without [monobank.WithHTTPClient] the client uses the shared
-// default: [http.DefaultTransport] and a 60-second timeout per
-// attempt.
+// default: the settings of [http.DefaultTransport] with 10 seconds to
+// connect and 60 seconds for an attempt as a whole.
 //
 // Extra options are forwarded to [monobank.New]. The default
 // authorizer is [RequestIDAuth]; replace it via [monobank.WithAuth]
 // only to control how X-Request-ID is generated.
 func New(opts ...monobank.Option) *Client {
 	base := []monobank.Option{
-		monobank.WithBaseURL(BaseURLProduction),
+		func(c *monobank.Client) { undocopt.SetBaseURL(c, BaseURLProduction) },
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 
-	cl := &Client{c: monobank.New(append(base, opts...)...)}
-	// Chained after the options, so a hook from WithRequestHook still
-	// runs, first. See countAttempt.
-	cl.c.ChainRequestHook(countAttempt)
+	c := &Client{c: monobank.New(append(base, opts...)...)}
+	undocopt.Install(&c.c, undocumented)
 
-	return cl
+	return c
+}
+
+// NewSandbox returns a [Client] aimed at [BaseURLSandbox], for
+// [Client.RequestTestCertificate] and [Client.TestCertificateStatus]. The
+// desk is served without a client certificate, so none is needed. Consents,
+// accounts and payments are tested with the issued certificate against
+// [BaseURLStage], with a client of [NewMTLS].
+//
+// opts are applied after the address, as by [New].
+func NewSandbox(opts ...monobank.Option) *Client {
+	return New(append([]monobank.Option{monobank.WithBaseURL(BaseURLSandbox)}, opts...)...)
 }
 
 // NewMTLS returns a [Client] aimed at [BaseURLProduction] that presents
@@ -291,7 +319,18 @@ type requestIDKey struct{}
 // be unique per call, so do not reuse one context across unrelated
 // requests.
 func ContextWithRequestID(ctx context.Context, id string) context.Context {
+	if ctx == nil {
+		return nil // the call refuses it with an error
+	}
+
 	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// ownRequestID returns ctx without the id of [ContextWithRequestID]: the spec
+// makes the id unique to one call, so a second request of the same method
+// needs another.
+func ownRequestID(ctx context.Context) context.Context {
+	return ContextWithRequestID(ctx, "")
 }
 
 // requestIDFromContext returns the pinned id, if any.
@@ -308,8 +347,8 @@ func requestIDFromContext(ctx context.Context) string {
 // operations and forgetting it turns every call into a 400.
 //
 // The generated id stays stable across the SDK's internal retries:
-// [monobank.Client.Do] calls SetAuth on every attempt, on the same
-// request, and SetAuth keeps an X-Request-ID that is already there. So
+// [monobank.Client.Do] calls SetAuth on every attempt, with the headers
+// it set before, and SetAuth keeps an X-Request-ID that is already there. So
 // the generator runs once per call, and a retried request reaches the
 // bank under the id it was first sent with.
 type RequestIDAuth struct {
@@ -379,52 +418,33 @@ func newUUIDv4() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// badPathSegment reports whether s cannot stand as one URL path
-// segment. Beyond the empty string it rejects "." and "..": those are
-// the two values url.PathEscape leaves untouched (it escapes "/" but
-// not a dot), and the path is later resolved against the base URL,
-// where Go collapses dot-segments. A bare ".." would therefore walk
-// the request one level up and send it to a different resource than
-// the caller named — for example DELETE /ext/v2/consents/ instead of
-// DELETE /ext/v2/consents/account-access/{id}. Identifiers regularly
-// come from an application's own end users, so this is checked rather
-// than assumed.
-func badPathSegment(s string) bool {
-	return s == "" || s == "." || s == ".."
-}
+func badPathSegment(s string) bool { return pathid.InvalidSegment(s) }
 
-// attemptsKey keys the per-call attempt counter in a request's
-// context.
-type attemptsKey struct{}
+func badID(id string) bool { return pathid.Invalid(id) }
 
-// countAttempt is the request hook [New] chains after the caller's
-// own. Client.Do calls the hook once per attempt, right before the
-// request is sent, so it counts sends; a caller's hook or doer that
-// reads the body does not. Every way the count can go wrong leaves it
-// too low (a context replaced by one not derived from it, a resend
-// inside the transport), and a low count only keeps a 4xx an error
-// without reading the status back.
-func countAttempt(r *http.Request) {
-	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
-		n.Add(1)
+// remove sends req, a DELETE, and reads the state back with done when the
+// error leaves open whether an earlier attempt was carried out.
+func (c *Client) remove(req *http.Request, done func(ctx context.Context) (bool, error)) error {
+	outcome, err := repeated.Send(req, func(req *http.Request) error { return c.do(req, nil, http.StatusNoContent) })
+	if outcome == repeated.Plain {
+		return err
 	}
-}
+	var ok bool
+	gone, readErr := repeated.Read(ownRequestID(req.Context()), func(ctx context.Context) (err error) {
+		ok, err = done(ctx)
 
-// sendCounted sends req through c.c.Do and reports whether it was sent
-// more than once.
-func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
-	var attempts atomic.Int32
-	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
-	err = c.c.Do(req, nil, expected...)
-
-	return attempts.Load() > 1, err
-}
-
-// isClientError reports whether err is a 4xx answer of the bank.
-func isClientError(err error) bool {
-	var apiErr *monobank.APIError
-
-	return errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
+		return err
+	})
+	switch {
+	case readErr == nil && ok:
+		return nil
+	case readErr == nil:
+		return err
+	case outcome == repeated.Gone && gone:
+		return nil
+	default:
+		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, readErr)
+	}
 }
 
 // MTLSConfig describes the QWAC the TPP presents to the bank.
@@ -485,14 +505,16 @@ func (c MTLSConfig) MarshalJSON() ([]byte, error) {
 // DefaultTimeout is the request timeout [NewMTLSHTTPClient] applies
 // when [MTLSConfig.Timeout] is zero. It is deliberately finite: an
 // http.Client with no timeout can hang a worker forever on a stalled
-// TLS handshake, which is exactly how a revoked QWAC tends to fail.
-const DefaultTimeout = 30 * time.Second
+// TLS handshake, which is exactly how a revoked QWAC tends to fail. The
+// connection has a limit of its own, 10 s.
+const DefaultTimeout = transport.Timeout
 
 // NewMTLSHTTPClient builds the *http.Client this API requires: one
 // that presents the QWAC client certificate during the TLS
 // handshake. Pass the result to [monobank.WithHTTPClient]. The client
 // does not follow redirects; a 3xx answer comes back as a
-// [monobank.APIError].
+// [monobank.APIError]. The certificate is sent whenever the server asks for
+// one, also when the authorities the server names do not include its issuer.
 //
 // Authentication is the handshake — there is no token and no
 // Authorization header. A missing, expired or revoked certificate is
@@ -511,6 +533,10 @@ func NewMTLSHTTPClient(cfg MTLSConfig) (*http.Client, error) {
 
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
+		// Certificates alone is not sent when the server's list of
+		// authorities does not name the issuer; the call then fails without
+		// a word about the certificate.
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &cert, nil },
 		// The bank negotiates TLS 1.2 or better; pinning the floor
 		// here keeps a caller's older default from weakening it.
 		MinVersion: tls.VersionTLS12,
@@ -525,11 +551,11 @@ func NewMTLSHTTPClient(cfg MTLSConfig) (*http.Client, error) {
 
 	// Clone the standard transport so the connection pooling, proxy
 	// and HTTP/2 settings match what the rest of the SDK gets.
-	transport, ok := http.DefaultTransport.(*http.Transport)
+	def, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("openbanking: http.DefaultTransport is not *http.Transport")
 	}
-	tr := transport.Clone()
+	tr := transport.Limit(def.Clone())
 	tr.TLSClientConfig = tlsCfg
 
 	timeout := cfg.Timeout

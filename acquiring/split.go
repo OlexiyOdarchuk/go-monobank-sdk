@@ -55,8 +55,10 @@ type SplitReceiverDetails struct {
 // splitting (submerchants). Only available to merchants whose
 // split scheme has been configured. A client in [ModeTest] refuses the
 // call; see [ErrTestMode].
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
-	// monobank:endpoint GET /api/merchant/split-receiver/list
 	if err := c.guardSplit("SplitReceivers"); err != nil {
 		return nil, err
 	}
@@ -65,11 +67,8 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SplitReceiverListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.List, nil
+
+	return readList(c, req, askedFor{}, fieldList, true, func(rows []SplitReceiver) *SplitReceiverListResponse { return &SplitReceiverListResponse{List: rows} })
 }
 
 // SplitReceiverByID returns one split receiver by its id. The docs
@@ -78,13 +77,14 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 // [ErrTestMode].
 //
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--split-receiver--get-by-id
+//
+// An empty or blank splitReceiverID returns [ErrEmptyID] before the request.
 func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) (*SplitReceiverDetails, error) {
-	// monobank:endpoint GET /api/merchant/split-receiver/get-by-id
 	if err := c.guardSplit("SplitReceiverByID"); err != nil {
 		return nil, err
 	}
-	if splitReceiverID == "" {
-		return nil, ErrEmptyID
+	if blankID(splitReceiverID) {
+		return nil, emptyID("splitReceiverID")
 	}
 	q := url.Values{}
 	q.Set("splitReceiverId", splitReceiverID)
@@ -93,10 +93,6 @@ func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SplitReceiverDetails
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return readObject(c, req, new(SplitReceiverDetails), askedFor{field: "id", id: splitReceiverID}, "id", fieldStatus)
 }

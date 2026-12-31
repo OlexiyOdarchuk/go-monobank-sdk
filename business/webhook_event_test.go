@@ -157,15 +157,15 @@ func TestWebhookPayment_Accepted(t *testing.T) {
 		whReplace(t, `"version":1,`, ``),
 		whReplace(t, `"version":1`, `"version":2`),
 		whReplace(t, `"version":1`, `"version":1e400`),
-		whReplace(t, `"version":1`, `"version":1,"version":"x","Payment":7`),
-		whReplace(t, `"new":42`, `"new":[[{"id":1}]],"new":"\ud800","Reverse":"x","ID":1`),
+		whReplace(t, `"version":1`, `"version":1,"Version":"x","Payment":7`),
+		whReplace(t, `"new":42`, `"new":[[{"id":1}]],"New":"\ud800","Reverse":"x","ID":1`),
 		whReplace(t, `"new":42`, "\"new\":\"\xff\""),
 		whReplace(t, `"id":"pay"`, `"\u0069d":"pay"`),
 		" \r\n\t" + whPayment + "\n",
 	} {
 		assert.Equal(t, p, whRead(t, body), body)
 	}
-	for _, code := range []string{"980", "uah", "", "гривня"} {
+	for _, code := range []string{"980", "uah", "гривня"} {
 		assert.Equal(t, code, whRead(t, whReplace(t, `UAH`, code)).CurrencyCode)
 	}
 }
@@ -187,6 +187,18 @@ func TestWebhookPayment_OptionalFields(t *testing.T) {
 	assert.Equal(t, want, whRead(t, `{"payment":{`+required+`,"ultimateDebit":{"name":null,"idCode":null}}}`))
 }
 
+// The first of the empty fields is named: id, currencyCode, status.
+func TestUnparsedWebhook_orderOfEmptyFields(t *testing.T) {
+	body := whReplace(t, `"UAH"`, `" "`)
+	body = strings.Replace(body, `"PENDING"`, `""`, 1)
+	assert.Equal(t, "payment.currencyCode: empty", whRefused(t, body).Reason)
+	assert.Equal(t, "payment.id: empty", whRefused(t, strings.Replace(body, `"pay"`, `""`, 1)).Reason)
+	// An unknown code is still a payment's.
+	e, u := parseWebhookEvent(whHeaders(whType), []byte(whReplace(t, `"UAH"`, `"XYZ"`)))
+	require.Nil(t, u)
+	assert.Equal(t, "XYZ", e.Payment.CurrencyCode)
+}
+
 // The bodies and the reasons of monobank-rs, tests.rs.
 func TestUnparsedWebhook_RustCases(t *testing.T) {
 	for _, c := range []struct{ body, want string }{
@@ -204,6 +216,7 @@ func TestUnparsedWebhook_RustCases(t *testing.T) {
 		{whReplace(t, `"reverse":false`, `"reverse":"PRIVATE"`), "payment.reverse: expected a boolean, got a string"},
 		{whReplace(t, `"PENDING"`, `null`), "payment.status: expected a string, got null"},
 		{whReplace(t, `"PENDING"`, `""`), "payment.status: empty"},
+		{whReplace(t, `"UAH"`, `""`), "payment.currencyCode: empty"},
 		{whReplace(t, `{"name":"PRIVATE"}`, `{"name":7}`), "payment.ultimateDebit.name: expected a string, got an integer"},
 		{`{"version":1e400}`, "payment: missing"},
 		{whReplace(t, `1789043696`, `1e400`), "payment.time: expected an integer, got a number with a fraction or an exponent"},
@@ -309,6 +322,7 @@ func TestUnparsedWebhook_MoreReasons(t *testing.T) {
 		{amount, `"\ud800"`, "payment.amount: expected a number, got a string"},
 		{`"pay"`, `" \t\u00a0"`, "payment.id: empty"},
 		{`"PENDING"`, `" \t"`, "payment.status: empty"},
+		{`"UAH"`, `" \t\u00a0"`, "payment.currencyCode: empty"},
 		{`"pay"`, `"\ud800"`, "payment.id: expected a string, got a string that is not valid Unicode"},
 		{`"externalReference":null`, `"externalReference":7`, "payment.externalReference: expected a string, got an integer"},
 		{`"externalReference":null`, `"completedTime":"PRIVATE"`, "payment.completedTime: expected an integer, got a string"},
@@ -334,10 +348,11 @@ func TestUnparsedWebhook_MoreReasons(t *testing.T) {
 }
 
 // The payment is never guessed from a deeply nested body, and nothing fails
-// on one.
+// on one. One deeper than encoding/json reads is unparsed.
 func TestUnparsedWebhook_DeepNesting(t *testing.T) {
 	deep := strings.Repeat("[", 100_000) + strings.Repeat("]", 100_000)
-	whRead(t, whReplace(t, `"new":42`, `"new":`+deep))
+	assert.Equal(t, "the body is nested deeper than the decoder reads",
+		whRefused(t, whReplace(t, `"new":42`, `"new":`+deep)).Reason)
 	u := whRefused(t, whReplace(t, `"pay"`, deep))
 	assert.Regexp(t, whReason, u.Reason)
 	assert.True(t, strings.HasPrefix(u.Reason, "payment.id: expected a string, got "), u.Reason)
@@ -383,6 +398,8 @@ func TestWebhookPayment_AmountMoney(t *testing.T) {
 		{"0.01", "UAH", 1},
 		{"-0.01", "UAH", -1},
 		{"1500.00", "980", 150000},
+		{"15.50", "HRK", 1550},
+		{"15.50", "ANG", 1550},
 		{"1500.00", "JPY", 1500},
 		{"1500.00", "KWD", 1500000},
 		{"0.001", "KWD", 1},
@@ -544,7 +561,7 @@ func TestWebhookEvent_Masked(t *testing.T) {
 		Payment: WebhookPayment{
 			ID: "payment_123", ExternalReference: "external_ref_456", Description: "PRIVATE", Amount: "1500.00",
 			CurrencyCode: "UAH", ReceiptID: "PRIVATE", SalaryRegistryID: "PRIVATE", CounterEdrpou: "PRIVATE",
-			CounterIBAN: "UA21PRIVATE1111", CompanyIBAN: "UA21PRIVATE2222", CounterName: "PRIVATE", Status: OperationDone,
+			CounterIBAN: "UA21PRIVATEQZQZ", CompanyIBAN: "UA21PRIVATEXWXW", CounterName: "PRIVATE", Status: OperationDone,
 			UltimateDebit: &StatementUltimateDebit{Name: "PRIVATE", IDCode: "PRIVATE"},
 		},
 	}
@@ -552,9 +569,12 @@ func TestWebhookEvent_Masked(t *testing.T) {
 		out := whLogged(v)
 		assert.NotContains(t, out, "PRIVATE")
 		assert.NotContains(t, out, fmt.Sprintf("%x", "PRIVATE"))
+		// The last four of each IBAN. Letters: digits also occur in the log's own time.
+		assert.NotContains(t, out, "QZQZ")
+		assert.NotContains(t, out, "XWXW")
 		// What tells one event from another stays readable.
 		for _, shown := range []string{"payment_123", "external_ref_456", "1500.00", "UAH", "DONE",
-			"UA***1111", "UA***2222", "P******", "ultimateDebitSet"} {
+			"companyIban:***", "counterIban:***", "counterName:***", "ultimateDebitSet"} {
 			assert.Contains(t, out, shown)
 		}
 	}
@@ -577,7 +597,7 @@ var whReason = func() *regexp.Regexp {
 	return regexp.MustCompile(`^(the body is not JSON|the body holds bytes that are not UTF-8|` +
 		`body: expected an object, got ` + got + `|` +
 		`payment(\.` + field + `)?: (missing|duplicate field|expected ` + want + `, got ` + got + `)|` +
-		`payment\.(id|status): empty|payment\.(time|completedTime): an integer out of range|` +
+		`payment\.(id|currencyCode|status): empty|payment\.(time|completedTime): an integer out of range|` +
 		`payment\.amount: a number out of range)$`)
 }()
 

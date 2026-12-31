@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -53,12 +56,31 @@ type APIOptions struct {
 	// IngressURL is where the bank posts events to this relay: the URL
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
+	//
+	// Its host and port are written as for a target registered over HTTP: a
+	// DNS name in ASCII (its xn-- form), without "_", or an IP address in
+	// canonical form, and no empty port or one with a leading zero. Plain
+	// http, a private address and any port are allowed. [New] also refuses an
+	// address with a backslash, text that is not UTF-8 or a path segment "."
+	// or "..".
 	IngressURL string
 
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// AdminSecret is the operator's credential: everything over
-	// /relay/v1 without the bank token. Optional; at least 32 characters
-	// and not in the form of a relay key. The relay keeps only its
-	// SHA-256.
+	// /relay/v1 without the bank token. Optional; at least 32 characters,
+	// not in the form of a relay key, with no space or tab at either end
+	// and no other control character anywhere: X-Token cannot carry them,
+	// so the secret would never match. Nor with a character outside ASCII,
+	// which the SDK's own clients refuse in a token. The relay keeps only its SHA-256.
 	//
 	// Removing it pauses the admin's targets at the next start. Changing
 	// its value does not: delete by hand the targets that were added with
@@ -75,13 +97,23 @@ type APIOptions struct {
 	// URLs. [New] reads it, makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
-	// path is replaced by a regular file. One process per state file: two
-	// relays sharing it overwrite each other, and the last write wins.
+	// path is replaced by a regular file. A relative path is made absolute
+	// once, in [New], which fails if the working directory is unknown. New
+	// also fails, with an error that matches [fs.ErrNotExist], if the
+	// directory of the file does not exist; it does not create one.
+	//
+	// One relay at a time has the file: [New] locks the file with the same
+	// name and ".lock" beside it, waits up to 30 s for another process or
+	// relay to end, and then fails with [ErrStateFileInUse]. Stop the old
+	// process before, or while, the new one starts, and give both the same
+	// path, not a link to the file: see "One process at a
+	// time" in the package documentation. Keep the file on a local disk.
 	//
 	// A target in it that the options no longer allow (IngressURL,
 	// AllowPrivateTargets or MaxTargets changed, or its owner's credential
 	// is not set) is loaded paused and reported to OnError with its id and
-	// owner; the file keeps it as it was.
+	// owner; the file keeps it as it was. A file that is damaged stops
+	// [New]: see "State file" in the package documentation.
 	StateFile string
 
 	// TrustedProxies are the reverse proxies in front of the API. Only
@@ -95,7 +127,9 @@ type APIOptions struct {
 	//
 	// An IPv4-mapped prefix means the IPv4 prefix it holds:
 	// ::ffff:10.0.0.0/104 is 10.0.0.0/8, and ::ffff:0:0/96 is 0.0.0.0/0,
-	// every IPv4 address. [New] refuses a mapped prefix shorter than /96.
+	// every IPv4 address. [New] refuses a mapped prefix shorter than /96,
+	// and any other IPv6 prefix that covers the mapped range, such as ::/0:
+	// it would match no IPv4 proxy.
 	// List only your own proxies: the X-Forwarded-For of every address in
 	// these prefixes is believed.
 	TrustedProxies []netip.Prefix
@@ -114,9 +148,15 @@ type APIOptions struct {
 	MaxTargets int
 
 	// FailureTTL is how long a target registered over HTTP, or adopted,
-	// may go without a success: the first failed delivery after that
-	// removes it. 0 means 24 hours. Targets from Options.Targets are never
-	// removed.
+	// may fail: the time counts from its first failed attempt after a
+	// success, so one that gets no events is not failing. The first failed
+	// attempt after that time removes the target, once at least three events
+	// have been given up for it since it began to fail: the third attempt
+	// failed, or the answer was not one to retry. The attempts of one event
+	// count once. The events are counted in memory, so after a restart from
+	// zero; the time is in the state file. A paused target is not
+	// removed, and a failure of an attempt that a pause overtook does not count. 0 means 24 hours. Targets from
+	// Options.Targets are never removed.
 	FailureTTL time.Duration
 
 	// MaxPullBytes bounds the bodies of the events that wait to be pulled
@@ -141,6 +181,7 @@ func (o APIOptions) LogValue() slog.Value {
 		slog.Int("maxTargets", o.MaxTargets),
 		slog.Duration("failureTTL", o.FailureTTL),
 		slog.Int64("maxPullBytes", o.MaxPullBytes),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 	}
 	if o.AccountCheck != nil {
 		attrs = append(attrs, slog.Any("accountCheck", *o.AccountCheck))
@@ -155,6 +196,7 @@ func (o APIOptions) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.Lo
 
 // api is the state of the HTTP API.
 type api struct {
+	bodyTimeout    time.Duration
 	ingress        string
 	admin          *[sha256.Size]byte // nil: no admin secret
 	check          *accountCheck      // nil: the account token is refused
@@ -205,20 +247,50 @@ type api struct {
 	warnings []error
 	// write replaces the state file; a field so tests can slow it down.
 	write func(path string, data []byte) error
+	// lock is the open lock file of the state file, nil without one. It is
+	// held here until the last write is over (see endChanges): a file that
+	// nothing refers to is closed, and its lock lost. Guarded by changing.
+	lock *os.File
 }
 
-// newAPI checks o and reads the state file. static are the targets from
+// mappedRange is the first address of ::ffff:0:0/96. A prefix not written
+// in the mapped form holds it only when it holds the whole range.
+var mappedRange = netip.MustParseAddr("::ffff:0:0")
+
+// checkIngressURL checks an [APIOptions.IngressURL]. Its host and port are
+// written as for a target registered over HTTP; plain http, a private address
+// and any port are the operator's choice.
+func checkIngressURL(raw string) error {
+	invalid, insecure := errors.New("IngressURL"), errors.New("insecure")
+	if err := webhookurl.Check(raw, invalid, insecure); err != nil && !errors.Is(err, insecure) {
+		return err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		// Check has parsed it. The error of url.Parse quotes raw.
+		return fmt.Errorf("%w: it cannot be parsed", invalid)
+	}
+
+	if err := portAsWritten(u, invalid, "from 1 to 65535, without a leading zero", func(int) bool { return true }); err != nil {
+		return err
+	}
+	_, err = hostAsWritten(u, invalid)
+
+	return err
+}
+
+// newAPI checks o, and then locks and reads the state file. static are the targets from
 // code, which the API lists and may change until the process ends.
 func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
 		return nil, fmt.Errorf("%w: IngressURL is empty", ErrInvalidAPIOptions)
 	}
-	insecure := errors.New("insecure")
-	if err := webhookurl.Check(o.IngressURL, errors.New("IngressURL"), insecure); err != nil && !errors.Is(err, insecure) {
+	if err := checkIngressURL(o.IngressURL); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAPIOptions, err)
 	}
 	a := &api{
 		ingress:      o.IngressURL,
+		bodyTimeout:  o.BodyTimeout,
 		stateFile:    o.StateFile,
 		allowPrivate: o.AllowPrivateTargets,
 		maxKeys:      o.MaxKeys,
@@ -262,6 +334,21 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 		if _, ok := parseKey(s); ok {
 			return nil, fmt.Errorf("%w: AdminSecret has the form of a relay key", ErrInvalidAPIOptions)
 		}
+		// RFC 9110, 5.5: whitespace around a header's value is not part of
+		// it.
+		if strings.Trim(s, " \t") != s {
+			return nil, fmt.Errorf("%w: AdminSecret begins or ends with a space or a tab, which no X-Token can carry",
+				ErrInvalidAPIOptions)
+		}
+		// net/http answers 400 to a request with one of these in a header.
+		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+			return nil, fmt.Errorf("%w: AdminSecret has a control character, which no X-Token can carry", ErrInvalidAPIOptions)
+		}
+		// The rest of what a client of the SDK refuses as its token.
+		if auth.NewPersonal(s).SetAuth(&http.Request{Header: http.Header{}}) != nil {
+			return nil, fmt.Errorf("%w: AdminSecret has a character outside ASCII, or a space at an end, "+
+				"which the SDK's clients refuse in a token", ErrInvalidAPIOptions)
+		}
 		d := sha256.Sum256([]byte(s))
 		a.admin = &d
 	}
@@ -281,6 +368,9 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 				return nil, fmt.Errorf("%w: TrustedProxies[%d] is a mapped prefix shorter than /96", ErrInvalidAPIOptions, i)
 			}
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		} else if p.Contains(mappedRange) {
+			return nil, fmt.Errorf("%w: TrustedProxies[%d] covers the IPv4-mapped range but matches no IPv4 proxy; "+
+				"write IPv4 proxies as IPv4 prefixes, and one IPv6 address with /128, as ::1/128", ErrInvalidAPIOptions, i)
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}
@@ -292,12 +382,8 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 	}
 	a.keys = make(map[string]*apiKey)
 	if a.stateFile != "" {
-		keys, stored, err := loadState(a.stateFile)
-		if err != nil {
-			return nil, err
-		}
-		a.keys = keys
-		if err := a.restoreTargets(stored); err != nil {
+		// Last: the options are checked before the wait for the lock.
+		if err := a.openState(); err != nil {
 			return nil, err
 		}
 	}
@@ -495,7 +581,7 @@ func (r *Relay) listKeys(w http.ResponseWriter) {
 }
 
 func (r *Relay) issueKey(w http.ResponseWriter, req *http.Request) {
-	f, aerr := readKeyBody(w, req)
+	f, aerr := r.readKeyBody(w, req)
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -527,7 +613,7 @@ func (r *Relay) issueKey(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Relay) updateKey(w http.ResponseWriter, req *http.Request, id string) {
-	f, aerr := readKeyBody(w, req)
+	f, aerr := r.readKeyBody(w, req)
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -554,10 +640,10 @@ func (r *Relay) revokeKey(w http.ResponseWriter, req *http.Request, id string) {
 }
 
 // readKeyBody reads the body of a key request, at most maxBodyBytes.
-func readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
+func (r *Relay) readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError) {
+	data, err := bodyread.Read(w, req, maxBodyBytes, r.api.bodyTimeout)
 	if err != nil {
-		return keyFields{}, bodyError(err)
+		return keyFields{}, r.bodyError(err)
 	}
 	f, err := readKeyFields(data)
 	if err != nil {
@@ -571,14 +657,25 @@ var errShuttingDown = &apiError{
 	status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping",
 }
 
+// errBodyIncomplete is for a body that came too slowly and for one that
+// broke off: relay/1 has one answer for both.
+var errBodyIncomplete = &apiError{
+	status: http.StatusRequestTimeout, code: "BAD_REQUEST", text: "the body did not arrive whole",
+}
+
 // bodyError is the answer to a body that could not be read.
-func bodyError(err error) *apiError {
+func (r *Relay) bodyError(err error) *apiError {
+	if bodyread.Status(err) == http.StatusRequestTimeout {
+		r.reportError(errors.New("relay: request body read timed out"))
+
+		return errBodyIncomplete
+	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return badRequest(fmt.Sprintf("the body is larger than %d bytes", maxBodyBytes))
 	}
 
-	return badRequest("the body could not be read")
+	return errBodyIncomplete
 }
 
 func badRequest(text string) *apiError {
@@ -589,10 +686,24 @@ func badRequest(text string) *apiError {
 // error texts name fields, never values.
 func fieldsError(err error) *apiError {
 	if errors.Is(err, errBadFilter) {
-		return &apiError{status: http.StatusBadRequest, code: "BAD_FILTER", text: err.Error()}
+		return &apiError{status: http.StatusBadRequest, code: "BAD_FILTER", text: answerText(err)}
 	}
 
-	return badRequest(err.Error())
+	return badRequest(answerText(err))
+}
+
+// answerText is err's text for an answer, without the text of the errors it
+// wraps, "relay: bad filter: " and the like, which is for Go programs; an
+// answer has errCode for that.
+func answerText(err error) string {
+	text := err.Error()
+	for _, wrapped := range []error{errBadBody, errBadFilter, ErrInvalidKeyRequest, errBadURL, errAddressForbidden} {
+		if errors.Is(err, wrapped) {
+			text = strings.TrimPrefix(text, wrapped.Error()+": ")
+		}
+	}
+
+	return text
 }
 
 // keyError is the answer to an error of a key method.

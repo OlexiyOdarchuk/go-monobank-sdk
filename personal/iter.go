@@ -27,19 +27,27 @@ import (
 // ([monobank.WithStatementPacing]); transactions already yielded stay
 // with the caller when a later request fails.
 //
-// An empty accountID yields one [ErrEmptyID], before the range is
+// An empty or blank accountID yields one [ErrEmptyID], before the range is
 // looked at, and stops.
 //
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
-// [Client.TransactionsRange]; if to is before from, the iterator yields
-// one error, which matches [bank.ErrInvalidTimeRange], and stops.
+// [Client.TransactionsRange]; if from is not after 1970-01-01 UTC or to is before from, the
+// iterator yields one error, which matches [bank.ErrInvalidTimeRange], and
+// stops.
+//
+// A row that cannot be read, see [Client.Transactions], gives a
+// [monobank.RowError] in the place of the row, or before the rows of its page if
+// its time cannot be read, and the iterator goes on. Two pages can hold the same
+// row without a time, which is then reported twice. The loop above stops at such
+// an error and has not passed over a row; to read the rest, go on after it. Any
+// other error is the last thing the iterator yields.
 func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
-		if accountID == "" {
-			_ = yield(bank.Transaction{}, errEmptyAccountID)
+		if err := checkAccountID(accountID); err != nil {
+			_ = yield(bank.Transaction{}, err)
 
 			return
 		}
@@ -51,7 +59,7 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 			end = now
 		}
 		_, err := statement.Range(ctx, from, end, now, c.statementFetcher(ctx, accountID),
-			func(tx bank.Transaction) bool { return yield(tx, nil) })
+			yield)
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)
 		}

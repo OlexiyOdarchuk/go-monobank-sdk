@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -116,15 +117,9 @@ func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	if err != nil {
 		return nil, nil, fileError(err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var st stateFile
-	if err := dec.Decode(&st); err != nil {
-		// The decoder's error may quote the file: only its kind is kept.
-		return nil, nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
-	}
-	if st.Version != stateVersion {
-		return nil, nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
+	st, err := parseState(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errState, err)
 	}
 	for i, sk := range st.Keys {
 		k, err := sk.key()
@@ -149,6 +144,91 @@ func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	return keys, st.Targets, nil
 }
 
+// absolutePath fixes a relative path to the working directory of now, so
+// that a later change of it moves neither the saves nor the lock.
+func absolutePath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("%w: the path is relative and the working directory is unknown: %w", errState, withoutPath(err))
+	}
+	if runtime.GOOS == "windows" {
+		// Also for a path relative to a drive, such as C:relay.json.
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", fileError(err)
+		}
+
+		return abs, nil
+	}
+
+	// Not filepath.Abs, which cleans: "link/../relay.json" would be another
+	// file when link is a symbolic link.
+	return dir + string(filepath.Separator) + path, nil
+}
+
+// checkDirectory fails when there is no directory for the state file at path,
+// an absolute one. Without this New would start without a lock, and a second
+// relay could join it once somebody has made the directory. Any other trouble
+// is left to the lock and to the reading of the file.
+func checkDirectory(path string) error {
+	// Not filepath.Dir, which cleans: see absolutePath.
+	dir, _ := filepath.Split(path)
+	// Windows looks up "file\" as a name that is not valid.
+	separator := func(r rune) bool { return r == filepath.Separator || r == '/' && runtime.GOOS == "windows" }
+	if d := strings.TrimRightFunc(dir, separator); len(d) > len(filepath.VolumeName(dir)) {
+		dir = d
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: its directory does not exist: %w", errState, withoutPath(err))
+	case errors.Is(err, syscall.ENOTDIR), err == nil && !info.IsDir():
+		return fmt.Errorf("%w: its directory does not exist, as a part of the path is not a directory: %w",
+			errState, fs.ErrNotExist)
+	}
+
+	return nil
+}
+
+// openState locks the state file and puts what it holds in memory. Nothing
+// of it is read before the lock is held: the process that has it may still
+// write. Without a lock to be had, the relay works as if alone, with one
+// warning; without a directory for the file it does not start.
+func (a *api) openState() (err error) {
+	a.stateFile, err = absolutePath(a.stateFile)
+	if err != nil {
+		return err
+	}
+	if err := checkDirectory(a.stateFile); err != nil {
+		return err
+	}
+	a.lock, err = lockStateFile(a.stateFile)
+	if _, warns := errors.AsType[*noLockError](err); err != nil && !warns {
+		return err
+	}
+	if err != nil {
+		a.warnings = append(a.warnings, fmt.Errorf(
+			"%w: its lock file gave no lock, so nothing keeps out a second process with the same state file: %w",
+			errState, withoutPath(err)))
+	}
+	defer func() {
+		if err != nil {
+			releaseStateFile(a.lock)
+			a.lock = nil
+		}
+	}()
+	keys, stored, err := loadState(a.stateFile)
+	if err != nil {
+		return err
+	}
+	a.keys = keys
+
+	return a.restoreTargets(stored)
+}
+
 func (sk *stateKey) key() (*apiKey, error) {
 	if !validKeyID(sk.ID) {
 		return nil, errors.New("the id is not a key id")
@@ -157,10 +237,13 @@ func (sk *stateKey) key() (*apiKey, error) {
 	if err != nil || len(digest) != sha256.Size {
 		return nil, errors.New("sha256 is not a SHA-256 in hex")
 	}
-	if err := checkMaxTargets(sk.MaxTargets); err != nil {
-		return nil, err
+	expiresAt := sk.ExpiresAt
+	if expiresAt != nil && *expiresAt > maxExpiry {
+		// Written when the maximum was later.
+		latest := maxExpiry
+		expiresAt = &latest
 	}
-	// Scope was read by Filter.UnmarshalJSON, which validates it.
+	// parseState has checked maxTargets and the scope.
 	k := &apiKey{
 		id:        sk.ID,
 		createdAt: time.Unix(sk.CreatedAt, 0),
@@ -168,7 +251,7 @@ func (sk *stateKey) key() (*apiKey, error) {
 			name:       sk.Name,
 			scope:      sk.Scope,
 			maxTargets: sk.MaxTargets,
-			expiresAt:  fromUnixPtr(sk.ExpiresAt),
+			expiresAt:  fromUnixPtr(expiresAt),
 		},
 	}
 	copy(k.digest[:], digest)
@@ -213,19 +296,33 @@ func (a *api) startChange(ctx context.Context) error {
 	return nil
 }
 
-// waitForChange waits until the change in progress, if any, has ended.
-func (a *api) waitForChange() {
+// endChanges waits until the change in progress, if any, has ended, and
+// gives up the lock of the state file. Shutdown calls it once the workers
+// have ended: a change that gets its turn later sees that the relay is
+// stopping and writes nothing. A second call finds no lock to give up.
+func (a *api) endChanges() {
 	a.changing <- struct{}{}
+	releaseStateFile(a.lock)
+	a.lock = nil
 	<-a.changing
 }
 
 // unlockChanges ends the change and then reports its warnings: OnError
 // may change keys itself.
-func (a *api) unlockChanges() {
+func (a *api) unlockChanges() { a.reportAll(a.endChange()) }
+
+// endChange ends the change and returns its warnings, for the caller to
+// report.
+func (a *api) endChange() []error {
 	warnings := a.warnings
 	a.warnings = nil
 	<-a.changing
-	for _, err := range warnings {
+
+	return warnings
+}
+
+func (a *api) reportAll(errs []error) {
+	for _, err := range errs {
 		a.report(err)
 	}
 }

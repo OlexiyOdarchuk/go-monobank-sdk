@@ -10,7 +10,10 @@
 //	srv := monobanktest.NewServer(t)
 //	srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Test"})
 //	cli := personal.New("token", srv.Option())
-//	info, _ := cli.ClientInfo(ctx)  // returns what was stubbed above
+//	info, err := cli.ClientInfo(ctx) // returns what was stubbed above
+//	if err != nil {
+//		t.Fatal(err)
+//	}
 //
 // Builder coverage: [Server.WithClientInfo],
 // [Server.WithClientInfoWithoutBalances], [Server.WithRates],
@@ -20,6 +23,10 @@
 // personal/corporate + bank. For acquiring/business/installment/jar
 // use [Server.Handle] directly to add matching for the relevant
 // path.
+//
+// Webhooks without the bank: [NewPersonalWebhookSigner] signs those of the
+// personal and the corporate API, [NewAcquiringWebhookSigner] those of
+// acquiring, and [NewBusinessWebhookSigner] those of corp-api.
 package monobanktest
 
 import (
@@ -103,7 +110,7 @@ func (s *Server) Close() {
 //	cli := corporate.New(maker, srv.Option())
 //
 // The client keeps its default retries, so a route that always answers
-// 429 or 5xx gets three requests with pauses between them: about 1.5 s in
+// 429 or a 5xx but 501 and 505 gets three requests with pauses between them: about 1.5 s in
 // all, or up to 60 s if the route sends Retry-After. To test such an answer
 // at once, also pass monobank.WithRetry(1, 0, 0).
 func (s *Server) Option() monobank.Option {

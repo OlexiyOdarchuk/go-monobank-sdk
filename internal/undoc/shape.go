@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // maxScan bounds the part of a body the shape writer reads. A longer
@@ -19,7 +20,8 @@ const maxShapeDepth = 32
 // keeps the keys that are JSON names of the model at that place, in the
 // model's order, and merges every other key into one "?" after them. An
 // array merges its elements into one. Values of several types at one
-// place merge into a union of the types.
+// place merge into a union of the types. A hidden field, one in
+// sensitiveNames, is always shown as a string.
 type shape struct {
 	types  JSONType
 	fields []*shapeField
@@ -86,7 +88,7 @@ func (r *shapeReader) value(n *node, s *shape, depth int) error {
 			r.cut = true
 			s.types |= delimType(v)
 
-			return r.skip()
+			return skipRest(r.dec)
 		}
 		if v == '{' {
 			s.types |= Object
@@ -109,18 +111,8 @@ func (r *shapeReader) value(n *node, s *shape, depth int) error {
 		_, err := r.dec.Token()
 
 		return err
-	case string:
-		s.types |= String
-	case json.Number:
-		if bytes.ContainsAny([]byte(v), ".eE") {
-			s.types |= Number
-		} else {
-			s.types |= Integer
-		}
-	case bool:
-		s.types |= Bool
 	default:
-		s.types |= Null
+		s.types |= tokenType(tok)
 	}
 
 	return nil
@@ -142,7 +134,13 @@ func (r *shapeReader) object(n *node, s *shape, depth int) error {
 		case n != nil && n.kind == mapNode:
 			child = n.elem
 		}
-		if err := r.value(child, s.field(name, order), depth+1); err != nil {
+		val := s.field(name, order)
+		// By the key as it came: it may be one of a map, or unknown here.
+		if sensitiveKey(key) {
+			val.types |= String
+			val = &shape{}
+		}
+		if err := r.value(child, val, depth+1); err != nil {
 			return err
 		}
 	}
@@ -151,11 +149,11 @@ func (r *shapeReader) object(n *node, s *shape, depth int) error {
 	return err
 }
 
-// skip reads past the rest of an object or array whose opening delimiter
+// skipRest reads past the rest of an object or array whose opening delimiter
 // was read.
-func (r *shapeReader) skip() error {
+func skipRest(dec *json.Decoder) error {
 	for open := 1; open > 0; {
-		tok, err := r.dec.Token()
+		tok, err := dec.Token()
 		if err != nil {
 			return err
 		}
@@ -169,6 +167,27 @@ func (r *shapeReader) skip() error {
 	}
 
 	return nil
+}
+
+// tokenType is the type of the value that tok is or opens, read with
+// UseNumber.
+func tokenType(tok json.Token) JSONType {
+	switch v := tok.(type) {
+	case json.Delim:
+		return delimType(v)
+	case string:
+		return String
+	case json.Number:
+		if strings.ContainsAny(string(v), ".eE") {
+			return Number
+		}
+
+		return Integer
+	case bool:
+		return Bool
+	default:
+		return Null
+	}
 }
 
 func delimType(d json.Delim) JSONType {

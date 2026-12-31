@@ -1,6 +1,6 @@
 // Package useragent has the User-Agent that every client of the SDK
 // sends: the shared one and those of installment and jar, which do not
-// import the root package.
+// import the root package. The relay takes only the version from here.
 package useragent
 
 import (
@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"unicode"
 )
 
 const modulePath = "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -19,13 +18,18 @@ const modulePath = "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 // dependency: in the SDK's own tests and examples, or without build info.
 const develVersion = "(devel)"
 
-// Default returns "go-monobank-sdk/vX.Y.Z (linux; go1.26.2)". The version
-// is looked up once: debug.ReadBuildInfo walks the linker tables and is
-// not free.
+// Default returns "go-monobank-sdk/vX.Y.Z (linux; go1.26.2)". It is made
+// once: debug.ReadBuildInfo walks the linker tables and is not free.
 var Default = sync.OnceValue(func() string {
+	return fmt.Sprintf("go-monobank-sdk/%s (%s; %s)", Version(), runtime.GOOS, runtime.Version())
+})
+
+// Version returns the SDK's version in this build, "vX.Y.Z" or "(devel)".
+// The relay puts it after a product name of its own.
+var Version = sync.OnceValue(func() string {
 	info, _ := debug.ReadBuildInfo() // nil without build info
 
-	return fmt.Sprintf("go-monobank-sdk/%s (%s; %s)", version(info), runtime.GOOS, runtime.Version())
+	return version(info)
 })
 
 // version returns the SDK's version in the build that info describes, or
@@ -45,23 +49,27 @@ func version(info *debug.BuildInfo) string {
 }
 
 var (
-	errEmpty   = errors.New("the application part is empty")
-	errControl = errors.New("the application part has a line break or a control character")
+	errEmpty = errors.New("the application part is empty")
+	errChar  = errors.New("the application part has a character other than a space and visible ASCII")
 )
 
-// With returns [Default] with the application's part in front, the form
-// agreed with monobank-rs. An error does not hold the part.
+// With returns [Default] with the application's part in front. The form and
+// the rule are agreed with monobank-rs. By RFC 9110 a product is a token, and
+// characters outside ASCII are obsolete. Spaces and tabs at both ends are
+// dropped, then the part has to be visible ASCII and spaces. Unbalanced
+// parentheses are left to the caller. An error does not hold the part.
 func With(app string) (string, error) {
-	// Before the trimming, which would hide a line break at the end.
-	if strings.ContainsFunc(app, isControl) {
-		return "", errControl
-	}
-	app = strings.TrimSpace(app)
+	// Not TrimSpace, which would drop a line break at an end too and so
+	// accept it.
+	app = strings.Trim(app, " \t")
 	if app == "" {
 		return "", errEmpty
+	}
+	for i := range len(app) {
+		if app[i] < ' ' || app[i] > '~' {
+			return "", errChar
+		}
 	}
 
 	return app + " " + Default(), nil
 }
-
-func isControl(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }

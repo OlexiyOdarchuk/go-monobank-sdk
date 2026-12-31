@@ -316,10 +316,9 @@ func TestSetWebHook(t *testing.T) {
 	require.NoError(t, c.SetWebHook(context.Background(), "https://example.com/hook"))
 }
 
-// A statement row with "time":null is read as a row without a time. In a
-// full page it is the oldest row, which would end the range with rows of the
-// window unread and no error; the range stops with an error instead.
-func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
+// A statement row with "time":null counts for a full page, but not as its
+// oldest row, which would end the range with rows of the window unread.
+func TestTransactionsRange_rowWithNullTime(t *testing.T) {
 	var hits atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -339,16 +338,18 @@ func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
 
 	from := time.Unix(1_700_000_000, 0)
 	got, err := c.TransactionsRange(context.Background(), "acc", from, from.Add(time.Hour))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "row 251 of 500")
+	require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
+	assert.ErrorContains(t, err, "row 251: no time")
 	assert.NotContains(t, err.Error(), "no-time")
-	assert.Empty(t, got)
-	assert.Equal(t, int32(1), hits.Load())
+	seconds := map[int64]bool{}
+	for i := range got {
+		seconds[got[i].Time.Unix()] = true
+	}
+	assert.Equal(t, int32(8), hits.Load(), "3601 seconds, 499 new ones on a page")
+	// The bank of this test has no row at the 251st second of a page.
+	assert.GreaterOrEqual(t, len(seconds), 3601-8)
 
-	// A call for a single window does not page, so it still returns the row,
-	// with the zero time.
 	txs, err := c.Transactions(context.Background(), "acc", from, from.Add(time.Hour))
-	require.NoError(t, err)
-	require.Len(t, txs, bank.StatementMaxRows)
-	assert.True(t, txs[250].Time.IsZero())
+	require.ErrorContains(t, err, "row 251: no time")
+	assert.Len(t, txs, bank.StatementMaxRows-1)
 }

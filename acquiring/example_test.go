@@ -35,7 +35,7 @@ func ExampleClient_CreateInvoice() {
 		Amount:   4200, // 42.00 UAH in kopecks
 		Currency: 980,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   "order-2026-42",
+			Reference:   "order-2026-42-1", // new for every payment attempt
 			Destination: "Замовлення №42",
 		},
 		RedirectURL: "https://yourapp.example.com/done",
@@ -94,24 +94,6 @@ func ExampleClient_FinalizeInvoicePartial() {
 	fmt.Println(out.Status)
 }
 
-func ExampleClient_CancelInvoicePartial() {
-	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
-
-	// Refund 15.00 UAH of a paid invoice. A unique ExtRef finds this
-	// refund in InvoiceStatus(...).CancelList if the outcome is unclear.
-	// An amount of 0 returns ErrInvalidAmount and sends nothing, where
-	// CancelInvoice would refund the whole payment.
-	out, err := cli.CancelInvoicePartial(context.Background(), &acquiring.PartialCancelRequest{
-		InvoiceID: "p2_4Lq8sXv2mT",
-		ExtRef:    "refund-order-42-1",
-		Amount:    1_500,
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(out.Status)
-}
-
 func ExampleClient_Statement() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
@@ -122,7 +104,15 @@ func ExampleClient_Statement() {
 		log.Fatal(err)
 	}
 	for _, op := range items {
+		// A row can also be hold, processing or failure.
+		if op.Status != acquiring.StatusSuccess {
+			continue
+		}
 		fmt.Printf("%s · %s · %s\n", op.InvoiceID, op.Amount, op.Status)
+		// No status shows a refund: check CancelList before shipping.
+		for _, refund := range op.CancelList {
+			fmt.Printf("  refunded %s\n", refund.Amount)
+		}
 	}
 }
 
@@ -147,7 +137,8 @@ func ExampleReconcileStatement() {
 		{InvoiceID: "inv-1", Amount: money.New(14999, currency.UAH), Status: acquiring.StatusSuccess},
 	}
 	local := map[string]acquiring.LocalPayment{
-		"inv-1": {Amount: money.New(9999, currency.UAH)}, // локально інша сума
+		// Локально інша сума. Без Status рядок hold чи failure теж збігся б.
+		"inv-1": {Amount: money.New(9999, currency.UAH), Status: acquiring.StatusSuccess},
 	}
 
 	rec := acquiring.ReconcileStatement(stmt, local)
@@ -155,10 +146,9 @@ func ExampleReconcileStatement() {
 	// Output: false amount
 }
 
-// ClassifyCharge драйвить grace-логіку підписок: невдале списання при
-// живому токені — тимчасове (тримати доступ), мертвий токен — ні.
-func ExampleClassifyCharge() {
-	h := acquiring.ClassifyCharge(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated)
+// ClassifyChargeWithPaid дає пільговий період після першої оплати.
+func ExampleClassifyChargeWithPaid() {
+	h := acquiring.ClassifyChargeWithPaid(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated, 1)
 	fmt.Println(h, h.GraceEligible())
 	// Output: charge_failed true
 }
@@ -182,11 +172,20 @@ func ExampleClient_PollInvoice() {
 
 func ExampleNewWebhookHandler() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
+	orders := map[string]money.Money{}
 
 	h, err := acquiring.NewWebhookHandler(context.Background(), acquiring.WebhookHandlerOptions{
 		Keys:  cli,
 		Dedup: acquiring.NewMemoryDeduper(4096), // у проді — persistent
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
+			// orders — ваше сховище: сума й валюта рахунку за InvoiceID,
+			// який повернув CreateInvoice. Самого Reference
+			// для оплати замало.
+			want, ok := orders[inv.InvoiceID]
+			if !ok || inv.Amount != want {
+				fmt.Println("invoice", inv.InvoiceID, "потребує перевірки")
+				return nil
+			}
 			fmt.Println("invoice", inv.InvoiceID, "→", inv.Status)
 			return nil // помилка → 500 → Mono ретраїть
 		},
@@ -236,7 +235,7 @@ func ExampleSignMonoPayOrder() {
 		Amount:   5000, // 50.00 UAH in kopecks
 		Currency: currency.UAH,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   "order_123456",
+			Reference:   "order_123456-1", // new for every payment attempt
 			Destination: "Чай & кава <100 г>",
 		},
 	}); err != nil {
@@ -255,5 +254,5 @@ func ExampleSignMonoPayOrder() {
 	fmt.Println(string(payload))
 	// Output:
 	// true
-	// {"amount":5000,"ccy":980,"merchantPaymInfo":{"reference":"order_123456","destination":"Чай & кава <100 г>"}}
+	// {"amount":5000,"ccy":980,"merchantPaymInfo":{"reference":"order_123456-1","destination":"Чай & кава <100 г>"}}
 }

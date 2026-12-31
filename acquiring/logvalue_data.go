@@ -101,9 +101,8 @@ func (it CancelItem) Format(f fmt.State, verb rune) { redact.Format(f, verb, it.
 
 // LogValue implements [slog.LogValuer]. fmt does not call methods on
 // unexported fields, so the basket masks its lines itself: it shows
-// their number and total. The text of a refused line's error quotes
-// its name, so only the presence of the error is shown;
-// [Basket.Build] returns it.
+// their number and total, and of a refused line only the presence of its
+// error, which [Basket.Build] returns.
 func (b Basket) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("items", len(b.items)),
@@ -273,6 +272,7 @@ func (r PaymentDirectResponse) LogValue() slog.Value {
 		slog.String("tdsUrl", redact.URL(r.TDSUrl)),
 		slog.String("status", string(r.Status)),
 		slog.String("failureReason", r.FailureReason),
+		slog.String("errCode", r.ErrCode),
 		slog.String("amount", r.Amount.String()),
 		slog.String("ccy", r.Currency.String()),
 		slog.String("createdDate", r.CreatedDate),
@@ -396,6 +396,32 @@ func (l SubmerchantList) LogValue() slog.Value {
 // misplaced %w, which fmt handles itself), the masked view that
 // [SubmerchantList.LogValue] gives slog.
 func (l SubmerchantList) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. The name can be that of a person,
+// so it is hidden.
+func (t Terminal) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("code", t.Code),
+		slog.String("name", redact.Secret(t.Name)),
+		slog.String("terminal", t.Terminal),
+	)
+}
+
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
+// [Terminal.LogValue] gives slog.
+func (t Terminal) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. It shows the length of the
+// list.
+func (l TerminalListResponse) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("list", len(l.List)))
+}
+
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
+// [TerminalListResponse.LogValue] gives slog.
+func (l TerminalListResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. A receiver can be a person,
 // so the tax number and the name are hidden.

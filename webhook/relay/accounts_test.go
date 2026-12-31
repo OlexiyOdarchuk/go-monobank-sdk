@@ -141,6 +141,41 @@ func TestClientInfoTimeoutOfTheClientIsReportedAsItIs(t *testing.T) {
 	})
 }
 
+// A limiter that refuses a wait past the 3 s reads as them running out.
+func TestClientInfoRefusedByTheLimiterTookTooLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spent := monobank.NewLimiter(time.Minute, 1)
+		require.NoError(t, spent.Wait(t.Context()))
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("client-info: %w", spent.Wait(ctx))
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		start := time.Now()
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Less(t, time.Since(start), accountsWait)
+		assert.Contains(t, log.text(), "took too long")
+	})
+}
+
+// A pause that was refused after a failure is reported with that failure.
+func TestClientInfoFailureBeforeARefusedWaitIsReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spent := monobank.NewLimiter(time.Minute, 1)
+		require.NoError(t, spent.Wait(t.Context()))
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("%w: %w", spent.Wait(ctx), errors.New("connection reset"))
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Contains(t, log.text(), "connection reset")
+		assert.NotContains(t, log.text(), "took too long")
+	})
+}
+
 func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
@@ -156,7 +191,7 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, r.Forward(context.Background(), d))
 		assert.Equal(t, time.Second, time.Since(start))
-		assert.Contains(t, log.text(), "took too long")
+		assert.Equal(t, reportLate+"\n", log.text())
 
 		// A second delivery waiting for the first one's read stops waiting
 		// 3 s after it arrived too.
@@ -174,11 +209,12 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 		assert.Equal(t, 3*time.Second, time.Since(start))
 		<-done
 		assert.Zero(t, l.count())
+		shutdownNow(t, r)
 	})
 }
 
-// The owner's client retries a 429 by itself, so what it returns when the
-// 3 s run out holds both the deadline and the bank's answer. The report
+// A reader of the caller's own may retry a 429, so what it returns when the
+// time runs out holds both the deadline and the bank's answer. The report
 // names the answer: that is what the program's owner can act on.
 func TestUnreadableClientInfoNamesTheAnswerNotTheDeadline(t *testing.T) {
 	for name, retryAfter := range map[string]string{"pause refused": "20", "waiting for the limiter": ""} {
@@ -197,7 +233,7 @@ func TestUnreadableClientInfoNamesTheAnswerNotTheDeadline(t *testing.T) {
 					})))
 				l := &attemptLog{answer: answerWith(ok200)}
 				var log errs
-				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				r := newRelay(t, Options{Owner: &ownReader{Client: info}, OnError: log.add}, l)
 
 				assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
 				assert.Contains(t, log.text(), "HTTP 429")
@@ -228,7 +264,7 @@ func TestNewChecksTargetsAndAccounts(t *testing.T) {
 		{"no accounts", Options{Targets: []Target{{URL: "https://h/secret"}}}, ErrInvalidAccounts},
 		{"empty id", Options{Accounts: []string{"a", ""}, Targets: []Target{{URL: "https://h/secret"}}}, ErrInvalidAccounts},
 		{"ok: https", Options{Accounts: []string{"a"}, Targets: []Target{{URL: "https://h/secret"}}}, nil},
-		{"ok: loopback http", Options{AnyAccount: true, Targets: []Target{{URL: "http://127.0.0.1:8080/secret"}, {URL: "http://localhost/secret"}}}, nil},
+		{"ok: loopback http", Options{AnyAccount: true, Targets: []Target{{URL: "http://127.0.0.1:8080/secret"}, {URL: "http://localhost/secret"}, {URL: "http://LOCALHOST/other"}}}, nil},
 		{"ok: http allowed", Options{AnyAccount: true, Targets: []Target{{URL: "http://budget:8080/secret", AllowInsecure: true}}}, nil},
 		{"ok: no targets", Options{}, nil},
 	} {

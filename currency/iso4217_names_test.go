@@ -31,7 +31,8 @@ XPF953 XPT962 XSU994 XTS963 XUA965 XXX999 YER886 ZAR710 ZMW967 ZWG924
 
 func TestParse_ISO4217(t *testing.T) {
 	entries := strings.Fields(listOne)
-	assert.Len(t, alpha3, len(entries), "the table has exactly the codes of List One")
+	const withdrawn = 9 // see TestWithdrawnCodes
+	assert.Len(t, alpha3, len(entries)+withdrawn, "the table has the codes of List One and the withdrawn ones")
 	for _, e := range entries {
 		n, err := strconv.Atoi(e[3:])
 		require.NoError(t, err)

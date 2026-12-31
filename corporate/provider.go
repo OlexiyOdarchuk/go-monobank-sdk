@@ -2,18 +2,30 @@ package corporate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // RenameStatus is the state of a company name change request, the
 // value of [RenameRequestView.Status]. The bank may add states, so an
 // unknown value still decodes.
 type RenameStatus string
+
+// is compares without regard to the letter case and to spaces at the ends.
+func (s RenameStatus) is(other RenameStatus) bool {
+	return strings.EqualFold(strings.TrimSpace(string(s)), string(other))
+}
 
 // Possible RenameStatus values, as the spec lists them for
 // renameRequest.status.
@@ -154,8 +166,7 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 
 // RenameCancel cancels the company's pending name change while it
 // awaits a signature or review. If the bank is still preparing the
-// document, it recommends trying again in a second. On success the
-// bank documents renameRequest.status as [RenameCanceled].
+// document, it recommends trying again in a second.
 //
 // The request is sent once, without the client's automatic retries,
 // even with monobank.WithUnsafeRetries: if the bank canceled the
@@ -163,16 +174,52 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // cancellation that worked as a failure. After a timeout or a 5xx the
 // request may already be canceled: [Client.GetSettings] shows the state
 // of the name change request in [Settings.RenameRequest].
+//
+// The spec promises renameRequest.status = canceled. An answer with another
+// status, or without one (that error wraps monobank.ErrEmptyResponse), is an
+// error that says that the change may have been canceled: look at GetSettings
+// too. The result is returned beside it. The letter case does not matter. Another
+// field of an unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
-	// monobank:endpoint POST /personal/corp/rename/cancel
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out ProviderInfo
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out), http.StatusOK); err != nil {
 		return nil, err
 	}
+
+	const may = "the name change may have been canceled"
+	if err := requireRename(seen, &out, may); err != nil {
+		return &out, err
+	}
+	if !out.RenameRequest.Status.is(RenameCanceled) {
+		seen.Drop()
+
+		return &out, renameUnknown(jsonfield.Unusable(errors.New("corporate: the renameRequest of the response is not canceled")), may)
+	}
+
 	return &out, nil
+}
+
+// requireRename returns an error for an answer to a rename call without a
+// request or without its status. may says what may have been done.
+func requireRename(seen *undocopt.Answer, out *ProviderInfo, may string) error {
+	path := "renameRequest"
+	if out.RenameRequest != nil && *out.RenameRequest != (RenameRequestView{}) {
+		if strings.TrimSpace(string(out.RenameRequest.Status)) != "" {
+			return nil
+		}
+		path = "renameRequest.status"
+	}
+
+	return renameUnknown(seen.Missing(path, nofield.Error("corporate: the response has no "+path)), may)
+}
+
+func renameUnknown(err error, may string) error {
+	return notsent.Openf("%w; %s, look at RenameRequest of GetSettings", err, may)
 }

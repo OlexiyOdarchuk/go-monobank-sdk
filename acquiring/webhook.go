@@ -5,12 +5,17 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
+	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 )
 
 // Webhook verification errors.
@@ -32,7 +37,8 @@ var (
 	// a genuine delivery that arrives late is stale too.
 	ErrWebhookStale = errors.New("acquiring: webhook modifiedDate is older than maxAge")
 	// ErrWebhookNoTimestamp is returned by [VerifyWebhookFresh] when
-	// modifiedDate is absent or cannot be parsed.
+	// modifiedDate is absent, cannot be parsed or is in year 1, which is no
+	// date.
 	ErrWebhookNoTimestamp = errors.New("acquiring: webhook is missing a parseable modifiedDate")
 )
 
@@ -43,8 +49,14 @@ var (
 // function strips both wrappers and returns a ready
 // *ecdsa.PublicKey.
 //
-//	keyResp, _ := cli.PubKey(ctx)
+//	keyResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
 //	pub, err := acquiring.ParsePubKey([]byte(keyResp.Key))
+//	if err != nil {
+//		return err
+//	}
 //	// ... use pub for VerifyWebhook
 //
 // See also [ServerKey.Public] for convenience.
@@ -101,10 +113,19 @@ func (k *ServerKey) Public() (*ecdsa.PublicKey, error) {
 // [Client.PubKey] and cache it; the docs say to re-request it only
 // when verification with the current key stops working.
 //
-//	pubResp, _ := cli.PubKey(ctx)
-//	pub, _ := pubResp.Public()
+//	pubResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	pub, err := pubResp.Public()
+//	if err != nil {
+//		return err
+//	}
+//
+//	// In the handler that receives the webhook:
 //	if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
-//	    http.Error(w, "bad sig", http.StatusUnauthorized); return
+//		http.Error(w, "bad sig", http.StatusUnauthorized)
+//		return
 //	}
 //
 // IMPORTANT: a valid signature only proves the body came from Mono
@@ -121,9 +142,9 @@ func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
 	}
-	sig, err := base64.StdEncoding.DecodeString(xSign)
+	sig, err := decodeSignature(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+		return err
 	}
 	hash := sha256.Sum256(body)
 	if !ecdsa.VerifyASN1(pub, hash[:], sig) {
@@ -132,9 +153,25 @@ func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	return nil
 }
 
+// decodeSignature decodes X-Sign and refuses what no key can verify: not
+// base64, or not an ASN.1 sequence of two integers.
+func decodeSignature(xSign string) ([]byte, error) {
+	sig, err := base64.StdEncoding.DecodeString(xSign)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+	}
+	var der struct{ R, S *big.Int }
+	if rest, err := asn1.Unmarshal(sig, &der); err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("%w: X-Sign is not DER", ErrBadSignature)
+	}
+
+	return sig, nil
+}
+
 // parseModifiedDate tolerates the small set of layouts Mono has been
 // seen to use for modifiedDate over the years. Accepts RFC3339 with
-// optional milli/nano fractions and an optional trailing Z.
+// optional milli/nano fractions and an optional trailing Z. One in year 1 is no
+// date, see [noDate].
 func parseModifiedDate(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, ErrWebhookNoTimestamp
@@ -146,11 +183,36 @@ func parseModifiedDate(s string) (time.Time, error) {
 		"2006-01-02T15:04:05Z",
 		"2006-01-02 15:04:05",
 	} {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := time.Parse(layout, s); err == nil && !noDate(t) {
 			return t, nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
+}
+
+// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook. Of
+// two dates neither is the state's.
+func bodyModifiedDate(body []byte) (time.Time, error) {
+	var probe struct {
+		ModifiedDate string `json:"modifiedDate"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return time.Time{}, fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
+	}
+
+	root, _ := eventjson.Read(body)
+	object, _ := root.(eventjson.Object)
+	dates := 0
+	for _, m := range object {
+		if strings.EqualFold(m.Key, "modifiedDate") {
+			dates++
+		}
+	}
+	if dates > 1 {
+		return time.Time{}, fmt.Errorf("%w: modifiedDate is repeated", ErrWebhookNoTimestamp)
+	}
+
+	return parseModifiedDate(probe.ModifiedDate)
 }
 
 // VerifyWebhookFresh is VerifyWebhook plus a check that the payload's
@@ -171,21 +233,13 @@ func parseModifiedDate(s string) (time.Time, error) {
 //
 // Returns [ErrBadSignature] / [ErrBadSignatureEncoding] /
 // [ErrMissingPubKey] for crypto failures, [ErrWebhookNoTimestamp]
-// when modifiedDate is missing or unparseable, and [ErrWebhookStale]
-// when the payload is too old.
+// when modifiedDate is missing, repeated, unparseable or in year 1, which is no
+// date, and [ErrWebhookStale] when the payload is too old.
 func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge time.Duration) error {
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
 		return err
 	}
-	// Parse just modifiedDate without forcing a full ParseWebhook so
-	// callers cannot accidentally rely on partially-trusted data.
-	var probe struct {
-		ModifiedDate string `json:"modifiedDate"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
-		return fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
-	}
-	t, err := parseModifiedDate(probe.ModifiedDate)
+	t, err := bodyModifiedDate(body)
 	if err != nil {
 		return err
 	}
@@ -209,17 +263,53 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // webhook is sent. This function does not filter by status: an
 // "expired" body decodes like any other.
 //
+// A field that is absent or null is left at its zero value, so check that
+// InvoiceID, Status, Amount and Currency came before acting on the state;
+// [WebhookHandler] does. A ccy of 0 is no currency either: Currency is 0 when
+// the ccy was absent, null or 0. A blank one is an error, and so is a number or
+// a text that is no currency code: a code is 1 to 999. In CancelList,
+// where the spec does not require a ccy, a blank one is 0 too. An entry of
+// CancelList that is null or has no status is left with an empty Status, though
+// the spec requires one: a refund that is not known to be done.
+//
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —
 // the webhook with the larger modifiedDate is the current one — so do
 // not let an older state overwrite a newer one.
 //
+// A body in which an object, at any depth, has a key twice is an error: which
+// of the two values the bank meant is not known. The names of the SDK's
+// fields count as the same key in any letter case, as encoding/json matches
+// them; any other key only when it is the same. The error names the field,
+// and never a key the SDK does not know.
+//
 // Always verify the signature with [VerifyWebhook] before parsing —
 // otherwise anyone can send a fake payload.
 func ParseWebhook(body []byte) (*InvoiceStatusResponse, error) {
+	out, err := decodeWebhook(body)
+	if err != nil {
+		return nil, err
+	}
+	if out.Currency == 0 {
+		var has struct {
+			Currency json.RawMessage `json:"ccy"`
+		}
+		if json.Unmarshal(body, &has) == nil && blank(has.Currency) {
+			return nil, errors.New("acquiring: decode webhook: ccy: blank")
+		}
+	}
+
+	return out, nil
+}
+
+// decodeWebhook is [ParseWebhook] that takes a blank ccy for 0.
+func decodeWebhook(body []byte) (*InvoiceStatusResponse, error) {
 	var out InvoiceStatusResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("acquiring: decode webhook: %w", err)
+	}
+	if reason := repeatedKey(body); reason != "" {
+		return nil, fmt.Errorf("acquiring: decode webhook: %s", reason)
 	}
 	return &out, nil
 }

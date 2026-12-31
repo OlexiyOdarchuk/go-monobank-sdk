@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -72,9 +74,9 @@ type SubscriptionWebHookURLs struct {
 //	"1m"  — monthly
 //	"1y"  — yearly
 //
-// The docs give only these examples and no further rules (whether N
-// may be 0 or how large it may be is not stated). The SDK does not
-// pre-validate the format — stick to the documented shape.
+// The docs give only these examples and no further rules. Another form, and
+// an N of 0, which names no interval, returns [ErrInvalidRequest] before
+// the request; how large N may be is left to the bank.
 type SubscriptionCreateRequest struct {
 	Amount      int64                    `json:"amount"`
 	Currency    currency.Code            `json:"ccy,omitempty"`
@@ -256,29 +258,39 @@ type SubscriptionPaymentsOptions struct {
 // Interval (for example "1m") against the tokenized card on its own.
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
-// Amount returns [ErrInvalidAmount] and nothing is sent.
+// Amount returns [ErrInvalidAmount], a Currency that is neither 0 nor 1 to
+// 999, or a negative Validity, [ErrInvalidRequest], and nothing is sent.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries].
+// After a lost response, a missing list entry does not rule out an
+// active subscription. Confirm the outcome before creating another.
+//
+// An answer with an errCode, an errorCode or an errorDescription is an error.
+// If it has the subscriptionId or the pageUrl too, the result comes with the error: something may have been created.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
-	// monobank:endpoint POST /api/merchant/subscription/create
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if err := requirePositiveAmount("a subscription", in.Amount); err != nil {
+	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+	if err := checkCurrencyAndValidity("SubscriptionCreateRequest", in.Currency, in.Validity); err != nil {
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	if err := checkInterval(in.Interval); err != nil {
+		return nil, err
+	}
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/create", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionCreateResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(SubscriptionCreateResponse), askedFor{}, fieldSubscriptionID, fieldPageURL)
 }
 
 // SubscriptionEdit manages an existing subscription. The only
@@ -288,24 +300,43 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries],
+// with or without a refund: a repeat could refund twice, or report a
+// cancellation that worked as a failure.
+//
+// With RefundAmount > 0, the outcome is unknown after a lost response.
+// Do not resend automatically; check the subscription first
+// ([Client.SubscriptionStatus]). It shows whether the subscription is
+// cancelled, but has no field for the refund, so a cancelled status does
+// not prove that the refund was made. Do not refund again until the bank
+// confirms the outcome.
+//
+// An empty or blank SubscriptionID returns [ErrEmptyID], an Action other
+// than cancel [ErrInvalidRequest], and nothing is sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
-	// monobank:endpoint POST /api/merchant/subscription/edit
 	if in == nil {
 		return ErrNilRequest
 	}
+	if blankID(in.SubscriptionID) {
+		return emptyID("SubscriptionID")
+	}
 	if in.RefundAmount < 0 {
-		return fmt.Errorf("%w: a refund amount cannot be negative, got %d", ErrInvalidAmount, in.RefundAmount)
+		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
 	}
-	body, err := json.Marshal(in)
+	if in.Action != SubscriptionCancel {
+		return invalid("SubscriptionEditRequest.Action must be cancel")
+	}
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/edit", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, askedFor{field: fieldSubscriptionID, id: in.SubscriptionID})
 }
 
 // SubscriptionRemove invalidates a subscription that has not been
@@ -313,30 +344,36 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // To stop a subscription that already has charges, use
 // [Client.SubscriptionEdit] with [SubscriptionCancel], optionally with
 // RefundAmount.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// if the bank removed the subscription and only the answer was lost, a
+// repeat could report that as a failure.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
-	// monobank:endpoint POST /api/merchant/subscription/remove
-	if subscriptionID == "" {
-		return ErrEmptyID
+	if blankID(subscriptionID) {
+		return emptyID("subscriptionID")
 	}
-	body, err := json.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID})
+	body, err := reqtext.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/remove", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, askedFor{field: fieldSubscriptionID, id: subscriptionID})
 }
 
 // SubscriptionStatus returns the subscription's current state:
 // dates, charge counters, the bound card. Use for reconciliation
 // against your own DB.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) (*SubscriptionStatusResponse, error) {
-	// monobank:endpoint GET /api/merchant/subscription/status
-	if subscriptionID == "" {
-		return nil, ErrEmptyID
+	if blankID(subscriptionID) {
+		return nil, emptyID("subscriptionID")
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", subscriptionID)
@@ -345,20 +382,31 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readObject(c, req, new(SubscriptionStatusResponse), askedFor{field: fieldSubscriptionID, id: subscriptionID},
+		fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
 }
 
 // SubscriptionList returns a page of the merchant's subscriptions
 // for the given period. opts.DateFrom is required. Limit/Page drive
-// pagination (API defaults: limit=20, page=1).
+// pagination (API defaults: limit=20, page=1); zero leaves it to the
+// default. A DateTo before DateFrom returns [ErrInvalidPeriod] and a
+// negative Limit or Page [ErrInvalidRequest], before the request.
+//
+// A row whose ID, status or amount cannot be read is left out and named in
+// the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, error) {
-	// monobank:endpoint GET /api/merchant/subscription/list
+	out, _, _, err := c.subscriptionList(ctx, opts)
+
+	return out, err
+}
+
+func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, []json.RawMessage, pageNumber, error) {
 	if opts.DateFrom.IsZero() {
-		return nil, fmt.Errorf("SubscriptionList: DateFrom is required")
+		return nil, nil, pageNumber{}, fmt.Errorf("SubscriptionList: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, nil, pageNumber{}, err
 	}
 	q := url.Values{}
 	// The docs ask for RFC 3339 and their example carries an offset
@@ -381,24 +429,62 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/subscription/list?"+q.Encode(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionsListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	var place pageNumber
+	var raw []json.RawMessage // the rows
+	out, err := fetch(c, req, askedFor{}, func(o object) (*SubscriptionsListResponse, error) {
+		var err error
+		raw, err = o.list(fieldList, true)
+		if err != nil {
+			return nil, err
+		}
+		read, err := readRows(fieldList, fieldSubscriptionID, askedFor{}, raw, readSubscriptionListItem)
+		// The rows are in read, and the rest of the page is not money.
+		o.drop(fieldList)
+		place = o.pageNumber()
+		out, _ := decode[SubscriptionsListResponse](o)
+		out.List = read
+
+		return &out, err
+	}, fieldList)
+
+	return out, raw, place, err
 }
 
 // SubscriptionPayments returns a page of charges for a specific
-// subscription. opts.SubscriptionID and opts.DateFrom are required.
+// subscription. opts.SubscriptionID and opts.DateFrom are required. An
+// empty or blank SubscriptionID returns [ErrEmptyID] before the request. The
+// period and the page are checked as in [Client.SubscriptionList].
+//
+// A missing charge in this list does not establish that the buyer was
+// never charged. Reconcile before initiating another payment. If the list
+// is empty, first try an earlier DateFrom, then look at Summary.TotalPaid
+// from [Client.SubscriptionStatus] before taking access away; see
+// [ClassifyChargeWithPaid].
+//
+// The docs do not state the order of the charges, and a page holds 20 by
+// default. To find the latest one, read every page with
+// [Client.SubscriptionPaymentsAll] and compare ChargedAt.
+//
+// A charge whose status, amount or currency cannot be read is left out, and
+// a [monobank.RowError] comes together with the rest of the page.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
-	// monobank:endpoint GET /api/merchant/subscription/payments
-	if opts.SubscriptionID == "" {
-		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")
+	out, _, _, err := c.subscriptionPayments(ctx, opts)
+
+	return out, err
+}
+
+func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, []json.RawMessage, pageNumber, error) {
+	if blankID(opts.SubscriptionID) {
+		return nil, nil, pageNumber{}, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
 	}
 	if opts.DateFrom.IsZero() {
-		return nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")
+		return nil, nil, pageNumber{}, fmt.Errorf("SubscriptionPayments: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, nil, pageNumber{}, err
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", opts.SubscriptionID)
@@ -416,84 +502,126 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/subscription/payments?"+q.Encode(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionPaymentsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	var place pageNumber
+	var raw []json.RawMessage // the rows
+	asked := askedFor{field: fieldSubscriptionID, id: opts.SubscriptionID, rows: "payments"}
+	out, err := fetch(c, req, asked, func(o object) (*SubscriptionPaymentsResponse, error) {
+		var err error
+		raw, err = o.list("payments", true)
+		if err != nil {
+			return nil, err
+		}
+		read, err := readRows("payments", fieldSubscriptionID, asked, raw, readSubscriptionPayment)
+		// The rows are in read, and the rest of the page is not money.
+		o.drop("payments")
+		place = o.pageNumber()
+		out, _ := decode[SubscriptionPaymentsResponse](o)
+		out.Payments = read
+
+		return &out, err
+	}, "payments")
+
+	return out, raw, place, err
 }
 
 // SubscriptionListAll lazily iterates every page of
 // [Client.SubscriptionList]. Useful for a full pass without
 // managing Page by hand.
 //
-//	opts := acquiring.SubscriptionListOptions{DateFrom: from, Limit: 50}
+// Do not change subscriptions inside the loop. The bank gives the list by page
+// number, so one that leaves the list, such as a cancelled one with Status
+// [SubscriptionActive], moves the rest up: some of them are never seen, and
+// nothing reports it. Collect them first, then change them:
+//
+//	opts := acquiring.SubscriptionListOptions{Status: acquiring.SubscriptionActive, DateFrom: from, Limit: 50}
+//	var ids []string
 //	for s, err := range cli.SubscriptionListAll(ctx, opts) {
 //	    if err != nil { return err }
-//	    process(s)
+//	    ids = append(ids, s.SubscriptionID)
 //	}
+//	for _, id := range ids {
+//	    err := cli.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{
+//	        SubscriptionID: id, Action: acquiring.SubscriptionCancel,
+//	    })
+//	    if err != nil { return err }
+//	}
+//
+// A row that cannot be read gives a [monobank.RowError] after the readable rows
+// of its page, and a caller that does not stop at it gets the rest of the list.
+// Any other error is the last item. That includes a page with rows if no page said
+// what TotalPages is, since there may be more rows. An empty page before the
+// last one does not end the walk, but three of them in a row do, with an
+// error that matches [monobank.ErrEmptyResponse].
+//
+// The walk also ends with such an error when the bank does not give the page
+// asked for: its CurrentPage is another one, or, in answers without it, the
+// same page comes three times in a row while TotalPages says there are more.
+// The rows of that answer are not given. A bank that counts from 0 is
+// recognised by the first CurrentPage it gives. A page past the end, asked for
+// because the list shrank or by opts.Page, may be answered with the last page:
+// that ends the walk without an error, and so does a page with a TotalPages
+// below the page asked for and without a new row. In answers without a
+// CurrentPage a new row there is one that the walk has not given and that is not
+// on the page before. Rows with such a TotalPages and with the
+// number of the page asked for contradict each other, also in the first answer
+// of a walk that opts.Page starts past the end: that is an error as above, since
+// there may be more, and the rows are not given.
+//
+// A subscription that an earlier page has given, because the list moved
+// between two requests, is not given again. Ten pages in a row without a new
+// one, while TotalPages says there are more, end the walk with an error as
+// above.
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
-			}
+		id := func(s SubscriptionListItem) string { return s.SubscriptionID }
+		walkPages(ctx, opts.Page, id, yield, func(page int) (*rowsPage[SubscriptionListItem], error) {
 			cur := opts
 			cur.Page = page
-			resp, err := c.SubscriptionList(ctx, cur)
-			if err != nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
+			resp, raw, place, err := c.subscriptionList(ctx, cur)
+			if resp == nil {
+				return nil, err
 			}
-			for _, s := range resp.List {
-				if !yield(s, nil) {
-					return
-				}
-			}
-			if len(resp.List) == 0 || page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+
+			return &rowsPage[SubscriptionListItem]{resp.List, raw, place}, err
+		})
 	}
 }
 
 // SubscriptionPaymentsAll lazily iterates every page of
-// [Client.SubscriptionPayments] for a specific subscription.
+// [Client.SubscriptionPayments] for a specific subscription. Errors come as
+// in [Client.SubscriptionListAll].
+//
+// A charge that an earlier page has given, because a new one moved it to the
+// next page while the walk runs, is not given again. The API gives a charge
+// no id, so it is told by the moment of ChargedAt with the status, the amount
+// and the currency. Two charges alike in all of these on different pages are
+// given once. One whose status changed in between comes again with the new
+// status. A charge without a readable ChargedAt is never taken for another one.
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
-			}
+		walkPages(ctx, opts.Page, chargeKey, yield, func(page int) (*rowsPage[SubscriptionPayment], error) {
 			cur := opts
 			cur.Page = page
-			resp, err := c.SubscriptionPayments(ctx, cur)
-			if err != nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
+			resp, raw, place, err := c.subscriptionPayments(ctx, cur)
+			if resp == nil {
+				return nil, err
 			}
-			for _, p := range resp.Payments {
-				if !yield(p, nil) {
-					return
-				}
-			}
-			if len(resp.Payments) == 0 || page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+
+			return &rowsPage[SubscriptionPayment]{resp.Payments, raw, place}, err
+		})
 	}
+}
+
+// chargeKey tells a charge from the others of its subscription, "" if it has
+// no readable date: charges alike may then be two.
+func chargeKey(p SubscriptionPayment) string {
+	at, ok := readDate(p.ChargedAt)
+	if !ok {
+		return ""
+	}
+
+	return fmt.Sprintf("%s %s %d %d", at.UTC().Format(time.RFC3339Nano), p.Status, p.Amount, p.Currency)
 }

@@ -266,7 +266,7 @@ func TestSubscriptionList_omitsOptionalQueryParams(t *testing.T) {
 		assert.Empty(t, q.Get("status"))
 		assert.Empty(t, q.Get("limit"))
 		assert.Empty(t, q.Get("page"))
-		_, _ = w.Write([]byte(`{"pagination":{}}`))
+		_, _ = w.Write([]byte(`{"list":[],"pagination":{}}`))
 	})
 
 	_, err := c.SubscriptionList(context.Background(), SubscriptionListOptions{DateFrom: from})
@@ -322,9 +322,9 @@ func TestSubscriptionListAll_paginates(t *testing.T) {
 		page := r.URL.Query().Get("page")
 		switch page {
 		case "", "1":
-			_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s1"},{"subscriptionId":"s2"}],"pagination":{"totalItems":3,"itemsPerPage":2,"currentPage":1,"totalPages":2}}`))
+			_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s1","status":"active","amount":100},{"subscriptionId":"s2","status":"active","amount":100}],"pagination":{"totalItems":3,"itemsPerPage":2,"currentPage":1,"totalPages":2}}`))
 		case "2":
-			_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s3"}],"pagination":{"totalItems":3,"itemsPerPage":2,"currentPage":2,"totalPages":2}}`))
+			_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s3","status":"active","amount":100}],"pagination":{"totalItems":3,"itemsPerPage":2,"currentPage":2,"totalPages":2}}`))
 		default:
 			t.Fatalf("unexpected page %q", page)
 		}
@@ -344,7 +344,7 @@ func TestSubscriptionListAll_breakStops(t *testing.T) {
 	var calls int
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s1"},{"subscriptionId":"s2"}],"pagination":{"totalItems":4,"itemsPerPage":2,"currentPage":1,"totalPages":2}}`))
+		_, _ = w.Write([]byte(`{"list":[{"subscriptionId":"s1","status":"active","amount":100},{"subscriptionId":"s2","status":"active","amount":100}],"pagination":{"totalItems":4,"itemsPerPage":2,"currentPage":1,"totalPages":2}}`))
 	})
 	var n int
 	for _, err := range c.SubscriptionListAll(context.Background(),

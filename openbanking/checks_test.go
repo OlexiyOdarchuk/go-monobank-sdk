@@ -96,18 +96,18 @@ func requireRefusedAs(t *testing.T, err error, got *capture, text string) {
 
 func createPayment(t *testing.T, in *CreatePaymentRequest, opts InitiationOptions) (*capture, error) {
 	t.Helper()
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))
 	_, err := cli.CreatePayment(context.Background(), CreditTransfers, in, opts)
 
-	return got, err
+	return last(), err
 }
 
 func createConsent(t *testing.T, in *CreateConsentRequest, opts InitiationOptions) (*capture, error) {
 	t.Helper()
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"consentStatus":"received","consentId":"c1"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"consentStatus":"received","consentId":"c1"}`))
 	_, err := cli.CreateConsent(context.Background(), in, opts)
 
-	return got, err
+	return last(), err
 }
 
 // The spec's pattern of amount: -?[0-9]{1,14}(\.[0-9]{1,3})?, and a payment
@@ -495,25 +495,25 @@ var psuIPCalls = map[string]func(t *testing.T, ip string) (*capture, error){
 		return createConsent(t, validConsent(), InitiationOptions{PSU: PSU{IPAddress: ip}})
 	},
 	"Accounts": func(t *testing.T, ip string) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Accounts(context.Background(),
 			AccountsOptions{AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}})
 
-		return got, err
+		return last(), err
 	},
 	"Balances": func(t *testing.T, ip string) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Balances(context.Background(), "a1", AccountOptions{ConsentID: "c1", PSUIPAddress: ip})
 
-		return got, err
+		return last(), err
 	},
 	"Transactions": func(t *testing.T, ip string) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}, BookingStatus: BookingBooked,
 		})
 
-		return got, err
+		return last(), err
 	},
 }
 
@@ -572,11 +572,11 @@ func TestPSUIPAddress_form(t *testing.T) {
 // The spec's enum of TPP-SCA-Approach-Preference is REDIRECT, DECOUPLED.
 func TestStartPaymentAuthorisation_preference(t *testing.T) {
 	start := func(t *testing.T, preference SCAApproach) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"scaStatus":"started","authorisationId":"a1"}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"scaStatus":"started","authorisationId":"a1"}`))
 		_, err := cli.StartPaymentAuthorisation(context.Background(), CreditTransfers, "p1",
 			AuthorisationOptions{SCAApproachPreference: preference})
 
-		return got, err
+		return last(), err
 	}
 	for _, preference := range []SCAApproach{"REDIRECT", "DECOUPLED"} {
 		t.Run("sent/"+string(preference), func(t *testing.T) {

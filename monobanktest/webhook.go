@@ -31,7 +31,7 @@ import (
 //	signer := monobanktest.NewAcquiringWebhookSigner(t)
 //	srv := monobanktest.NewServer(t).WithAcquiringPubKey(signer)
 //	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
-//	    InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,
+//	    InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess, Currency: 980,
 //	})
 //	req := signer.Request(t, "POST", "/webhook", body)
 //	handler.ServeHTTP(rec, req) // X-Sign verifies against the served key

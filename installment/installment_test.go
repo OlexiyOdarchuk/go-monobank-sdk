@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,9 @@ func newClient(t *testing.T, handler http.HandlerFunc) (*installment.Client, *ht
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(srv.URL))
+	// Short pauses between the attempts of a read.
+	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(srv.URL),
+		installment.WithRetry(3, time.Millisecond, time.Millisecond))
 	require.NoError(t, err)
 	return c, srv
 }
@@ -254,27 +257,6 @@ func TestReturnOrder(t *testing.T) {
 	assert.Equal(t, "OK", resp.Status)
 }
 
-// The spec documents only "OK". ReturnOrder leaves Status to the caller,
-// as its godoc says, so another value or none is not an error.
-func TestReturnOrder_statusNotOK(t *testing.T) {
-	for name, body := range map[string]string{
-		"other value": `{"status":"DECLINED"}`,
-		"empty":       `{"status":""}`,
-		"absent":      `{}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(body))
-			})
-			resp, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o", StoreReturnID: "RET-1", Sum: installment.NewMoney(1, 0)})
-			require.NoError(t, err)
-			var want installment.ReturnResponse
-			require.NoError(t, json.Unmarshal([]byte(body), &want))
-			assert.Equal(t, want.Status, resp.Status)
-		})
-	}
-}
-
 func TestCheckPaid(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"fully_paid":true,"bank_can_return_money_to_card":true}`))
@@ -328,7 +310,7 @@ func TestDailyReport(t *testing.T) {
 func TestGuaranteeLetterPDF(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/order/guarantee/letter", r.URL.Path)
-		assert.Equal(t, "application/pdf", r.Header.Get("Accept"))
+		assert.Equal(t, "application/pdf, application/json", r.Header.Get("Accept"))
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write([]byte("%PDF-1.4 fake"))
 	})
@@ -429,6 +411,7 @@ func TestNew_rejectsInsecureBaseURL(t *testing.T) {
 func TestNew_allowsLoopbackHTTP(t *testing.T) {
 	for _, u := range []string{
 		"http://localhost:8080",
+		"http://LOCALHOST",
 		"http://127.0.0.1:9000",
 		"http://[::1]:8080",
 	} {

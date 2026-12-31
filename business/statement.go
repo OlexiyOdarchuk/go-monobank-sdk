@@ -7,7 +7,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Statement returns operations on account within [from, to]
@@ -19,22 +23,47 @@ import (
 // [ErrInvalidRequest] before any request is made, and a limit of 0 or
 // less is left out of the request, so the API default (10) applies. A
 // window the URL cannot carry is [ErrInvalidTimeRange], and it is
-// checked first. See [StatementDirection] for the order. The API takes
+// checked first. After the limit, an account that has not the form of an IBAN
+// returns [ErrInvalidRequest] without sending a request. See [StatementDirection]
+// for the order. The API takes
 // both bounds in whole seconds. [Client.StatementAll] sends a larger page
-// size as [StatementMaxLimit] instead of refusing it.
+// size, and 0, as [StatementMaxLimit].
 //
 // The spec states no maximum window, unlike the 31-day limit of the
 // Personal/Corporate Open API; it is not known whether the server
 // enforces one.
+//
+// A row that cannot be read is left out, and a [monobank.RowError] comes beside
+// the others. So is one without an amount, or with null for it; the error then
+// wraps [monobank.ErrEmptyResponse] too. A row without a time is returned with a
+// zero Time.
 // https://corp-api.monobank.ua/docs/#operation/get-statement
 func (c *Client) Statement(ctx context.Context, account string, from, to time.Time,
 	direction StatementDirection, limit int) (StatementItems, error) {
-	// monobank:endpoint GET /ext/v1/statement/{account}/{from}/{to}
+
+	page, err := c.statementPage(ctx, account, from, to, direction, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return page.items, lostRows("", page.lost)
+}
+
+// statementPage is an answer of [Client.Statement].
+type statementPage struct {
+	items StatementItems
+	lost  []rowerr.Lost
+	// came is the number of rows, the lost ones included.
+	came int
+}
+
+func (c *Client) statementPage(ctx context.Context, account string, from, to time.Time,
+	direction StatementDirection, limit int) (*statementPage, error) {
 
 	// Refuse to construct a URL with the zero value of time.Time,
-	// which encodes to Unix=-6795364578 and silently asks the bank for
-	// a window stretching to the year -290308. A "to" of zero is
-	// allowed and means "up to now".
+	// which encodes to Unix=-62135596800 and silently asks the bank for
+	// a window that starts in the year 1. A "to" of zero is allowed and
+	// means "up to now".
 	if from.IsZero() || from.Unix() < 0 {
 		return nil, fmt.Errorf("%w: from must be a real (post-epoch) time", ErrInvalidTimeRange)
 	}
@@ -46,6 +75,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	}
 	if limit > StatementMaxLimit {
 		return nil, fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, StatementMaxLimit)
+	}
+	if err := checkIBAN("account", account); err != nil {
+		return nil, err
 	}
 
 	uri := "/ext/v1/statement/" + url.PathEscape(account) + "/" + strconv.FormatInt(from.Unix(), 10)
@@ -63,15 +95,23 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 		uri += "?" + s
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out StatementItems
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var list rowerr.List[statementRow]
+	if err := c.do(req, &list, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return out, nil
+	out := make(StatementItems, len(list.Rows))
+	for i := range list.Rows {
+		out[i] = list.Rows[i].StatementItem
+	}
+	_ = seen.Rows(lostRows("", list.Lost)) // the caller makes it again
+
+	return &statementPage{out, list.Lost, list.Len()}, nil
 }
 
 // StatementMaxLimit is the largest limit the spec allows for
@@ -80,9 +120,9 @@ const StatementMaxLimit = 500
 
 // ErrStatementOrder is wrapped by the error [Client.StatementAll]
 // yields when a page is not oldest first, as the spec describes
-// direction=DOWN. The iterator pages by the time of the newest
-// operation on each page, so on a page in another order it would skip
-// operations; it stops instead.
+// direction=DOWN, or holds an operation outside the period it asked for.
+// The iterator pages by the time of the newest operation on each page, so
+// with such a page it would skip operations; it stops instead.
 var ErrStatementOrder = errors.New("business: statement page is not oldest first")
 
 // ErrStatementOverflow is matched by [*StatementOverflowError].
@@ -107,18 +147,29 @@ func (e *StatementOverflowError) Error() string {
 func (e *StatementOverflowError) Is(target error) bool { return target == ErrStatementOverflow }
 
 // ErrOperationRefRequired is returned by [Client.Operation] when both
-// id and externalReference are empty.
+// id and externalReference are empty or blank, or one of them is blank
+// without being empty.
 var ErrOperationRefRequired = errors.New("business: operation id or externalReference is required")
 
 // Operation returns a single operation by Mono's id or by your
 // externalReference; either one is enough, and an empty one is not
-// sent. Useful for confirming that your payment really landed in the
+// sent. One of whitespace only is refused with [ErrOperationRefRequired]
+// before the request. Useful for confirming that your payment really landed in the
 // statement.
+//
+// An answer without an id or an amount, or with null for it, is an error
+// wrapping [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-payment-from-statement
 func (c *Client) Operation(ctx context.Context, id, externalReference string) (*StatementItem, error) {
-	// monobank:endpoint GET /ext/v1/statement
-	if id == "" && externalReference == "" {
+	idBlank := strings.TrimSpace(id) == ""
+	blankReference := strings.TrimSpace(externalReference) == ""
+	switch {
+	case idBlank && blankReference:
 		return nil, ErrOperationRefRequired
+	case idBlank && id != "":
+		return nil, fmt.Errorf("%w: id is blank", ErrOperationRefRequired)
+	case blankReference && externalReference != "":
+		return nil, fmt.Errorf("%w: externalReference is blank", ErrOperationRefRequired)
 	}
 	q := url.Values{}
 	if id != "" {
@@ -129,13 +180,22 @@ func (c *Client) Operation(ctx context.Context, id, externalReference string) (*
 	}
 	uri := "/ext/v1/statement?" + q.Encode()
 
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out StatementItem
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var row statementRow
+	if err := c.do(req, &row, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if blank(row.ID) {
+		return nil, seen.Missing("id", noFieldError("id"))
+	}
+	if !row.hasAmount {
+		return nil, seen.Missing("amount", noFieldError("amount"))
+	}
+
+	return &row.StatementItem, nil
 }

@@ -63,6 +63,19 @@ func redactID(id string) string {
 	return "***"
 }
 
+// maskConsentID keeps the last four characters of a consent id, and nothing of
+// one with eight characters or fewer, as monobank-rs does. An empty id stays
+// empty, so a missing one is still visible.
+func maskConsentID(id string) string {
+	const shown, hiddenAtLeast = 4, 5
+	r := []rune(id)
+	if len(r) < shown+hiddenAtLeast {
+		return redact.Secret(id)
+	}
+
+	return redact.Mask + string(r[len(r)-shown:])
+}
+
 // LogValue implements [slog.LogValuer]. The identifiers name the
 // customer, and IPAddress is their device address, so only their
 // presence and type survive.
@@ -196,6 +209,9 @@ func (as AccountList) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as AccountList) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
+
 // TransactionList is a page of statement entries.
 type TransactionList []Transaction
 
@@ -204,6 +220,9 @@ type TransactionList []Transaction
 func (ts TransactionList) LogValue() slog.Value {
 	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ts TransactionList) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ts) }
 
 // A struct is as leaky as a slice: slog renders a field holding a
 // redacting type with %v unless the enclosing struct redacts too. The
@@ -379,10 +398,10 @@ func (p Payment) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogVa
 // LogValue implements [slog.LogValuer]. PSUIPAddress is the
 // customer's own IP — personal data in its own right — and it sits
 // here as a plain field rather than inside [PSU], so it needs its own
-// redaction.
+// redaction. Of the consent id only the end is shown.
 func (o AccountOptions) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("consentId", o.ConsentID),
+		slog.String("consentId", maskConsentID(o.ConsentID)),
 		slog.Bool("psuIPAddressSet", o.PSUIPAddress != ""),
 	)
 }
@@ -449,13 +468,16 @@ func (h Href) LogValue() slog.Value {
 func (h Href) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }
 
 // LogValue implements [slog.LogValuer], keeping the SCA links out of
-// the log for the reason given on [Href.LogValue].
+// the log for the reason given on [Href.LogValue]. Of the authorisation id
+// only its presence is logged.
 func (r StartAuthorisationResponse) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("authorisationId", r.AuthorisationID),
+		slog.Bool("authorisationIdSet", r.AuthorisationID != ""),
 		slog.String("scaStatus", string(r.SCAStatus)),
 		slog.Bool("scaRedirectSet", r.Links.SCARedirect != nil),
 		slog.Bool("scaStatusLinkSet", r.Links.SCAStatus != nil),
+		slog.String("scaApproach", string(r.SCAApproach)),
+		slog.Bool("locationSet", r.Location != ""),
 	)
 }
 

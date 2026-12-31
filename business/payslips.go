@@ -3,11 +3,14 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Limits of the payslip schemas in the spec: BatchPayslipRequest.employees
@@ -21,8 +24,9 @@ const (
 )
 
 // checkPayslipPeriod checks the YearMonth format of the spec, YYYY-MM: four
-// ASCII digits, a hyphen and a month from 01 to 12. Any year is accepted,
-// since the spec names no range for it. The error does not repeat the text.
+// ASCII digits, a hyphen and a month from 01 to 12. Any year but
+// 0000 is accepted, since the spec names no range for it. The error does not
+// repeat the text.
 func checkPayslipPeriod(period string) error {
 	ok := len(period) == len("YYYY-MM") && period[4] == '-'
 	for i := 0; ok && i < len(period); i++ {
@@ -32,7 +36,7 @@ func checkPayslipPeriod(period string) error {
 	}
 	if ok {
 		month := int(period[5]-'0')*10 + int(period[6]-'0')
-		ok = month >= 1 && month <= 12
+		ok = month >= 1 && month <= 12 && period[:4] != "0000"
 	}
 	if !ok {
 		return fmt.Errorf("%w: period must be YYYY-MM", ErrInvalidRequest)
@@ -54,6 +58,12 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 			return fmt.Errorf("%w: employee %d: identification must be %d to %d characters",
 				ErrInvalidRequest, i+1, minPayslipIdentification, maxPayslipIdentification)
 		}
+		if strings.TrimSpace(e.Identification) == "" {
+			return fmt.Errorf("%w: employee %d: identification is empty or blank", ErrInvalidRequest, i+1)
+		}
+		if err := checkNoControl(fmt.Sprintf("employee %d: identification", i+1), e.Identification); err != nil {
+			return err
+		}
 		if len(e.Attributes) == 0 {
 			return fmt.Errorf("%w: employee %d: attributes must not be empty", ErrInvalidRequest, i+1)
 		}
@@ -66,6 +76,13 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 			if a.SortOrder < 0 {
 				return fmt.Errorf("%w: employee %d, attribute %d: sortOrder must not be negative",
 					ErrInvalidRequest, i+1, j+1)
+			}
+			for _, f := range []struct{ name, value string }{
+				{"attributeName", a.AttributeName}, {"value", a.Value}, {"attributeSuffix", a.AttributeSuffix},
+			} {
+				if err := checkText(fmt.Sprintf("employee %d, attribute %d: %s", i+1, j+1, f.name), f.value); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -84,18 +101,29 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 //
 //   - Period: YYYY-MM
 //   - Employees: 1 to 1000
-//   - Identification of an employee: 1 to 50 characters, not bytes
+//   - Identification of an employee: 1 to 50 characters, not bytes, and
+//     not blank
 //   - Attributes of an employee: at least 1
 //   - AttributeName of an attribute: at least 1 character
 //   - SortOrder of an attribute: 0 or more
+//   - no control characters; AttributeName, Value and AttributeSuffix may have
+//     line breaks and tabs
 //
 // The error names the field and, for a row, its position in the list
 // counting from 1 (the employee, and the attribute); it never repeats a
 // value, nor the number of employees. The first row that breaks a limit,
 // in the order of the request, is the one named.
+//
+// The request takes no idempotency key and is sent once, unless
+// [monobank.WithUnsafeRetries] is set. A 200 whose body cannot be read to
+// the end (it breaks off, the deadline passes, it is longer than
+// [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result,
+// its status or one of the counts, is an error wrapping
+// [ErrOutcomeUnknown]: the payslips may have been loaded, so read
+// [Client.ImportStatus] before sending them again. A missing part also
+// wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/batchUploadPayslips
 func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error) {
-	// monobank:endpoint POST /ext/v1/payslips/batch
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -109,20 +137,26 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	if err := checkPayslipEmployees(in.Employees); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payslips/batch", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var wrap resultWrapper[BatchPayslipResponse]
-	if err := c.c.Do(req, &wrap, http.StatusOK); err != nil {
+	seen, answer, err := c.writePayslips(req)
+	defer seen.Done()
+	if err != nil {
 		return nil, err
 	}
-	return &wrap.Result, nil
+	out, err := readPayslipAnswer[uploadAnswer](seen, answer)
+	if err != nil {
+		return nil, payslipOutcomeError{err}
+	}
+
+	return out.response(), nil
 }
 
 // DeletePayslips removes uploaded payslips for a period for specific
@@ -132,15 +166,18 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 //
 // A period that is not YYYY-MM, and a list without identifications (the
 // spec says at least 1), is [ErrInvalidRequest], checked before any
-// request is made. The spec sets no limit on the identifications
-// themselves, so they are not checked. The error never repeats a value.
+// request is made, and so is an empty or blank identification. The spec
+// sets no limit on the identifications, so their length is not checked.
+// The error never repeats a value.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt is success: the payslips are not in the import
-// either way. A 404 on the first attempt is returned as an error.
+// By default the request is repeated after a 5xx but 501 and 505, and after
+// an attempt that got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// payslips are not in the import either way. The 404 has to have an empty body
+// or a JSON object; another 4xx on the repeat, or a 404 with another body,
+// gives an error that wraps [ErrOutcomeUnknown]. An attempt refused with 429
+// does not count. A 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
-	// monobank:endpoint DELETE /ext/v1/payslips/batch
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -150,9 +187,14 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 	if len(in.Identifications) == 0 {
 		return fmt.Errorf("%w: identifications must not be empty", ErrInvalidRequest)
 	}
-	body, err := json.Marshal(in)
+	for i, id := range in.Identifications {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("%w: identifications: item %d is empty or blank", ErrInvalidRequest, i+1)
+		}
+	}
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
 		"/ext/v1/payslips/batch", bytes.NewReader(body))
@@ -171,24 +213,33 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 //
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
+//
+// An answer without the result, its status or one of the counts is an
+// error wrapping [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/getImportStatus
 func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatusResponse, error) {
-	// monobank:endpoint GET /ext/v1/payslip-imports/status
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
 	}
 	q := url.Values{}
 	q.Set("period", period)
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payslip-imports/status?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var wrap resultWrapper[ImportStatusResponse]
-	if err := c.c.Do(req, &wrap, http.StatusOK); err != nil {
+	var answer []byte
+	if err := c.do(req, &answer, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &wrap.Result, nil
+	out, err := readPayslipAnswer[importStatusAnswer](seen, answer)
+	if err != nil {
+		return nil, err
+	}
+
+	return out.response(), nil
 }
 
 // DeleteImport fully removes the payslip import for a period. Unlike
@@ -198,13 +249,15 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt is success: an earlier attempt that got a 5xx
-// deleted the import. A 404 on the first attempt is returned as an
+// By default the request is repeated after a 5xx but 501 and 505, and after
+// an attempt that got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// earlier attempt deleted the import. The 404 has to have an empty body or a
+// JSON object; another 4xx on the repeat, or a 404 with another body, gives an
+// error that wraps [ErrOutcomeUnknown]. An attempt refused with 429 does not
+// count. A 404 on the first attempt is returned as an
 // error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
 func (c *Client) DeleteImport(ctx context.Context, period string) error {
-	// monobank:endpoint DELETE /ext/v1/payslip-imports
 	if err := checkPayslipPeriod(period); err != nil {
 		return err
 	}
@@ -228,9 +281,16 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 //
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
+//
+// The request takes no idempotency key and is sent once, unless
+// [monobank.WithUnsafeRetries] is set. A 200 whose body cannot be read to
+// the end (it breaks off, the deadline passes, it is longer than
+// [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result,
+// its status or employeesSent, is an error wrapping [ErrOutcomeUnknown]:
+// the payslips may have been sent, so read [Client.ImportStatus] before
+// sending again. A missing part also wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/sendToMobile
 func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*SendResult, error) {
-	// monobank:endpoint POST /ext/v1/payslip-imports/send
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
 	}
@@ -241,11 +301,18 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var wrap resultWrapper[SendResult]
-	if err := c.c.Do(req, &wrap, http.StatusOK); err != nil {
+	seen, answer, err := c.writePayslips(req)
+	defer seen.Done()
+	if err != nil {
 		return nil, err
 	}
-	return &wrap.Result, nil
+	out, err := readPayslipAnswer[sendAnswer](seen, answer)
+	if err != nil {
+		return nil, payslipOutcomeError{err}
+	}
+	out.SendResult.EmployeesSent = *out.EmployeesSent
+
+	return &out.SendResult, nil
 }
 
 // PayslipPDF returns the PDF bytes of a specific employee's payslip
@@ -253,12 +320,18 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 // (file, blob storage, response.Write).
 //
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
-// request made. The spec sets no limit on the identification here.
+// request made, and so is an empty or blank identification. The spec sets
+// no limit on its length here.
+//
+// An answer that does not start as a PDF (%PDF-), such as JSON or an HTML page,
+// is an error, and an empty one wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/generatePayslipPdfByIdentification
 func (c *Client) PayslipPDF(ctx context.Context, identification, period string) ([]byte, error) {
-	// monobank:endpoint GET /ext/v1/payslips/pdf
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(identification) == "" {
+		return nil, fmt.Errorf("%w: identification is empty or blank", ErrInvalidRequest)
 	}
 	q := url.Values{}
 	q.Set("identification", identification)
@@ -272,8 +345,24 @@ func (c *Client) PayslipPDF(ctx context.Context, identification, period string) 
 	req.Header.Set("Accept", "application/pdf")
 
 	var body []byte
-	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+	if err := c.do(req, &body, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if len(body) == 0 {
+		return nil, noFieldError("PDF")
+	}
+	if !bytes.HasPrefix(body, []byte("%PDF-")) {
+		return nil, notPDFError{}
+	}
+
 	return body, nil
 }
+
+// notPDFError does not repeat the body: it can hold personal data.
+type notPDFError struct{}
+
+func (notPDFError) Error() string { return "business: the answer is not a PDF" }
+
+// UnusableAnswer marks the error as one of an answer that came, for
+// laravelmonobank.
+func (notPDFError) UnusableAnswer() {}

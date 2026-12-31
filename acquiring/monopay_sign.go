@@ -105,12 +105,14 @@ func (o MonoPaySignedOrder) Format(f fmt.State, verb rune) { redact.Format(f, ve
 //
 // Docs: https://monobank.ua/api-docs/acquiring/methods/monopay/docs--signature-example
 // and https://monobank.ua/api-docs/acquiring/methods/monopay/docs--js-widget
+//
+// An empty or blank requestID returns [ErrEmptyID]: nothing is signed.
 func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (*MonoPaySignedOrder, error) {
 	if err := checkMonoPayKey(key); err != nil {
 		return nil, err
 	}
-	if requestID == "" {
-		return nil, ErrEmptyID
+	if blankID(requestID) {
+		return nil, emptyID("requestID")
 	}
 	if !utf8.ValidString(requestID) {
 		return nil, fmt.Errorf("%w: not UTF-8", ErrInvalidMonoPayRequestID)

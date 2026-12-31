@@ -41,15 +41,15 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("Account", func(t *testing.T) {
-		_, err := newErrorClient(t).Account(ctx, "UA1")
+		_, err := newErrorClient(t).Account(ctx, "UA293220010000026000000000001")
 		assertAPIError(t, err)
 	})
 	t.Run("AccountBalances", func(t *testing.T) {
-		_, err := newErrorClient(t).AccountBalances(ctx, "UA1", "2026-01-01", "2026-02-01")
+		_, err := newErrorClient(t).AccountBalances(ctx, "UA293220010000026000000000001", "2026-01-01", "2026-02-01")
 		assertAPIError(t, err)
 	})
 	t.Run("Statement", func(t *testing.T) {
-		_, err := newErrorClient(t).Statement(ctx, "UA1", time.Unix(1, 0), time.Time{}, StatementDown, 0)
+		_, err := newErrorClient(t).Statement(ctx, "UA293220010000026000000000001", time.Unix(1, 0), time.Time{}, StatementDown, 0)
 		assertAPIError(t, err)
 	})
 	t.Run("Operation", func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("CreateContact", func(t *testing.T) {
-		err := newErrorClient(t).CreateContact(ctx, &CreateContactRequest{FirstName: "X"})
+		err := newErrorClient(t).CreateContact(ctx, &CreateContactRequest{FirstName: "X", INN: "3096889974"})
 		assertAPIError(t, err)
 	})
 	t.Run("DeleteContact", func(t *testing.T) {
@@ -81,7 +81,10 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("PreparePayment", func(t *testing.T) {
-		_, err := newErrorClient(t).PreparePayment(ctx, idKey, &PaymentRequest{Destination: "test payment", Amount: 100})
+		_, err := newErrorClient(t).PreparePayment(ctx, idKey, &PaymentRequest{
+			SenderIBAN: "UA293220010000026000000000001", Receiver: PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
+			Destination: "test payment", Amount: 100, Currency: "980",
+		})
 		assertAPIError(t, err)
 	})
 	t.Run("PaymentState", func(t *testing.T) {
@@ -93,7 +96,8 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("CreateSalaryRegistry", func(t *testing.T) {
-		_, err := newErrorClient(t).CreateSalaryRegistry(ctx, idKey, &CreateSalaryRegistryRequest{})
+		in := validRegistry()
+		_, err := newErrorClient(t).CreateSalaryRegistry(ctx, idKey, &in)
 		assertAPIError(t, err)
 	})
 	t.Run("SalaryRegistryTypes", func(t *testing.T) {
@@ -105,8 +109,8 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SubmitSalaryRegistryBatch", func(t *testing.T) {
-		_, err := newErrorClient(t).SubmitSalaryRegistryBatch(ctx, idKey,
-			&SubmitSalaryRegistryBatchRequest{RegistryReference: "ref-1", Recipients: SalaryRecipients{{Amount: 1}}})
+		in := validBatch()
+		_, err := newErrorClient(t).SubmitSalaryRegistryBatch(ctx, idKey, &in)
 		assertAPIError(t, err)
 	})
 	t.Run("FinalizeSalaryRegistry", func(t *testing.T) {

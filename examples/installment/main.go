@@ -30,6 +30,7 @@ import (
 	"os"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
 
@@ -69,7 +70,7 @@ func main() {
 	// representation, no float64 precision loss. Build via NewMoney
 	// (hryvnia, kopecks) or MoneyFromMajor() for one-off literals.
 	totalSum := installment.NewMoney(2499, 99) // 2499.99 UAH
-	order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+	request := &installment.CreateOrderRequest{
 		StoreOrderID: storeOrderID,
 		ClientPhone:  phone,
 		TotalSum:     totalSum,
@@ -82,7 +83,16 @@ func main() {
 		Products: []installment.Product{
 			{Name: "Кит-набір для розробника", Count: 1, Sum: totalSum},
 		},
-	})
+	}
+	order, err := cli.CreateOrder(ctx, request)
+	if monobank.MayHaveBeenDone(err) {
+		// Заявка могла створитися. Повтор із тим самим StoreOrderID дає її order_id.
+		// Перша помилка лишається: відмова на повтор її не скасовує.
+		first := err
+		if order, err = cli.CreateOrder(ctx, request); err != nil {
+			err = errors.Join(first, err)
+		}
+	}
 	if err != nil {
 		log.Fatalf("CreateOrder: %v", err)
 	}
@@ -96,13 +106,23 @@ func main() {
 	fmt.Printf("State → %s/%s — %s\n", state.State, state.OrderSubState, state.Message)
 
 	// 4. Якщо банк просить підтвердити — підтверджуємо (товар видано).
-	if state.State == installment.StateInProcess && state.OrderSubState == installment.SubWaitingForStoreConfirm {
+	if state.IsWaitingForStoreConfirm() {
 		confirmed, err := cli.ConfirmOrder(ctx, order.OrderID)
+		if monobank.MayHaveBeenDone(err) {
+			// Не повторюємо наосліп: спершу читаємо стан.
+			first := err
+			if confirmed, err = cli.OrderState(ctx, order.OrderID); err != nil {
+				err = errors.Join(first, err)
+			}
+		}
 		if err != nil {
 			log.Fatalf("ConfirmOrder: %v", err)
 		}
 		fmt.Printf("Confirmed → %s/%s\n", confirmed.State, confirmed.OrderSubState)
+		state = confirmed
 	}
+	// SUCCESS є і в повернутого замовлення, тож вирішує IsPaid.
+	fmt.Printf("Paid → %v\n", state.IsPaid())
 }
 
 func waitForTerminalOrConfirm(ctx context.Context, cli *installment.Client, orderID string) (*installment.OrderStateInfo, error) {

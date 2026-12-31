@@ -14,10 +14,25 @@
 //	        {URL: "http://tickets:8080/hook", AllowInsecure: true},
 //	    },
 //	})
+//	if err != nil {
+//	    return err
+//	}
 //	h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+//	if err != nil {
+//	    return err
+//	}
 //	mux.Handle("/mono/<secret>", h)
 //	// When the program stops, before http.Server.Shutdown:
-//	err = r.Shutdown(ctxWithDeadline)
+//	if err := r.Shutdown(ctxWithDeadline); err != nil {
+//	    log.Print(err)
+//	}
+//
+// Give Relay.Shutdown and http.Server.Shutdown a context with a timeout
+// each. The grace period of a container has to be longer than the sum of
+// the two. The defaults are too short: Docker gives 10 s (docker stop
+// --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds). The example of [New] stops on SIGTERM
+// this way.
 //
 // # What a target gets
 //
@@ -63,18 +78,42 @@
 // handled by the handler as usual, but not relayed (AnyAccount relays
 // both) and causes no read.
 //
-// When client-info cannot be read, the event is not relayed and is still
-// answered 200 (an error answer counts toward the bank switching the
-// webhook off), so the bank never delivers it again. The relay waits for
-// client-info at most until 3 s after the delivery arrived. The reads
-// share the token's limit of one client-info call a minute: if your
-// program read client-info less than a minute ago, the relay's read is
+// An event of an account the relay knows to be the owner's is relayed
+// however late it is, also while client-info is being read. An event is not
+// relayed when it cannot be told in time whose account it is:
+//
+//   - 3 s have passed since it arrived, which a slow body or a wait for the
+//     bank's key may have taken already: the relay waits no longer. It
+//     starts no read with less than 100 ms of the 3 s left;
+//   - client-info could not be read, or its answer had no accounts;
+//   - client-info was read less than a minute ago, and the account was not in
+//     it, or that read failed. It may be a jar made since.
+//
+// Such an event is still answered 200 (an error answer counts toward the
+// bank switching the webhook off), so the bank never delivers it again, and
+// [Options.OnError] gets one report for it, without the account's id. An
+// event of an account known to be someone else's is not reported: an id a
+// read did not list is remembered (the last 1024 of them), so a shared card
+// does not cost a read a minute either. A shared card the relay has not met
+// yet can give a report for each event, until the next read a minute later
+// at most. Once [Relay.Shutdown] has been called, an event of an unknown
+// account is refused with 503 instead, for the next instance, and not
+// reported. An id once listed stays the owner's, also when a later
+// client-info lacks it.
+//
+// A read may take 5 s, and with a *personal.Client it is one request, not
+// repeated when it fails. It goes on when its event no longer waits: a late
+// answer serves the events that come after it. When it fails, the reports
+// of the events that wait for it, and of those that come within the minute,
+// wrap the reason. If none does, the reason is not reported.
+//
+// The reads share the token's limit of one client-info call a minute: if
+// your program read client-info less than a minute ago, the relay's read is
 // refused, and for up to a minute no event of an account not known yet is
 // relayed, the owner's included. When no event may be missed, list the
 // owner's ids in Accounts too: listed ids need no read. Give Owner a
 // personal.Client of its own, not one whose rate limiter your program
-// shares. An id a read did not list is remembered as someone else's (the
-// last 1024 of them), so a shared card does not cost a read a minute.
+// shares.
 //
 // # Delivery
 //
@@ -101,13 +140,18 @@
 // # Background work
 //
 // A relay starts goroutines: a target with deliveries queued or due has
-// one goroutine that sends them, and one more per delivery in flight; a
+// one goroutine that sends them, and one more per delivery in flight; while
+// a target registered over HTTP or adopted is being connected to, there is
+// one per address tried, and all end with the connection; a read of the
+// owner's client-info has one, cancelled after 5 s or by Shutdown; a
 // target with nothing to send has none, so an idle relay has none of its
 // own (the idle keep-alive connections of its HTTP client have net/http
 // goroutines until Shutdown closes them). [Relay.Shutdown] stops them:
 // from then on the handler answers every POST 503, so the bank delivers
 // it again later, and the queued deliveries get until the context's
-// deadline. When it returns, none is left. http.Server.Shutdown does not
+// deadline. When it returns, none is left, except the read of client-info
+// if ClientInfo of [Options.Owner] ignores its context: Shutdown waits for
+// it no longer than its own context lasts. http.Server.Shutdown does not
 // wait for them; call Relay.Shutdown first. OnError runs on the goroutine
 // that met the problem, so one that blocks in a delivery keeps Shutdown
 // waiting past its context, and one that waits for Shutdown there may
@@ -141,7 +185,9 @@
 //     for monobank-rs compatibility. An event without an id, or one the
 //     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
 //     The record is kept in memory (the last 10 000), and in
-//     [Options.Record] when set.
+//     [Options.Record] when set. An event that nobody needs any more when it
+//     is to be queued, because the targets or keys changed meanwhile, is not
+//     recorded.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event
@@ -154,9 +200,15 @@
 //     reaching them; the in-memory one has forgotten the event and relays
 //     it again. On a planned stop call Shutdown, which drains the queue.
 //   - [HopsHeader] counts the relays an event went through: absent is 0,
-//     and a relay sends the value it got plus one. A malformed value, or
-//     one of 4 or more, means the event is processed here and not
-//     relayed, so relays pointed at each other cannot loop.
+//     and a relay sends the value it got plus one. A malformed value (not
+//     a decimal number of at most 9 digits), or one of 4 or more, means
+//     the event is processed here and not relayed, so relays pointed at
+//     each other cannot loop. When the event comes again, verified and with
+//     a smaller value, it is relayed, once, and OnEvent does not run
+//     again. The last 10 000 such events are remembered, in memory only,
+//     so not after a restart nor in another process.
+//   - Connect applications to one relay directly, not through a chain of
+//     relays.
 //
 // # Filters
 //
@@ -179,10 +231,19 @@
 //	    AdminSecret: relay.NewSecret(os.Getenv("RELAY_ADMIN")),
 //	    StateFile:   "/var/lib/relay/state.json",
 //	}})
+//	if err != nil {
+//	    return err
+//	}
 //	k, err := r.IssueKey(ctx, relay.KeyRequest{Name: "bot", Scope: relay.Filter{Accounts: []string{jar}}})
+//	if err != nil {
+//	    return err
+//	}
 //	// give k.Key.Reveal() to the program; the relay cannot show it again:
 //	// personal.New(key, monobank.WithBaseURL("https://api.relay.example"))
-//	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	go func() {
+//	    err := (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	    log.Print(err)
+//	}()
 //
 // X-Token holds one of three credentials, recognized in this order:
 //
@@ -193,9 +254,10 @@
 //     expiry; it manages its own targets, and no keys. Its targets are
 //     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
-//     least 32 characters, kept as its SHA-256. Without it the admin's
-//     targets are paused at the next start; a new value leaves them as they
-//     are, so delete by hand any that were added with a leaked secret.
+//     least 32 ASCII characters, with no space at either end and no control
+//     character, kept as its SHA-256. Without it the admin's targets are
+//     paused at the next start; a new value leaves them as they are, so
+//     delete by hand any that were added with a leaked secret.
 //   - The account's own monobank token, only with
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
 //     whether the token is the account's. A 401 or 403 from the bank
@@ -216,20 +278,27 @@
 //
 // GET /relay/v1/info needs no credential. The endpoints for keys, and
 // POST /relay/v1/targets, are for the account and the admin, and GET
-// /relay/v1/events/next for relay keys; the others take any credential. Any /bank/* path is 404: a relay never serves the
-// bank's key, which targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
-// as strictly as filters (an unknown or repeated field is 400
-// BAD_REQUEST, a bad scope or filter 400 BAD_FILTER). A key's name is at most 256
-// bytes, and its expiresAt at most 253402300799 unix seconds, the end of
-// the year 9999. Every answer of the handler carries [ProtocolHeader]; an
+// /relay/v1/events/next for relay keys; the others take any
+// credential. Any /bank/* path is 404: a relay never serves the bank's
+// key, which targets fetch from the bank. Bodies are JSON of at most
+// 64 KiB, read as strictly as filters (an unknown or repeated field is 400
+// BAD_REQUEST, a bad scope or filter 400 BAD_FILTER). A key's name is at
+// most 256 bytes, and its expiresAt at most 253402207200 unix seconds
+// (9999-12-30T22:00:00Z). Every answer of the handler carries [ProtocolHeader]; an
 // error is the bank's {"errCode", "errText"}. The errText for an unknown
 // field of a body or a filter quotes the field's name as a JSON string,
-// cut to 64 characters, with DEL and the C1 controls (U+0080 to U+009F)
-// written as \u007f, \u0080 ... \u009f too, so the text is unambiguous and on
-// one line. A path with a malformed percent escape (such as /relay/v1/%zz)
-// does not reach the handler: [net/http.Server] refuses it itself, over
-// HTTP/1.1 with 400 in plain text without [ProtocolHeader], over HTTP/2 by
-// resetting the stream.
+// cut to 64 characters. The characters that are not drawn as themselves
+// are written as JSON escapes too (\uXXXX, lowercase hex, four digits, and
+// a pair of surrogates above U+FFFF, as \udb40\udc01 for U+E0001): the
+// controls with DEL and the C1 controls, U+2028 and U+2029, the
+// Default_Ignorable_Code_Point characters such as zero-width characters,
+// bidirectional controls, variation selectors and tag characters, and the
+// interlinear annotation characters U+FFF9 to U+FFFB. It is the set that
+// the text of a bank error is escaped by, so the text is unambiguous and
+// on one line. A path with a malformed percent escape (such as
+// /relay/v1/%zz) does not reach the handler: [net/http.Server] refuses it
+// itself, over HTTP/1.1 with 400 in plain text without [ProtocolHeader],
+// over HTTP/2 by resetting the stream.
 //
 // Successful answers:
 //
@@ -270,6 +339,9 @@
 //	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
+//	408  BAD_REQUEST               the body did not arrive whole: the connection broke,
+//	                               its chunks are badly framed, or it took longer
+//	                               than APIOptions.BodyTimeout
 //	409  KEY_FULL                  a key with more than one slot has them all taken
 //	409  PULL_IN_PROGRESS          the key already has a pull waiting; with Retry-After: 1
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys
@@ -293,7 +365,12 @@
 // any number.
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
-//     bank. With more, it takes a free slot.
+//     bank; the old one gets the events until the change is saved, and
+//     what it still has queued then is dropped and reported. An event that
+//     comes meanwhile is queued for exactly one of the two, which does not
+//     mean delivered: one queued for the old URL and not sent before the
+//     save is dropped with its queue, not moved to the new URL. With more,
+//     it takes a free slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -315,29 +392,59 @@
 // json.Marshal of a Filter does not. A filter the relay does not accept is
 // 400 BAD_FILTER, one outside the key's scope 403 OUT_OF_SCOPE, and no
 // target is added; the client returns the relay's answer as a
-// *monobank.APIError with the code in its ErrorCode. To
-// the same address, SetWebHook without a filter keeps the filter the relay has,
-// so a program that sets its webhook at each start does not widen it; to
-// receive every event again, send the zero filter {} with
-// SetWebHookWithFilter.
+// *monobank.APIError with the code in its ErrorCode. To the same address,
+// SetWebHook without a filter keeps the filter the relay has, so a program
+// that sets its webhook at each start does not widen it; to receive every
+// event again, send the zero filter {} with SetWebHookWithFilter.
 //
 // A target gets the events that pass the rule of "Whose events", its
 // key's scope and its own filter. POST /relay/v1/targets with {"url",
 // "filter"} adds a target of the account or the admin that takes no slot.
 // PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
-// target gets nothing, and nothing is queued for it. Changes of targets
-// from [Options.Targets] last until the process ends.
+// target gets nothing, and nothing is queued for it: what it had queued is
+// dropped. Changes of targets from [Options.Targets] last until the
+// process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
 // host must have only globally reachable addresses, which is checked on
-// every connection. With [APIOptions.AllowPrivateTargets] the account and
+// every connection, all of them before the first is tried. When an address
+// has not answered after 300 ms, the next one is tried beside it, and the
+// first connection made is used. A URL that may be read as another address, with a path
+// segment "." or ".." for example (also written with %2e), is refused too.
+// With [APIOptions.AllowPrivateTargets] the account and
 // the admin may register other addresses, a key may not. Before a target
 // is saved it is sent a GET, as the bank does, and must answer 200 itself:
 // redirects are not followed. No error quotes a URL or what a target
 // answered. A credential has one such GET in progress at most and 10 a
 // minute, and the whole relay 16 in progress; past that the answer is 429
 // RATE_LIMITED, which does not count as a failed credential.
+//
+// While the removal of a target or the revocation of a key is being saved,
+// matching events still enter the queues, under the usual limits, but no
+// new send starts; a delivery taken for a send that did not start goes back
+// to its place in the queue. Once the change is saved, alone or together
+// with another, the queues are dropped. If it cannot be saved, also because
+// Shutdown was called, the target stays, a revoked key works again, and the
+// deliveries go on. See [Relay.RevokeKey].
+//
+// The queue of a target that is removed, replaced by another URL or paused,
+// or whose key is revoked or expires, is dropped with one report to
+// [Options.OnError] if it had events: the target's id, their number and the
+// reason. For an expired key that is at the next change of a key or target,
+// or when the next delivery to the target is due. Deliveries in flight at
+// that moment are not in the number, because they may still succeed; one
+// that fails is not tried again, and is a report of its own.
+//
+// An event queued before its target's filter or its key's scope was changed
+// is asked about again when its next attempt is due. If they no longer let
+// it through it is dropped; if they were widened again by then it is sent.
+// The dropped ones are summed up for the target by reason, the filter or the
+// scope, and reported to [Options.OnError] when the target has nothing
+// queued or in flight any more, when its queue is dropped as above, or by
+// Shutdown: usually one report for a change. A target that is never idle
+// reports later, with the first attempt that ends 605 s or more after the
+// first drop; [TargetStatus.Dropped] is right at once.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
@@ -347,15 +454,19 @@
 //
 // A target registered over HTTP or adopted is removed, with a report to
 // [Options.OnError], at the first failed attempt more than
-// [APIOptions.FailureTTL] (24 hours) after it began to fail. One that gets
-// no events is not failing. Failures count anew once it has answered the
-// GET of a new registration, or is no longer paused.
+// [APIOptions.FailureTTL] (24 hours) after it began to fail, if at least
+// three events have been given up for it since then. The attempts of one
+// event count once, and an event lost to a pause, a full queue or Shutdown
+// does not count. A paused target is not removed, and an attempt that began
+// before a pause and fails after it began does not count. One that gets no events is not failing. Both the time and
+// the events count anew after a success, once it has answered the GET of a
+// new registration, or is no longer paused; the events also after a restart.
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. When it
-// is unknown whether the bank switched, also when it refused only a retry
-// of the call, the target stays and the call can be made again; when the
-// bank refused, or the client sent nothing, the target is undone. If the
+// is unknown whether the bank switched, also when an earlier attempt may
+// have taken effect, the target stays and the call can be made again; when
+// the bank refused, or the client sent nothing, the target is undone. If the
 // program sets its own URL at the bank again, the relay gets no more
 // events: give it a relay key and the relay's address, and check
 // [Relay.BankWebhookPointsHere] now and then.
@@ -398,11 +509,20 @@
 //     longer lets through. After another epoch nothing is acknowledged, and
 //     the oldest event is answered.
 //   - One request per key at a time: another gets 409 PULL_IN_PROGRESS while
-//     one waits. When the client of a waiting request goes away, the next
-//     may come.
-//   - A waiting request ends with 403 FORBIDDEN at once when its key is
-//     revoked, and at the end of its wait at the latest when the key
-//     expires; with 503 SHUTTING_DOWN when Shutdown is called.
+//     one waits. When the client of a waiting request disconnects, the turn
+//     is free as soon as the server notices it. If it does not, such as after
+//     a lost network, the turn is free at the end of the wait, at most 25 s.
+//   - While the revocation of a key is being saved, a new request with it
+//     gets 403 FORBIDDEN at once, and so does one that has not looked for
+//     events yet. One that waited already waits on without events, and ends
+//     with 403 once the revocation is saved. If it cannot be saved, the
+//     request is answered as usual, with the events that came meanwhile. If
+//     its wait ends before the save does, the answer is 204, with a cursor
+//     that does not acknowledge those events; if some of them are dropped,
+//     the numbers after it have a gap.
+//   - A waiting request ends with 403 FORBIDDEN at the end of its wait at
+//     the latest when its key expires, and with 503 SHUTTING_DOWN when
+//     Shutdown is called.
 //   - wait is one or two digits, 0 to 25. after and wait may appear once
 //     each and not be empty; other parameters are ignored. A cursor above the
 //     last number given out is 400 BAD_REQUEST.
@@ -414,9 +534,18 @@
 // Keys, and targets registered over HTTP or adopted, are kept in
 // [APIOptions.StateFile], replaced atomically and written with mode 0600,
 // or only in memory without one. It holds the targets' full URLs: keep it
-// as a secret. A change is used once the file has it. After Shutdown has
-// returned the file is not written, so the next process may use it. [New]
-// makes a
+// as a secret. The format is shared with monobank-rs: either SDK reads the
+// file the other wrote. A file that is damaged stops [New], with an error
+// that names the field and the entry: every field the relay writes is required (only
+// "targets" and a target's "slot" may be left out, when empty), names are
+// matched exactly, and a repeated or unknown field, a value of another type
+// or text after the object is refused, and so is a key's expiresAt
+// below 0. One later than the maximum is read as the maximum.
+//
+// A URL that the rules now refuse, and an older version took, is no damage:
+// its target is held back, as described under "Targets over HTTP".
+//
+// A change is used once the file has it. [New] makes a
 // state file that others may read 0600, and fails when it cannot, for
 // example because another user owns the file. It also drops the keys that
 // have expired by the system clock: with a clock set far ahead at start,
@@ -424,4 +553,47 @@
 // behind, an expired key works until the clock catches up. Neither the API
 // nor anything it reports carries a credential, a key name, a URL path
 // or a client address.
+//
+// # One process at a time
+//
+// Two processes with one state file would overwrite each other's keys and
+// targets, so [New] locks the file beside it with the same name and ".lock"
+// (flock on Unix, LockFileEx on Windows), and reads the state only then. It
+// tries for 30 s and then fails with [ErrStateFileInUse]; a wrong option
+// fails before the wait. [Relay.Shutdown] gives the lock up after the last
+// write, and the system does when the process ends in any other way. The
+// lock file is empty and is never deleted; one left behind blocks nothing.
+// Two relays of one process follow the same rule.
+//
+// A deployment that stops the old process only once the new one is ready
+// does not work with a state file: the new one waits for the old one, and
+// the old one for the new one. Stop the old process first (in Kubernetes,
+// the strategy Recreate). If the new one starts while the old one is still
+// shutting down, the old one has 30 s for the rest: keep the ctx of
+// Shutdown, and what the program does before it, below that.
+//
+// The lock file has mode 0600. If it exists and this user may not open it,
+// for example because the relay once ran as another user, New fails at once
+// with ErrStateFileInUse: that user's process may have the state file. On NFS
+// the user has to be allowed to write it.
+//
+// The directory of the state file has to exist: without it New fails, with
+// an error that matches [fs.ErrNotExist], and does not create it. A relay
+// that started without a lock there would not keep out a second one once the
+// directory is made.
+//
+// Give every process the same path. A state file reached by two names (a
+// symbolic or a hard link) counts as two files for the lock, which is beside
+// the name.
+//
+// Where no lock can be had, New reports it once to [Options.OnError], and the
+// relay works without: then see to it yourself that one process has the file.
+// That is so if there is no lock file and this user may not create one (no
+// permission, or a read-only file system), and if the file system or the system
+// has no such locks, as Solaris, AIX and Plan 9 here. After any other error of
+// the lock file, such as a full disk, too many open files, or a directory, a
+// FIFO or a link to nothing in its place, nobody knows whether another process
+// has the state file, so New fails with an error that names the cause. Keep the
+// file on a local disk: over a network, a lock may not be seen by other
+// machines.
 package relay

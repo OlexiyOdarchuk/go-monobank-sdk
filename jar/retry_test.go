@@ -148,7 +148,7 @@ func lookUp(ctx context.Context, c *jar.Client) (*jar.Info, error) {
 }
 
 func TestRetry_succeedsAfterTransientStatus(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 599} {
+	for _, status := range []int{429, 500, 502, 503, 504, 599} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := &scriptedBank{steps: []bankStep{{status: status}, {status: http.StatusOK}}}
@@ -385,6 +385,10 @@ func TestRetry_lastAnswerKeepsItsShape(t *testing.T) {
 		"429 bare": {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
 		"502":      {bankStep{status: 502, body: `<html>bad gateway</html>`}, "jar: 502", false},
 		"500 TMR":  {bankStep{status: 500, body: `{"errCode":"TMR","errText":"x"}`}, "jar: rate limited: jar: 500 TMR: x", true},
+		// The status decides what is repeated, not the code.
+		"429 number":  {bankStep{status: 429, body: `{"errCode":1,"errText":"x"}`}, "jar: rate limited: jar: 429 1: x", true},
+		"500 number":  {bankStep{status: 500, body: `{"errCode":1004,"errText":"x"}`}, "jar: 500 1004: x", false},
+		"500 boolean": {bankStep{status: 500, body: `{"errCode":true,"errText":"x"}`}, "jar: 500: x", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -568,6 +572,8 @@ func TestRetry_200AnswersAreNotRetried(t *testing.T) {
 	for name, body := range map[string]string{
 		"TMR":        `{"errCode":"TMR","errText":"Too many requests"}`,
 		"other code": `{"errCode":"7015","errText":"x"}`,
+		"number":     `{"errCode":429,"errText":"x"}`,
+		"boolean":    `{"errCode":true,"errText":"x"}`,
 		"no fields":  `{}`,
 		"not JSON":   `<html>`,
 	} {
@@ -584,16 +590,42 @@ func TestRetry_200AnswersAreNotRetried(t *testing.T) {
 	}
 }
 
-// A failure of the transport is returned as before, without a retry.
-func TestRetry_transportFailureIsNotRetried(t *testing.T) {
+// A failure of the transport is retried like a 5xx: a lookup changes nothing.
+func TestRetry_transportFailure(t *testing.T) {
+	reset := errors.New("connection reset")
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{err: errors.New("connection reset")}, {status: 200}}}
+		s := &scriptedBank{steps: []bankStep{{err: reset}, {status: 200}}}
+
+		info, err := lookUp(t.Context(), clientOver(t, s))
+
+		require.NoError(t, err)
+		assert.Equal(t, "abc123", info.JarID)
+		assert.Equal(t, 2, s.count())
+		assert.GreaterOrEqual(t, s.pauses()[0], 250*time.Millisecond)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{err: reset}}}
 
 		_, err := lookUp(t.Context(), clientOver(t, s))
 
-		require.ErrorContains(t, err, "connection reset")
-		assert.Equal(t, 1, s.count())
+		require.ErrorIs(t, err, reset)
+		require.ErrorContains(t, err, "jar: do request: ")
+		assert.Equal(t, 3, s.count())
+
+		_, err = lookUp(t.Context(), clientOver(t, s, jar.WithRetry(1, 0, 0)))
+		require.ErrorIs(t, err, reset)
+		assert.Equal(t, 4, s.count())
 	})
+}
+
+// The answer's text names the field that cannot be read, not its value.
+func TestDecodeErrorNamesTheField(t *testing.T) {
+	const value = "48150000999"
+	s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId":"a","amount":"` + value + `","jarAmount":"` + value + `"}`}}}
+	_, err := lookUp(t.Context(), clientOver(t, s))
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number: jar: 200`)
+	_, err = clientOver(t, s).ByShortID(t.Context(), "x")
+	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number: jar: 200`)
 }
 
 // The answer's status is what decides, not whether its body arrived whole:
@@ -632,18 +664,30 @@ func TestRetry_brokenBodyOfTransientStatus(t *testing.T) {
 	}
 }
 
-// A 200 whose body breaks off has no jar to return: it is a failed read,
-// and it is not retried, as before.
+// A 200 whose body breaks off has no jar to return: it is a failed read, and
+// is repeated as one without an answer.
 func TestRetry_brokenBodyOf200IsAFailedRead(t *testing.T) {
+	broken := bankStep{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}
+	for name, look := range map[string]func(context.Context, *jar.Client) error{
+		"ByLongID":  func(ctx context.Context, c *jar.Client) error { _, err := lookUp(ctx, c); return err },
+		"ByShortID": func(ctx context.Context, c *jar.Client) error { _, err := c.ByShortID(ctx, "abc123"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{broken, broken, broken, {status: 200}}}
+				err := look(t.Context(), clientOver(t, s))
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				require.ErrorContains(t, err, "jar: read response body")
+				assert.Equal(t, 3, s.count())
+			})
+		})
+	}
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}, {status: 200}}}
-
+		s := &scriptedBank{steps: []bankStep{broken, {status: 200}}}
 		info, err := lookUp(t.Context(), clientOver(t, s))
-
-		assert.Nil(t, info)
-		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-		require.ErrorContains(t, err, "jar: read response body")
-		assert.Equal(t, 1, s.count())
+		require.NoError(t, err)
+		assert.NotNil(t, info)
+		assert.Equal(t, 2, s.count())
 	})
 }
 
@@ -824,7 +868,7 @@ func (h *hangingBank) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // The request carries the caller's context, so a context that ends while
 // the request is in flight ends the call at once, with its own error and
-// without another attempt. The client's own timeout is 15 s, far past the
+// without another attempt. The client's own timeout is 60 s, far past the
 // 2 s of the context, so a request that ignored the context would show in
 // the time taken.
 func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {
@@ -869,6 +913,7 @@ func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {
 
 					require.ErrorIs(t, err, tc.want)
 					require.NotErrorIs(t, err, tc.not)
+					assert.NotContains(t, err.Error(), "retry", "no pause was begun")
 					assert.EqualValues(t, 1, h.calls.Load())
 					assert.Equal(t, 2*time.Second, time.Since(start))
 				})

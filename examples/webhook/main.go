@@ -7,16 +7,27 @@
 // bank know. Generate it once (openssl rand -hex 32) and give the bank the
 // full address:
 //
-//	personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)
+//	if err := personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret); err != nil {
+//		log.Fatal(err)
+//	}
+//
+// On SIGTERM or an interrupt the program waits up to 40 s for the events in
+// progress; a second signal ends it at once. In a container set a grace
+// period longer than 40 s. The defaults are too short: Docker gives 10 s
+// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds).
 package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -80,6 +91,33 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("listening on %s", srv.Addr)
-	log.Fatal(srv.ListenAndServe())
+	if err := serve(srv, h); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serve runs srv until SIGTERM or an interrupt, then lets the events in
+// progress finish.
+func serve(srv *http.Server, h *webhook.Handler) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	failed := make(chan error, 1)
+	go func() {
+		log.Printf("listening on %s", srv.Addr)
+		failed <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	stop() // a second signal ends the process at once
+
+	// Let the events in progress finish: give them 10 s more than the default
+	// EventTimeout of 30 s, for the waits around the function. Over HTTP/2
+	// Shutdown does not wait for an event whose connection the bank has
+	// closed; WaitForHandlers does.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	return errors.Join(srv.Shutdown(shutdownCtx), h.WaitForHandlers(shutdownCtx))
 }

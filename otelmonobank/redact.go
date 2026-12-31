@@ -29,6 +29,9 @@ var routes = splitRoutes(
 	"/ext/v1/accounts/{iban}/balances",
 	"/ext/v1/payment/{id}/state",
 	"/ext/v1/payments/salary/registries/{id}/status",
+	"/ext/v2/payments/salary/registries", // else the {product}/{payment} of openbanking
+	"/ext/v1/salary-contacts/search",     // these two are no {id}
+	"/ext/v1/salary-contacts/batch",
 	"/ext/v1/salary-contacts/{id}",
 	// openbanking
 	"/ext/v2/accounts/{account}/balances",
@@ -65,13 +68,25 @@ var word = regexp.MustCompile(`^([a-z]+(-[a-z]+)*|v\d+)$`)
 // and replacing everything else with "{id}". A path the SDK does not
 // know (a new endpoint, a request built by hand for Client.Do) thus
 // still carries no identifier.
+//
+// The base URL of a reverse proxy may have a path of its own in front of the
+// route, so a route is looked for at the end of the path too. The longest
+// match wins.
 func routeTemplate(path string) string {
 	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for _, r := range routes {
-		if matchRoute(r, segs) {
-			return "/" + strings.Join(r, "/")
+	for i := range segs {
+		for _, r := range routes {
+			if matchRoute(r, segs[i:]) {
+				return "/" + strings.Join(append(words(segs[:i]), r...), "/")
+			}
 		}
 	}
+
+	return "/" + strings.Join(words(segs), "/")
+}
+
+// words returns segs with "{id}" for what does not read as a fixed part.
+func words(segs []string) []string {
 	out := make([]string, len(segs))
 	for i, s := range segs {
 		if s == "" || word.MatchString(s) {
@@ -81,7 +96,7 @@ func routeTemplate(path string) string {
 		}
 	}
 
-	return "/" + strings.Join(out, "/")
+	return out
 }
 
 func matchRoute(route, segs []string) bool {

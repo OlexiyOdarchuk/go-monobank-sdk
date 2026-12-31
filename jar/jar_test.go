@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathidtest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 )
 
@@ -63,11 +65,36 @@ func TestByLongID_tmrError(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, apiErr.StatusCode)
 }
 
-func TestByLongID_emptyID(t *testing.T) {
-	c, errNew := jar.New()
-	require.NoError(t, errNew)
-	_, err := c.ByLongID(context.Background(), "")
-	require.Error(t, err)
+func TestByLongID_blankID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unexpected request")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	c, err := jar.New(jar.WithAPIBaseURL(srv.URL))
+	require.NoError(t, err)
+	for _, id := range pathidtest.Refused() {
+		_, err := c.ByLongID(t.Context(), id)
+		require.ErrorIs(t, err, jar.ErrEmptyJarID)
+		require.EqualError(t, err, jar.ErrEmptyJarID.Error())
+	}
+}
+
+func TestByLongID_acceptedID(t *testing.T) {
+	for id, segment := range pathidtest.Accepted() {
+		var sent atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent.Add(1)
+			assert.Equal(t, "/bank/jar/"+segment, r.RequestURI)
+			_, _ = w.Write([]byte(`{"jarId":"abc","title":"T","ownerName":"O","amount":1,"goal":2,"currency":980}`))
+		}))
+		t.Cleanup(srv.Close)
+		c, err := jar.New(jar.WithAPIBaseURL(srv.URL))
+		require.NoError(t, err)
+		_, err = c.ByLongID(t.Context(), id)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, sent.Load())
+	}
 }
 
 func TestByShortID_success(t *testing.T) {

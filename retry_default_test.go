@@ -17,7 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
-// The numbers in this file are written out, not taken from defaultRetry:
+// The numbers in this file are written out, not taken from retry.Default:
 // they are the documented defaults, the same as in monobank-rs (3 attempts,
 // 500 ms, 30 s).
 
@@ -49,9 +49,14 @@ func (s *scripted) Do(r *http.Request) (*http.Response, error) {
 		h.Set("Retry-After", step.retryAfter)
 	}
 
+	body := `{}`
+	if step.status >= http.StatusBadRequest {
+		body = `{"errorDescription":"later"}`
+	}
+
 	return &http.Response{
 		StatusCode: step.status, Header: h, ContentLength: -1,
-		Body: io.NopCloser(strings.NewReader(`{"errorDescription":"later"}`)), Request: r,
+		Body: io.NopCloser(strings.NewReader(body)), Request: r,
 	}, nil
 }
 
@@ -65,7 +70,7 @@ func (s *scripted) pauses() []time.Duration {
 }
 
 func TestDefaultRetry_succeedsAfterTransientStatus(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable, 599} {
+	for _, status := range []int{429, 500, 502, 503, 504, 599} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := &scripted{steps: []scriptedStep{{status: status}, {status: 200}}}
@@ -345,7 +350,8 @@ func TestDefaultRetry_limiterErrorEndsCall(t *testing.T) {
 
 			err = New(WithHTTPDoer(d), WithRateLimiter(limiterFunc(func() error { return errDown }))).Do(req, nil)
 
-			assert.Same(t, errDown, err, "returned as it is")
+			require.ErrorIs(t, err, errDown)
+			require.EqualError(t, err, errDown.Error())
 			assert.Empty(t, d.at)
 		})
 	}

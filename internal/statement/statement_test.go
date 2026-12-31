@@ -143,6 +143,15 @@ func (b *fakeBank) want(from, to int64) []string {
 	return ids
 }
 
+// rowsRange is [Range] over pages without unreadable rows.
+func rowsRange(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher, yield func(bank.Transaction) bool) (bool, error) {
+	return Range(ctx, from, to, now, func(from, to time.Time) (*Page, error) {
+		txs, err := fetch(from, to)
+
+		return &Page{Rows: txs}, err
+	}, func(tx bank.Transaction, _ error) bool { return yield(tx) })
+}
+
 // row is what the tests compare of a transaction; a whole one is large.
 type row struct {
 	id     string
@@ -162,7 +171,7 @@ func rowsAt(t *testing.T, now time.Time, fetch bank.StatementFetcher, from, to t
 	t.Helper()
 	var out []row
 	seen := map[string]struct{}{}
-	cont, err := Range(context.Background(), from, to, now, fetch, func(tx bank.Transaction) bool {
+	cont, err := rowsRange(context.Background(), from, to, now, fetch, func(tx bank.Transaction) bool {
 		if _, dup := seen[tx.ID]; dup {
 			t.Fatalf("row %s came twice", tx.ID)
 		}
@@ -468,7 +477,7 @@ func TestRange_stop(t *testing.T) {
 	b.add(t0, 1)
 	b.add(t0+3*window, 1)
 	var got []int64
-	cont, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
+	cont, err := rowsRange(context.Background(), time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
 		func(tx bank.Transaction) bool {
 			got = append(got, tx.Time.Unix())
 
@@ -485,7 +494,7 @@ func TestRange_cancelled(t *testing.T) {
 	b := newFakeBank(1, newestFirst)
 	b.add(t0+3*window, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := Range(ctx, time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
+	_, err := rowsRange(ctx, time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
 		func(bank.Transaction) bool {
 			cancel()
 
@@ -579,6 +588,7 @@ func (b *fakeBank) overflows(lo, hi int64) bool {
 // holds 500 rows or more, after every row newer than it. It also checks every request against the
 // bank's rules.
 func TestRange_property(t *testing.T) {
+	t.Parallel()
 	const statements = 300
 	var drained, overflowed int
 	for seed := uint64(1); seed <= statements; seed++ {

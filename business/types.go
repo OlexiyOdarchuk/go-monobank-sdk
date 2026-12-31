@@ -1,7 +1,6 @@
 package business
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -49,8 +48,9 @@ func (a Account) BalanceMoney() money.Money {
 
 // BalanceMoneyChecked returns Balance as a [money.Money] in minor
 // units, converted without rounding. It returns an error instead of a
-// guess: [ErrUnknownCurrency] for a code that ISO 4217 does not list or
-// assigns no minor unit (XAU, XXX), an error when Balance has more
+// guess: [ErrUnknownCurrency] for a code that ISO 4217 neither lists nor
+// withdrew since 2017 (LTL was withdrawn earlier) or gives no minor unit
+// (XAU, XXX), an error when Balance has more
 // fraction digits than the currency (1.005 UAH), and an error wrapping
 // [money.ErrOverflow] when Balance is too large for a float64 to hold
 // every minor unit exactly (2^52 minor units, about 45 trillion UAH),
@@ -88,10 +88,11 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 // currency they do not convert, so that an amount is not scaled by a guess.
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
 
-// hasCheckedDecimals reports whether ISO 4217 List One gives code a
-// minor unit, so that [currency.Code.Decimals] is not a guess. Package
-// currency names exactly the codes of List One; the ones it names that
-// have no minor unit are excluded here.
+// hasCheckedDecimals reports whether ISO 4217 gives code a minor unit,
+// so that [currency.Code.Decimals] is not a guess. Package currency names
+// exactly the codes of List One and those withdrawn since 2017, whose
+// minor units are known too; the ones it names that have no minor unit are
+// excluded here.
 func hasCheckedDecimals(code currency.Code) bool {
 	if _, listed := currency.FromAlpha3(code.String()); !listed {
 		return false
@@ -152,7 +153,7 @@ type ContactsPage struct {
 }
 
 // CreateContactRequest is the body of POST /ext/v1/salary-contacts.
-// Either INN or (DocumentType + DocumentNumber) must be provided.
+// Either INN or (DocumentType + DocumentNumber) identifies the person; see [Client.CreateContact].
 type CreateContactRequest struct {
 	FirstName      string       `json:"firstName,omitempty"`
 	LastName       string       `json:"lastName,omitempty"`
@@ -172,8 +173,10 @@ type CreateContactRequest struct {
 // Identify the recipient either by INN or by the document fields, not by
 // both. Per the spec a batch recipient that has both is stored with an
 // error and is not paid, and [Client.SearchSalaryRegistryRecipients]
-// finds it neither by the INN nor by the document. The SDK does not check
-// this.
+// finds it neither by the INN nor by the document.
+// [Client.SubmitSalaryRegistryBatch] refuses both, and neither, with
+// [ErrInvalidRequest] before any request is made. The spec has no such rule
+// for [Client.CreateSalaryRegistry], which sends them.
 type SalaryRecipient struct {
 	FullName       string       `json:"fullName,omitempty"`
 	INN            string       `json:"inn,omitempty"`
@@ -434,35 +437,23 @@ type StatementItem struct {
 	UltimateDebit *StatementUltimateDebit `json:"ultimateDebit,omitempty"`
 }
 
-// UnmarshalJSON attaches a currency.Code to Amount by resolving the
-// wire string, which corp-api ships either as an alpha-3 name ("UAH")
+// UnmarshalJSON attaches a currency.Code to Amount by resolving
+// currencyCode, which corp-api ships either as an alpha-3 name ("UAH")
 // or as the numeric code ("980"); [currency.Parse] handles both. For
-// unrecognized currencies Code stays zero (Amount.Minor is still
-// parsed correctly). A null time or completedTime leaves the field zero,
-// as an absent one does; epoch.Seconds alone would fail on it.
+// unrecognized currencies, a number outside 1 to 999 included, Code stays zero (Amount.Minor is still
+// parsed correctly). currencyCode and counterEdrpou are strings in the
+// spec; a JSON number is read as the text it is written with, since the
+// spec's own example of counterEdrpou is a number. A null time or
+// completedTime leaves the field zero, as an absent one does. So does a
+// null or absent amount here; the calls that return statement rows report
+// it as an error.
 func (s *StatementItem) UnmarshalJSON(data []byte) error {
-	type raw StatementItem
-	var r struct {
-		raw
-		// Shallower than the same-named fields of raw, so encoding/json
-		// fills these: null leaves a pointer nil and never reaches
-		// epoch.Seconds, which fails on it.
-		Time          *epoch.Seconds `json:"time"`
-		CompletedTime *epoch.Seconds `json:"completedTime"`
-	}
-	if err := json.Unmarshal(data, &r); err != nil {
+	item, _, err := decodeStatementItem(data)
+	if err != nil {
 		return err
 	}
-	*s = StatementItem(r.raw)
-	if r.Time != nil {
-		s.Time = *r.Time
-	}
-	if r.CompletedTime != nil {
-		s.CompletedTime = *r.CompletedTime
-	}
-	if c, ok := currency.Parse(s.CurrencyCode); ok {
-		s.Amount.Code = c
-	}
+	*s = item
+
 	return nil
 }
 
@@ -515,14 +506,16 @@ type StatementUltimateDebit struct {
 
 // PaymentRequest is the body of POST /ext/v1/payment/prepare.
 type PaymentRequest struct {
-	SenderIBAN        string          `json:"senderIban"`
-	Receiver          PaymentReceiver `json:"receiver"`
-	Destination       string          `json:"destination"`
-	Amount            int64           `json:"amount"` // minor units
-	Currency          string          `json:"currency"`
-	PayCode           string          `json:"payCode,omitempty"`
-	AdditionalInfo    string          `json:"additionalInfo,omitempty"`
-	ExternalReference string          `json:"externalReference,omitempty"`
+	SenderIBAN string          `json:"senderIban"`
+	Receiver   PaymentReceiver `json:"receiver"`
+	// Destination is the purpose of the payment: 6 to 420 characters, not
+	// only whitespace.
+	Destination       string `json:"destination"`
+	Amount            int64  `json:"amount"`   // minor units
+	Currency          string `json:"currency"` // "980", the only one the spec allows
+	PayCode           string `json:"payCode,omitempty"`
+	AdditionalInfo    string `json:"additionalInfo,omitempty"`
+	ExternalReference string `json:"externalReference,omitempty"`
 	// UltimateDebit is required for budget payments and ignored for
 	// every other kind. A pointer so that an unset value stays out of
 	// the payload — the bank requires both of its fields whenever the
@@ -567,8 +560,8 @@ type BatchAttribute struct {
 // BatchEmployee is one employee in a payslip batch.
 type BatchEmployee struct {
 	// Identification is a tax id or a passport number, 1 to 50 characters
-	// (not bytes). A value outside that is [ErrInvalidRequest], with
-	// no request made.
+	// (not bytes), not blank. A value outside that is [ErrInvalidRequest],
+	// with no request made.
 	Identification string `json:"identification"`
 	// Attributes holds at least 1 row; an employee without any is
 	// [ErrInvalidRequest], with no request made.
@@ -584,7 +577,8 @@ type BatchPayslipRequest struct {
 }
 
 // DeletePayslipsRequest is the body of DELETE /ext/v1/payslips/batch.
-// Period is YYYY-MM and Identifications holds at least 1 entry; see
+// Period is YYYY-MM and Identifications holds at least 1 entry, none of
+// them empty or blank; see
 // [Client.DeletePayslips].
 type DeletePayslipsRequest struct {
 	Period          string   `json:"period"` // YYYY-MM
@@ -660,10 +654,4 @@ type SendResult struct {
 	Period        string `json:"period"`
 	Status        string `json:"status"` // always "SENT"
 	EmployeesSent int    `json:"employeesSent"`
-}
-
-// resultWrapper unwraps mono's `{"result": ...}` envelope used by
-// /ext/v1/payslips/* and /ext/v1/payslip-imports/* responses.
-type resultWrapper[T any] struct {
-	Result T `json:"result"`
 }

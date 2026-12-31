@@ -1,14 +1,24 @@
 package acquiring
 
 import (
+	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -17,7 +27,9 @@ import (
 // one Mono will not move away from on its own. success, failure,
 // reversed and expired are terminal; created, processing and hold are
 // transient (hold is awaiting a finalize/cancel decision from the
-// merchant).
+// merchant). It ends polling; whether you may charge again for the order
+// is another question, see "Unknown outcomes" in the package
+// documentation.
 func (s InvoiceStatus) IsTerminal() bool {
 	switch s {
 	case InvoiceSuccess, InvoiceFailure, InvoiceReversed, InvoiceExpired:
@@ -68,26 +80,47 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //   - the last observed status and an error wrapping [ErrPollTimeout]
 //     and [context.DeadlineExceeded] when Timeout or the context
 //     deadline elapses first, whether between polls or during a
-//     request, or a golang.org/x/time/rate limiter or the pause before a
-//     retry would last past that deadline; the status is nil if no poll
+//     request, or the wait in a limiter ([monobank.Limiter] or that of
+//     golang.org/x/time/rate) or the pause before a retry would last past
+//     that deadline; the status is nil if no poll
 //     had answered yet;
-//   - the last observed status and ctx.Err() if the context is
-//     cancelled;
-//   - nil and any other error from InvoiceStatus. The client has already
-//     retried a transient one ([monobank.WithRetry]). A Retry-After above
-//     its longest pause, 30 s by default, is such an error even when it
-//     also passes the deadline: the call returns the 429 or 5xx at once,
-//     without [ErrPollTimeout] and the last observed status.
+//   - the last observed status and an error that wraps [context.Canceled] if
+//     the context is cancelled: compare it with [errors.Is];
+//   - the last observed status, nil if there was none, and any other error
+//     from InvoiceStatus that waiting does not help: a 4xx other than a
+//     408 and a rate limit, a 501 and a 505, an answer that cannot be used, a
+//     certificate that does not verify, a side that does not speak TLS or has
+//     no version of it in common with this one, a failure of the client
+//     itself. If only the refund history cannot be read, that status is the
+//     one just received.
+//
+// A 408, a 429, a 5xx but 501 and 505, and a request without a whole answer do
+// not end the polling: it asks again after Interval, or after the bank's
+// Retry-After if that is longer. If the pause would pass the deadline, it
+// returns the timeout at once.
+//
+// When the context or Timeout ends the polling and the last poll that was
+// finished had failed, the error also wraps that failure, so [errors.Is]
+// and [errors.As] find both. A failure that a later poll was answered after
+// is not in it. That failure may be a request that timed out, so after a cancel
+// the error can match [context.DeadlineExceeded] too: tell a timeout of the
+// polling by [ErrPollTimeout]. The polling is on top of the client's own retries
+// ([monobank.WithRetry]). Without Timeout and a context deadline an
+// unreachable bank is asked until the context is cancelled, so set one.
 //
 // Example:
 //
 //	inv, err := cli.PollInvoice(ctx, id, acquiring.PollOptions{
 //	    Interval: time.Second, Timeout: 2 * time.Minute,
 //	})
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOptions) (*InvoiceStatusResponse, error) {
-	// monobank:endpoint GET /api/merchant/invoice/status
-	if invoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(invoiceID) {
+		return nil, emptyID("invoiceID")
+	}
+	if ctx == nil {
+		return nil, nilctx.Err(ctx)
 	}
 	interval := opts.Interval
 	if interval <= 0 {
@@ -111,42 +144,129 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	defer timer.Stop()
 
 	var last *InvoiceStatusResponse
+	var failure error // of the poll before, nil if it was answered
 	for {
 		select {
 		case <-ctx.Done():
-			return last, pollDone(ctx.Err(), last, ctx.Err())
+			return last, pollDone(ctx.Err(), last, nil, failure)
 		case <-timer.C:
-			inv, err := c.InvoiceStatus(ctx, invoiceID)
+			callCtx, sent := notsent.Track(ctx)
+			inv, err := c.InvoiceStatus(callCtx, invoiceID)
+			// The state can come with an error, of its refund history.
+			if inv != nil && inv.Status != "" {
+				last = inv
+			}
 			if err != nil {
 				// A deadline that fires while the request is in flight
 				// is the same timeout as one that fires in the sleep, so
 				// it gets the same answer.
 				if ctx.Err() != nil {
-					return last, pollDone(ctx.Err(), last, err)
+					return last, pollDone(ctx.Err(), last, err, failure)
 				}
 				// And so is a deadline the rate limiter sees coming: it
 				// fails at once, while ctx is still live. The client
 				// does the same with a retry pause that would outlast it.
 				if waitsPastDeadline(ctx, err) {
-					return last, pollDone(context.DeadlineExceeded, last, err)
+					return last, pollDone(context.DeadlineExceeded, last, err, failure)
 				}
-				return nil, err
+				pause, ok := pauseAfter(err, sent)
+				if !ok {
+					return last, err
+				}
+				pause = max(pause, interval)
+				// A pause that outlasts the deadline would only delay the
+				// same answer.
+				if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= pause {
+					return last, pollDone(context.DeadlineExceeded, last, nil, err)
+				}
+				failure = err
+				timer.Reset(pause)
+
+				continue
 			}
-			last = inv
 			if terminal(inv.Status) {
 				return inv, nil
 			}
+			failure = nil
 			timer.Reset(interval)
 		}
 	}
 }
 
+// pauseAfter reports whether err of a status request passes by waiting: a
+// 408, or an answer that the clients repeat a read after ([retry.Temporary]), or
+// a request that got no whole answer. pause is what the bank asked for, 0 if
+// it did not say. Another 4xx, a 501, a 505, an answer that cannot be
+// used, a failure of the client itself (its rate limiter, a header), a
+// certificate that does not verify and a side without a common TLS would only
+// repeat.
+func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool) {
+	var apiErr *monobank.APIError
+	if errors.As(err, &apiErr) {
+		// The error of a lost refund may stand beside the bank's answer.
+		if joined, ok := errors.AsType[*answerError](err); ok {
+			err = joined.causes[0]
+		}
+		// An error with another cause beside the bank's answer is of a retry
+		// that the client gave up, because its limiter failed for example.
+		temporary := onlyCause(err, apiErr) &&
+			(IsTooManyRequests(apiErr) || apiErr.StatusCode == http.StatusRequestTimeout ||
+				retry.Temporary(apiErr.StatusCode))
+
+		return apiErr.RetryAfter, temporary
+	}
+	var unusable *answerError
+	var badCertificate *tls.CertificateVerificationError
+	if errors.As(err, &unusable) || errors.As(err, &badCertificate) || noCommonTLS(err) || errors.Is(err, monobank.ErrResponseTooLarge) {
+		return 0, false
+	}
+	_, local := sent.NotSent(err)
+
+	return 0, !local
+}
+
+// noCommonTLS reports whether the other side does not speak TLS, or no version
+// of it that this one does. crypto/tls has no type for the latter: the alert's
+// type is not exported, and the others are plain texts.
+func noCommonTLS(err error) bool {
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok || errors.Is(err, http.ErrSchemeMismatch) {
+		return true
+	}
+	// Under the URL, whose text is the caller's.
+	if in, ok := errors.AsType[*url.Error](err); ok {
+		err = in.Err
+	}
+	for _, text := range []string{
+		"tls: protocol version not supported",
+		"tls: server selected unsupported protocol version",
+		"tls: no supported versions satisfy MinVersion and MaxVersion",
+	} {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// onlyCause reports whether err is cause or wraps it with nothing beside it.
+func onlyCause(err, cause error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == cause { //nolint:errorlint // identity is the point
+			return true
+		}
+	}
+
+	return false
+}
+
 // waitsPastDeadline reports whether err says that a wait was refused
 // because it would end after ctx's deadline. Two things refuse one:
 //
-//   - the client, for the pause before a retry. Its error is marked, see
-//     [retrywait.ErrPastDeadline]: any other [context.DeadlineExceeded]
-//     here is of a request or a limiter that timed out by itself;
+//   - the SDK, for the pause before a retry and in [monobank.Limiter]. Its
+//     error is marked, see [retrywait.ErrPastDeadline]: any other
+//     [context.DeadlineExceeded] here is of a request or a limiter that timed
+//     out by itself;
 //   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].
 func waitsPastDeadline(ctx context.Context, err error) bool {
 	if _, ok := ctx.Deadline(); !ok {
@@ -180,23 +300,29 @@ func isLimiterRefusal(err error) bool {
 	return false
 }
 
-// pollDone builds PollInvoice's error when ctxErr ends the polling. A
-// deadline, from Timeout or from the caller's context, is
-// [ErrPollTimeout] and also wraps cause, so errors.Is(err,
-// context.DeadlineExceeded) keeps working; cancellation is returned as
-// ctxErr.
-func pollDone(ctxErr error, last *InvoiceStatusResponse, cause error) error {
-	if !errors.Is(ctxErr, context.DeadlineExceeded) {
-		return ctxErr
-	}
-	if !errors.Is(cause, context.DeadlineExceeded) {
+// pollDone builds PollInvoice's error when ctxErr ends the polling: as
+// [ErrPollTimeout] for a deadline, from Timeout or from the caller's context,
+// and as it is for a cancellation. cause is the error of the poll that it cut
+// short, and failure that of the one before; either may be nil. The error wraps
+// ctxErr and both of them.
+func pollDone(ctxErr error, last *InvoiceStatusResponse, cause, failure error) error {
+	switch {
+	case cause == nil:
+		cause = ctxErr
+	case !errors.Is(cause, ctxErr):
 		cause = fmt.Errorf("%w: %w", ctxErr, cause)
 	}
-	if last != nil {
-		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	if failure != nil {
+		cause = fmt.Errorf("%w; the last poll failed: %w", cause, failure)
 	}
-
-	return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
+	switch {
+	case !errors.Is(ctxErr, context.DeadlineExceeded):
+		return cause
+	case last != nil:
+		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	default:
+		return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
+	}
 }
 
 // LocalPayment is the merchant-side record of an invoice, used by
@@ -207,14 +333,22 @@ type LocalPayment struct {
 	// with the statement row's when both codes are set; otherwise only
 	// minor units are compared.
 	Amount money.Money
-	// Status is optional: leave it "" to skip the status check.
+	// Status is optional. With "" only a row in [StatusHold] or
+	// [StatusProcessing] is a "status" mismatch: its money has not been taken
+	// yet. A row that failed then passes as a match, so set [StatusSuccess]
+	// for an invoice you count as paid.
 	Status ProcessingStatus
 	// Refunded is the total the merchant knows was refunded on this
-	// invoice, in minor units of the payment's currency. When it is
-	// set, it is compared with the sum of the row's CancelList, so a
-	// refund made outside your system (in the web cabinet, or by the
-	// bank) shows up as a "refund" mismatch. Point it at a zero amount
-	// for an invoice with no known refunds; nil skips the check.
+	// invoice, in minor units of the payment's currency; nil means that
+	// you know of none. It is compared with the sum of the row's
+	// CancelList, so a refund made outside your system (in the web
+	// cabinet, or by the bank) shows up as a "refund" mismatch. Its currency
+	// is compared like that of Amount.
+	//
+	// So without Refunded one refund in the statement makes
+	// [Reconciliation.Clean] false. If you do not keep track of refunds, do not
+	// ask Clean: check that OnlyRemote and OnlyLocal are empty and that
+	// Mismatches has only the Reason "refund".
 	Refunded *money.Money
 }
 
@@ -224,9 +358,15 @@ type LocalPayment struct {
 //   - "currency": LocalAmount and RemoteAmount carry different
 //     currency codes (the amounts are then not compared);
 //   - "amount": the original amounts differ;
-//   - "status": LocalStatus and RemoteStatus differ;
-//   - "refund": LocalRefunded and RemoteRefunded (the sum of the
-//     row's CancelList) differ.
+//   - "status": LocalStatus and RemoteStatus differ, or LocalStatus is "" and
+//     RemoteStatus is [StatusHold] or [StatusProcessing];
+//   - "extra": the statement has one more paid row of the invoice, with
+//     RemoteAmount and RemoteStatus;
+//   - "refund": LocalRefunded and RemoteRefunded (the sum of
+//     CancelList) differ. RemoteRefunded has only the refunds in the
+//     currency of the invoice; one in another currency, or a sum over
+//     int64, or one that no compared row has, is always a mismatch,
+//     even if the two look equal.
 type Mismatch struct {
 	InvoiceID      string
 	Reason         string
@@ -243,19 +383,23 @@ type Mismatch struct {
 // ([Reconciliation.Clean] is true).
 type Reconciliation struct {
 	// OnlyRemote are statement rows with no matching local record —
-	// payments the bank knows about but the merchant DB does not
-	// (missed webhook, dropped write).
+	// invoices the bank knows about but the merchant DB does not
+	// (missed webhook, dropped write). Check each before you ship: only
+	// Status [StatusSuccess] means that it was paid, and a refund shows
+	// only in its CancelList.
 	OnlyRemote []StatementInvoice
 	// OnlyLocal are local invoiceIDs absent from the statement —
 	// records the merchant has but the bank did not report for the
-	// period (wrong period, never actually charged).
+	// period (for example, a wrong period). This does not prove that the
+	// buyer was not charged: check each with [Client.InvoiceStatus].
 	OnlyLocal []string
 	// Mismatches are invoices present on both sides whose amount or
 	// status disagree.
 	Mismatches []Mismatch
 }
 
-// Clean reports whether the two sides fully agree.
+// Clean reports whether the comparison found no difference. It does not
+// cover the checks that a [LocalPayment] skips.
 func (r *Reconciliation) Clean() bool {
 	return len(r.OnlyRemote) == 0 && len(r.OnlyLocal) == 0 && len(r.Mismatches) == 0
 }
@@ -263,86 +407,375 @@ func (r *Reconciliation) Clean() bool {
 // ReconcileStatement diffs a bank statement (from [Client.Statement])
 // against local records keyed by invoiceId. It is a pure function —
 // no I/O — so it is trivial to unit-test and can run over a statement
-// page you already fetched.
+// page you already fetched. It cannot know of rows that [Client.Statement] left
+// out: do not reconcile a statement that came with an error, or a payment that
+// the bank has can be in OnlyLocal.
 //
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
 // with a different currency, amount, status or refunded total
-// (Mismatches). Currency is compared only when both the local Amount
-// and the row carry a currency code, Status only when the local record
-// sets one, and refunds only
-// when the local record sets Refunded (see [LocalPayment]). The
-// statement's refund entries carry no status, so every entry in
-// CancelList counts as refunded.
+// (Mismatches).
+//
+// An invoice in EUR or USD: monobank is reported to settle it in hryvnias, so
+// its row may be in UAH. That was said in monobank's developer chat (noted
+// 2026-12-17), and the specs do not say it. Such a row is a "currency"
+// mismatch with a local record in the currency you asked for, and its amounts
+// are not compared. Look at it by hand.
+//
+// Currency is compared only when both the local Amount
+// and the row carry a currency code. Without a Status in the local record a row
+// with [StatusHold] or [StatusProcessing] is a "status" mismatch, and any other
+// status is not compared. Refunds are always compared (see [LocalPayment]): without
+// Refunded any refund is a mismatch. The statement's refund entries carry no
+// status, so every entry in CancelList counts as refunded.
+//
+// If the statement has several rows of one invoice, a row with
+// [StatusSuccess] explains its rows with [StatusFailure], and those with
+// [StatusHold] or [StatusProcessing] whose Date is earlier; these are left
+// out. A hold or processing row with the same Date, or if either Date cannot
+// be read, is compared, so that a person sees it; so is every other row. The
+// local record stands for one payment, so each further row with
+// [StatusSuccess] is an "extra" mismatch, and the refunds of all the compared
+// rows are added up. A local Status of "reversed" ([InvoiceReversed]) matches
+// a [StatusSuccess] row whose refunds add up to its amount; Refunded is
+// compared all the same.
+//
+// Rows that are the same in every field count as one, in OnlyRemote too, if
+// their Date can be read; one moment written in two time zones is the same
+// Date. So a payment taken twice is not found when the statement shows it with
+// two such rows, equal to the second. Without a
+// readable Date each row counts, and a second paid one is an "extra" mismatch.
+// A Date in year 1 is no date. OnlyRemote has all the other rows.
+//
+// A refund that only a row left out has is a "refund" mismatch, even if the
+// sum is that of the local record. Two different rows with [StatusHold] that
+// match the local record are read as clean.
+//
+// The order of the rows in the statement does not matter. Of two paid rows
+// that fit the local record alike, the newer one is compared, then the one of
+// the lower amount, and the other is the "extra" one.
+//
+// No status of a row shows a refund: a refunded row stays [StatusSuccess], and
+// only its CancelList says that the money went back.
 //
 //	local := map[string]acquiring.LocalPayment{
-//	    "inv-1": {Amount: money.UAH(149.99), Status: acquiring.StatusSuccess},
+//	    "inv-1": {
+//	        Amount: money.UAH(149.99), Status: acquiring.StatusSuccess,
+//	    },
 //	}
 //	rec := acquiring.ReconcileStatement(stmt, local)
 //	if !rec.Clean() { /* alert / investigate */ }
 func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPayment) *Reconciliation {
 	rec := &Reconciliation{}
-	seen := make(map[string]struct{}, len(statement))
+	rows := make(map[string][]*StatementInvoice, len(statement))
+	unknown := map[string][]*StatementInvoice{}
+	var order []string // the IDs that both sides have, as the statement has them
 
-	for _, row := range statement {
-		seen[row.InvoiceID] = struct{}{}
-		lp, ok := local[row.InvoiceID]
-		if !ok {
-			rec.OnlyRemote = append(rec.OnlyRemote, row)
+	for i := range statement {
+		row := withMoments(&statement[i])
+		if _, ok := local[row.InvoiceID]; !ok {
+			if !repeats(row, unknown[row.InvoiceID]) {
+				unknown[row.InvoiceID] = append(unknown[row.InvoiceID], row)
+				rec.OnlyRemote = append(rec.OnlyRemote, statement[i])
+			}
+
 			continue
 		}
-		remoteCcy := row.Currency
-		if remoteCcy == 0 {
-			remoteCcy = row.Amount.Code
+		if _, ok := rows[row.InvoiceID]; !ok {
+			order = append(order, row.InvoiceID)
 		}
-		remoteAmount := money.New(row.Amount.Minor, remoteCcy)
-		switch {
-		case lp.Amount.Code != 0 && remoteCcy != 0 && lp.Amount.Code != remoteCcy:
-			rec.Mismatches = append(rec.Mismatches, Mismatch{
-				InvoiceID:    row.InvoiceID,
-				Reason:       "currency",
-				LocalAmount:  lp.Amount,
-				RemoteAmount: remoteAmount,
-			})
-		case lp.Amount.Minor != row.Amount.Minor:
-			rec.Mismatches = append(rec.Mismatches, Mismatch{
-				InvoiceID:    row.InvoiceID,
-				Reason:       "amount",
-				LocalAmount:  lp.Amount,
-				RemoteAmount: remoteAmount,
-			})
+		if !repeats(row, rows[row.InvoiceID]) {
+			rows[row.InvoiceID] = append(rows[row.InvoiceID], row)
 		}
-		if lp.Status != "" && lp.Status != row.Status {
-			rec.Mismatches = append(rec.Mismatches, Mismatch{
-				InvoiceID:    row.InvoiceID,
-				Reason:       "status",
-				LocalStatus:  lp.Status,
-				RemoteStatus: row.Status,
-			})
-		}
-		if lp.Refunded != nil {
-			var refunded int64
-			for _, r := range row.CancelList {
-				refunded += r.Amount.Minor
-			}
-			if lp.Refunded.Minor != refunded {
-				rec.Mismatches = append(rec.Mismatches, Mismatch{
-					InvoiceID:      row.InvoiceID,
-					Reason:         "refund",
-					LocalRefunded:  *lp.Refunded,
-					RemoteRefunded: money.New(refunded, remoteCcy),
-				})
-			}
-		}
+	}
+	for _, id := range order {
+		slices.SortStableFunc(rows[id], orderRows)
+		compared, explained := splitExplained(rows[id])
+		rec.Mismatches = append(rec.Mismatches, compareRows(compared, explained, local[id])...)
 	}
 
 	for id := range local {
-		if _, ok := seen[id]; !ok {
+		if _, ok := rows[id]; !ok {
 			rec.OnlyLocal = append(rec.OnlyLocal, id)
 		}
 	}
 	// Map iteration order is random; sort so the result is
 	// deterministic (stable logs, comparable in tests).
 	sort.Strings(rec.OnlyLocal)
+
 	return rec
+}
+
+// repeats reports whether row is an exact copy of one of seen, with a date.
+// Equal rows without a readable date may be two payments.
+func repeats(row *StatementInvoice, seen []*StatementInvoice) bool {
+	_, dated := rowDate(row)
+
+	return dated && slices.ContainsFunc(seen, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) })
+}
+
+// splitExplained splits the rows of one invoice. explained are those that a
+// paid row explains: an attempt that failed, and a hold or a processing from
+// before it.
+func splitExplained(rows []*StatementInvoice) (compared, explained []*StatementInvoice) {
+	for _, row := range rows {
+		byPaid := slices.ContainsFunc(rows, func(paid *StatementInvoice) bool {
+			if paid.Status != StatusSuccess {
+				return false
+			}
+			switch row.Status {
+			case StatusFailure:
+				return true
+			case StatusHold, StatusProcessing:
+				return older(row, paid)
+			default:
+				return false
+			}
+		})
+		if byPaid {
+			explained = append(explained, row)
+		} else {
+			compared = append(compared, row)
+		}
+	}
+
+	return compared, explained
+}
+
+// missingRefunds returns the refunds of row that known does not have, each
+// as many times as it is missing.
+func missingRefunds(row *StatementInvoice, known []StatementRefund) []StatementRefund {
+	var out []StatementRefund
+	left := slices.Clone(known)
+	for _, r := range row.CancelList {
+		if i := slices.Index(left, r); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+		} else {
+			out = append(out, r)
+		}
+	}
+
+	return out
+}
+
+// older reports whether row is certainly from before other: both dates can be
+// read, and they are not the same.
+func older(row, other *StatementInvoice) bool {
+	a, okA := rowDate(row)
+	b, okB := rowDate(other)
+
+	return okA && okB && a.Before(b)
+}
+
+// rowDate returns the date of row, false if it has none.
+func rowDate(row *StatementInvoice) (time.Time, bool) { return readDate(row.Date) }
+
+// readDate reads a date of the statement, false if it cannot be read or is
+// none, see [noDate].
+func readDate(text string) (time.Time, bool) {
+	t, err := parseTimestamp("Date", text)
+
+	return t, err == nil
+}
+
+// withMoments returns a copy of row whose dates are equal as texts if they are
+// the same moment, and whose CancelList is nil when it is empty.
+func withMoments(row *StatementInvoice) *StatementInvoice {
+	inUTC := func(text string) string {
+		if t, ok := readDate(text); ok {
+			return t.UTC().Format(time.RFC3339Nano)
+		}
+
+		return text
+	}
+	out := *row
+	out.Date = inUTC(row.Date)
+	out.CancelList = append([]StatementRefund(nil), row.CancelList...)
+	for i := range out.CancelList {
+		out.CancelList[i].Date = inUTC(out.CancelList[i].Date)
+	}
+
+	return &out
+}
+
+// orderRows is the order in which the rows of an invoice are compared, so that
+// the one of the statement does not matter: the newest first, those without a
+// date last, then by what is compared.
+func orderRows(a, b *StatementInvoice) int {
+	dateA, okA := rowDate(a)
+	dateB, okB := rowDate(b)
+	if okA != okB {
+		if okA {
+			return -1
+		}
+
+		return 1
+	}
+	amountA, amountB := rowAmount(a), rowAmount(b)
+
+	return cmp.Or(
+		dateB.Compare(dateA),
+		cmp.Compare(a.Status, b.Status),
+		cmp.Compare(amountA.Minor, amountB.Minor),
+		cmp.Compare(amountA.Code, amountB.Code),
+		slices.CompareFunc(slices.SortedFunc(slices.Values(a.CancelList), orderRefunds),
+			slices.SortedFunc(slices.Values(b.CancelList), orderRefunds), orderRefunds),
+	)
+}
+
+func orderRefunds(a, b StatementRefund) int {
+	return cmp.Or(
+		cmp.Compare(a.Amount.Minor, b.Amount.Minor),
+		cmp.Compare(cmp.Or(a.Currency, a.Amount.Code), cmp.Or(b.Currency, b.Amount.Code)),
+		cmp.Compare(a.Date, b.Date),
+	)
+}
+
+// compareRows returns the differences between the rows of one invoice and
+// its local record, which stands for one payment: any paid row beside the
+// one that fits it best is a difference. So is a refund that only the
+// explained rows have.
+func compareRows(rows, explained []*StatementInvoice, lp LocalPayment) []Mismatch {
+	var paid *StatementInvoice
+	for _, row := range rows {
+		if row.Status != StatusSuccess {
+			continue
+		}
+		if paid == nil {
+			paid = row
+
+			continue
+		}
+		// Of two that fit alike the first one in the order of orderRows stays.
+		if len(compareRow(row, lp)) < len(compareRow(paid, lp)) {
+			paid = row
+		}
+	}
+
+	var out, extra []Mismatch
+	var refunds []StatementRefund
+	for _, row := range rows {
+		refunds = append(refunds, row.CancelList...)
+		if row.Status == StatusSuccess && row != paid {
+			extra = append(extra, Mismatch{
+				InvoiceID:    row.InvoiceID,
+				Reason:       "extra",
+				LocalAmount:  lp.Amount,
+				RemoteAmount: rowAmount(row),
+				LocalStatus:  lp.Status,
+				RemoteStatus: row.Status,
+			})
+
+			continue
+		}
+		for _, m := range compareRow(row, lp) {
+			if !slices.Contains(out, m) {
+				out = append(out, m)
+			}
+		}
+	}
+
+	inCompared := len(refunds)
+	for _, row := range explained {
+		refunds = append(refunds, missingRefunds(row, refunds)...)
+	}
+
+	main := cmp.Or(paid, rows[0])
+	remoteCcy := rowAmount(main).Code
+	invoiceCcy := cmp.Or(remoteCcy, lp.Amount.Code)
+	found := len(refunds)
+	// The greatest first: what does not fit in int64 is then always the same.
+	slices.SortStableFunc(refunds, func(a, b StatementRefund) int { return orderRefunds(b, a) })
+	refunded, whole := sumRefunds(refunds, invoiceCcy)
+	known := money.New(0, lp.Amount.Code)
+	if lp.Refunded != nil {
+		known = *lp.Refunded
+	}
+	if found > inCompared || !whole || !sameRefund(known, refunded, invoiceCcy) {
+		out = append(out, Mismatch{
+			InvoiceID:      main.InvoiceID,
+			Reason:         "refund",
+			LocalRefunded:  known,
+			RemoteRefunded: money.New(refunded, remoteCcy),
+		})
+	}
+
+	return append(out, extra...)
+}
+
+// rowAmount returns the amount of row with the currency of the row.
+func rowAmount(row *StatementInvoice) money.Money {
+	return money.New(row.Amount.Minor, cmp.Or(row.Currency, row.Amount.Code))
+}
+
+// compareRow returns the differences in currency, amount and status between
+// a statement row and the local record of its invoice.
+func compareRow(row *StatementInvoice, lp LocalPayment) []Mismatch {
+	var out []Mismatch
+	remote := rowAmount(row)
+	switch {
+	case lp.Amount.Code != 0 && remote.Code != 0 && lp.Amount.Code != remote.Code:
+		out = append(out, Mismatch{
+			InvoiceID:    row.InvoiceID,
+			Reason:       "currency",
+			LocalAmount:  lp.Amount,
+			RemoteAmount: remote,
+		})
+	case lp.Amount.Minor != remote.Minor:
+		out = append(out, Mismatch{
+			InvoiceID:    row.InvoiceID,
+			Reason:       "amount",
+			LocalAmount:  lp.Amount,
+			RemoteAmount: remote,
+		})
+	}
+
+	// The statement has no "reversed": it leaves such an invoice paid, with
+	// the whole amount in CancelList.
+	refunded, whole := sumRefunds(row.CancelList, cmp.Or(remote.Code, lp.Amount.Code))
+	reversed := lp.Status == ProcessingStatus(InvoiceReversed) && row.Status == StatusSuccess &&
+		whole && len(row.CancelList) > 0 && refunded == remote.Minor
+	different := lp.Status != row.Status && !reversed
+	if lp.Status == "" {
+		different = row.Status == StatusHold || row.Status == StatusProcessing
+	}
+	if different {
+		out = append(out, Mismatch{
+			InvoiceID:    row.InvoiceID,
+			Reason:       "status",
+			LocalStatus:  lp.Status,
+			RemoteStatus: row.Status,
+		})
+	}
+
+	return out
+}
+
+// sameRefund reports whether local is minor units of the currency ccy. A
+// code that is not set, of either, is not compared, and nothing refunded is
+// the same in any currency.
+func sameRefund(local money.Money, minor int64, ccy currency.Code) bool {
+	return local.Minor == minor && (minor == 0 || local.Code == 0 || ccy == 0 || local.Code == ccy)
+}
+
+// sumRefunds adds up the refunds that are in the currency ccy or name none.
+// whole is false if the sum is not all that was returned: a refund is in
+// another currency, or does not fit in int64 any more and is left out.
+func sumRefunds(refunds []StatementRefund, ccy currency.Code) (sum int64, whole bool) {
+	whole = true
+	for _, r := range refunds {
+		code := cmp.Or(r.Currency, r.Amount.Code)
+		if ccy == 0 {
+			ccy = code
+		}
+		next, err := money.New(sum, ccy).Add(money.New(r.Amount.Minor, cmp.Or(code, ccy)))
+		if err != nil {
+			whole = false
+
+			continue
+		}
+		sum = next.Minor
+	}
+
+	return sum, whole
 }

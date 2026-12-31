@@ -50,9 +50,33 @@ func TestMoney_UnmarshalJSON_accepts(t *testing.T) {
 		{`-92233720368547758.08`, math.MinInt64},
 		{`"-92233720368547758.08"`, math.MinInt64},
 
+		// Exponent form (RFC 8259, section 6), with the point moved exactly.
+		{`1e3`, 100000},
+		{`1E+3`, 100000},
+		{`"1e3"`, 100000},
+		{`1.25e2`, 12500},
+		{`1.25E7`, 1250000000},
+		{`1.0E7`, 1000000000},
+		{`1e-2`, 1},
+		{`-1e-2`, -1},
+		{`1000e-3`, 100},
+		{`1.005e1`, 1005},
+		{`1.500e0`, 150},
+		{`1e0003`, 100000},
+		{`1e16`, 1000000000000000000},
+		{`0.00000001e8`, 100},
+		{`9.223372036854775807e16`, math.MaxInt64},
+		{`-9.223372036854775808e16`, math.MinInt64},
+		{`0e400`, 0},
+		{`-0.0e-400`, 0},
+		{`0e-99999999999999999999`, 0},
+		{`1` + strings.Repeat("0", 4096) + `e-4096`, 100},
+
+		// Zeros before the first digit add nothing.
+		{`"0000000000000000000000001"`, 100},
+
 		// No amount.
 		{`null`, 0},
-		{`""`, 0},
 	}
 	for _, c := range cases {
 		t.Run(shortName(c.raw), func(t *testing.T) {
@@ -72,8 +96,10 @@ func TestMoney_UnmarshalJSON_rejects(t *testing.T) {
 		`-+5`, `"-+5"`, `"+5"`, `"+-5"`, `"--5"`, `"1.-5"`, `"1.+5"`, `"1.5-"`, `"-"`, `"- 1"`,
 		// A digit is required on both sides of the point.
 		`1.`, `"1."`, `".5"`, `"-.5"`, `"."`,
-		// Exponent notation.
-		`1e3`, `1E3`, `"1e3"`, `1.25e2`, `"1.25e2"`, `1.25E7`, `1.0E7`, `1e-2`, `1e400`,
+		// Exponent form that is no number, not whole kopecks or outside int64.
+		`1e`, `1e+`, `"1e-"`, `"e5"`, `"-e5"`, `1e1.5`, `"1e 3"`, `1e--2`, `1.e2`, `"1e3e3"`, `"1e3x"`, `"1e٣"`,
+		`1e-3`, `1.005e0`, `1e-400`, `1e-99999999999999999999`,
+		`1e17`, `1e400`, `1e99999999999999999999`, `9.223372036854775808e16`, `-9.223372036854775809e16`,
 		// Fractions of a kopeck.
 		`0.001`, `-0.001`, `0.285`, `-0.285`, `1.005`, `-1.005`, `"1.005"`, `0.999`, `1.0049`,
 		`0.30000000000000004`, `1.` + strings.Repeat("0", 4096) + `1`, `92233720368547758.079`,
@@ -83,7 +109,7 @@ func TestMoney_UnmarshalJSON_rejects(t *testing.T) {
 		`9223372036854775807`, `-9223372036854775808`, `18446744073709551616`,
 		strings.Repeat("9", 4096), `"-` + strings.Repeat("9", 4096) + `.99"`,
 		// Not an amount at all.
-		`"NaN"`, `"Infinity"`, `"-Inf"`, `"null"`, `" "`, `true`, `{}`, `[]`, `"1.00`, `"`,
+		`"NaN"`, `"Infinity"`, `"-Inf"`, `"null"`, `""`, `" "`, `true`, `{}`, `[]`, `"1.00`, `"`,
 	}
 	for _, raw := range cases {
 		t.Run(shortName(raw), func(t *testing.T) {
@@ -91,39 +117,43 @@ func TestMoney_UnmarshalJSON_rejects(t *testing.T) {
 			err := m.UnmarshalJSON([]byte(raw))
 			require.ErrorIsf(t, err, installment.ErrInvalidMoney, "decoded as %d kopecks", m.Kopecks)
 			assert.Equal(t, int64(777), m.Kopecks, "a failed decode must not change the value")
-			assert.Less(t, len(err.Error()), 300, "the error must not repeat a long input")
+			assert.Contains(t, []string{
+				"installment: invalid money value: not a decimal number",
+				"installment: invalid money value: more than 2 decimal places",
+				"installment: invalid money value: out of range",
+			}, err.Error(), "the error must not repeat the input")
 		})
 	}
 }
 
-// Every endpoint that returns an amount must surface the decode error,
-// including the guarantee-letter types, which decode their amounts in
-// their own UnmarshalJSON.
+func TestMoney_UnmarshalJSON_reason(t *testing.T) {
+	for raw, want := range map[string]string{
+		`1e--2`: "not a decimal number", `1e++2`: "not a decimal number", `1e`: "not a decimal number",
+		`1e-3`: "more than 2 decimal places", `1e-99999999999999999999`: "more than 2 decimal places",
+		`1e17`: "out of range", `1e99999999999999999999`: "out of range", `1e+99999999999999999999`: "out of range",
+	} {
+		var m installment.Money
+		require.EqualError(t, m.UnmarshalJSON([]byte(raw)), "installment: invalid money value: "+want, raw)
+	}
+}
+
+// Every endpoint that returns an amount must surface the decode error. The
+// guarantee letter keeps the text of such an amount instead.
 func TestMoney_malformedAmountFailsTheCall(t *testing.T) {
 	ctx := context.Background()
-	req := &installment.OrderDataRequest{OrderID: "o"}
 	cases := []struct {
 		name string
 		body string
 		call func(*installment.Client) error
 	}{
-		{"OrderData total_sum", `{"total_sum":1.25e2}`, func(c *installment.Client) error {
+		{"OrderData total_sum", `{"total_sum":1.25e-2}`, func(c *installment.Client) error {
 			return errOf(c.OrderData(ctx, "o"))
 		}},
 		{"OrderInfo reverse sum", `{"reverse_list":[{"sum":"1.-5"}]}`, func(c *installment.Client) error {
 			return errOf(c.OrderInfo(ctx, "o"))
 		}},
-		{"DailyReport commission", `{"orders":[{"total_sum":100},{"commission":62.49975}]}`, func(c *installment.Client) error {
+		{"DailyReport commission", `{"orders":[{"order_id":"o","total_sum":100,"transferred_sum":1,"commission":62.49975}]}`, func(c *installment.Client) error {
 			return errOf(c.DailyReport(ctx, "2026-05-13"))
-		}},
-		{"invoice_amount", `{"expansion":{"invoice":{"invoice_amount":"1.00x"}}}`, func(c *installment.Client) error {
-			return errOf(c.GuaranteeLetterData(ctx, req))
-		}},
-		{"credit_amount", `{"expansion":{"bank":{"credit_amount":99999999999999999}}}`, func(c *installment.Client) error {
-			return errOf(c.GuaranteeLetterDataV2(ctx, req))
-		}},
-		{"customer_pay_amount", `{"expansion":{"bank":{"customer_pay_amount":"-+5"}}}`, func(c *installment.Client) error {
-			return errOf(c.GuaranteeLetterDataV2(ctx, req))
 		}},
 	}
 	for _, c := range cases {

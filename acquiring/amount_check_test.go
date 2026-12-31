@@ -22,7 +22,7 @@ func countingClient(t *testing.T, opts ...monobank.Option) (*acquiring.Client, *
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(anyAnswer))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -41,7 +41,9 @@ var amountCalls = map[string]func(*acquiring.Client, int64) error{
 		return err
 	},
 	"SyncPayment": func(c *acquiring.Client, a int64) error {
-		_, err := c.SyncPayment(context.Background(), &acquiring.SyncPaymentRequest{Amount: a, Currency: 980})
+		_, err := c.SyncPayment(context.Background(), &acquiring.SyncPaymentRequest{
+			Amount: a, Currency: 980, CardData: docsSyncCard(),
+		})
 		return err
 	},
 	"WalletPayment": func(c *acquiring.Client, a int64) error {

@@ -39,6 +39,17 @@ import (
 // in the spec that documents 429.
 const certOptIn = "yes-request-certificate"
 
+// consentOptIn gates the tests that create a consent or start its
+// authorisation: both change what the bank stores for the account's owner.
+const consentOptIn = "yes-create-consent"
+
+func requireConsentOptIn(t *testing.T) {
+	t.Helper()
+	if os.Getenv("OB_ALLOW_CONSENT") != consentOptIn {
+		t.Skipf("this changes consents at the bank; set OB_ALLOW_CONSENT=%s to run", consentOptIn)
+	}
+}
+
 func envOrSkip(t *testing.T, key string) string {
 	t.Helper()
 	v := os.Getenv(key)
@@ -115,6 +126,7 @@ func TestIntegration_NoClientCertIsTransportError(t *testing.T) {
 //
 // OB_IBAN must be an account the PSU owns.
 func TestIntegration_CreateConsent(t *testing.T) {
+	requireConsentOptIn(t)
 	iban := envOrSkip(t, "OB_IBAN")
 	psuIP := os.Getenv("OB_PSU_IP")
 	if psuIP == "" {
@@ -142,13 +154,13 @@ func TestIntegration_CreateConsent(t *testing.T) {
 	})
 	require.NoError(t, err, "creating a consent must succeed (201)")
 	require.NotEmpty(t, out.ConsentID, "the consent id is what everything else needs")
-	t.Logf("consent %s created with status %q", out.ConsentID, out.ConsentStatus)
+	t.Logf("consent created with status %q", out.ConsentStatus)
 
 	// Leaving a live consent behind is exactly the data-protection
 	// problem the SDK warns about elsewhere.
 	t.Cleanup(func() {
 		if err := cli.RevokeConsent(context.Background(), out.ConsentID); err != nil {
-			t.Logf("could not revoke consent %s: %v", out.ConsentID, err)
+			t.Errorf("revoke consent %s by hand: %v", out.ConsentID, err)
 		}
 	})
 
@@ -163,12 +175,13 @@ func TestIntegration_CreateConsent(t *testing.T) {
 // _links.scaRedirect for consents (as opposed to payments) gets
 // resolved. Needs a consent id from a run of the test above.
 func TestIntegration_StartConsentAuthorisation(t *testing.T) {
+	requireConsentOptIn(t)
 	consentID := envOrSkip(t, "OB_CONSENT_ID")
 
 	out, err := liveClient(t).StartConsentAuthorisation(liveContext(t), consentID)
 	require.NoError(t, err, "starting an authorisation must succeed (201)")
-	t.Logf("authorisationId=%q scaStatus=%q scaRedirect=%v scaStatusLink=%v",
-		out.AuthorisationID, out.SCAStatus,
+	t.Logf("authorisationId set=%t scaStatus=%q scaRedirect=%t scaStatusLink=%t",
+		out.AuthorisationID != "", out.SCAStatus,
 		out.Links.SCARedirect != nil, out.Links.SCAStatus != nil)
 }
 
@@ -186,10 +199,10 @@ func TestIntegration_Accounts(t *testing.T) {
 		WithBalance:    true,
 	})
 	require.NoError(t, err, "listing accounts must succeed")
-	for _, a := range accounts {
+	for i, a := range accounts {
 		// WithBalance is documented as a request, not a promise — the
 		// godoc says so, and this is the check behind that wording.
-		t.Logf("account %s: %d embedded balances", a.ResourceID, len(a.Balances))
+		t.Logf("account %d: %d embedded balances", i, len(a.Balances))
 	}
 }
 
@@ -202,7 +215,7 @@ func TestIntegration_RequestTestCertificate(t *testing.T) {
 	}
 	csr := envOrSkip(t, "OB_CSR_PEM")
 
-	cli := openbanking.New(monobank.WithBaseURL(openbanking.BaseURLSandbox))
+	cli := openbanking.NewSandbox()
 	t.Cleanup(func() { _ = cli.Close() })
 
 	out, err := cli.RequestTestCertificate(liveContext(t), &openbanking.CertificateRequest{

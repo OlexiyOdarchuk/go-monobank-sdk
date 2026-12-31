@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -72,7 +73,10 @@ const (
 	// documented "*_not_completed" values).
 	T2PStatusTransactionNotCompleted T2PStatus = "transaction_not_completed"
 	// T2PStatusFailed is named only in the callback table's prose. It
-	// is in no enum and no sample; kept for compatibility.
+	// is in no enum and no sample.
+	//
+	// Deprecated: a failed payment has [T2PStatusRejected] or another
+	// status that is not [T2PStatusSuccess].
 	T2PStatusFailed T2PStatus = "failed"
 )
 
@@ -146,11 +150,24 @@ type T2PPaymentStatusResponse struct {
 // — the amount itself is still usable.
 func (t *T2PPaymentStatusResponse) UnmarshalJSON(data []byte) error {
 	type raw T2PPaymentStatusResponse
-	var r raw
+	var r struct {
+		raw
+		Currency      lenient.Text `json:"ccy"`
+		Terminal      lenient.Text `json:"terminal"`
+		TransactionID lenient.Text `json:"transactionId"`
+		ApprovalCode  lenient.Text `json:"approvalCode"`
+		RRN           lenient.Text `json:"rrn"`
+		ResponseCode  lenient.Text `json:"responseCode"`
+		CountryCard   lenient.Text `json:"countryCard"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*t = T2PPaymentStatusResponse(r)
+	*t = T2PPaymentStatusResponse(r.raw)
+	t.Currency = string(r.Currency)
+	t.Terminal, t.TransactionID = string(r.Terminal), string(r.TransactionID)
+	t.ApprovalCode, t.RRN = string(r.ApprovalCode), string(r.RRN)
+	t.ResponseCode, t.CountryCard = string(r.ResponseCode), string(r.CountryCard)
 	if code, ok := currency.Parse(t.Currency); ok {
 		t.Amount.Code = code
 	}
@@ -161,17 +178,13 @@ func (t *T2PPaymentStatusResponse) UnmarshalJSON(data []byte) error {
 // for this merchant. For a merchant without terminals the list may
 // be empty, or simply absent from the response.
 func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
-	// monobank:endpoint GET /api/merchant/t2p/terminal/list
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/t2p/terminal/list", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out TerminalListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.List, nil
+
+	return readList(c, req, askedFor{}, fieldList, false, func(rows []Terminal) *TerminalListResponse { return &TerminalListResponse{List: rows} })
 }
 
 // T2PPaymentStatus looks up a T2P payment by externalPaymentId — the
@@ -199,10 +212,14 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 // before then as "not ready", not as an error.
 //
 // See [T2PStatus] for which states are final.
+//
+// The spec requires no field, so Status and Amount may be absent and are then
+// empty. One that is there and cannot be read is an error.
+//
+// An empty or blank externalPaymentID returns [ErrEmptyID] before the request.
 func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string) (*T2PPaymentStatusResponse, error) {
-	// monobank:endpoint GET /api/merchant/t2p/terminal/payment/external/status
-	if externalPaymentID == "" {
-		return nil, ErrEmptyID
+	if blankID(externalPaymentID) {
+		return nil, emptyID("externalPaymentID")
 	}
 	q := url.Values{}
 	q.Set("externalPaymentId", externalPaymentID)
@@ -211,9 +228,19 @@ func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out T2PPaymentStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return fetch(c, req, askedFor{field: "externalPaymentId", id: externalPaymentID, own: true}, func(o object) (*T2PPaymentStatusResponse, error) {
+		out, bad := decode[T2PPaymentStatusResponse](o)
+		// The spec requires no field, but without any of these the answer is
+		// not about a payment.
+		if err := o.needAny(bad, fieldStatus, "externalPaymentId", "internalPaymentId", "transactionId", fieldAmount); err != nil {
+			return nil, err
+		}
+		// Left empty, they would say that none came.
+		if err := unreadable(bad, fieldStatus, fieldAmount); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }

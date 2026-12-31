@@ -69,13 +69,13 @@ func TestDeleteContact(t *testing.T) {
 
 func TestAccount_single(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/ext/v1/accounts/UA293220010000026", r.URL.Path)
-		_, _ = w.Write([]byte(`{"iban":"UA293220010000026","currency":980,"balance":1000.50}`))
+		assert.Equal(t, "/ext/v1/accounts/UA293220010000026000000000001", r.URL.Path)
+		_, _ = w.Write([]byte(`{"iban":"UA293220010000026000000000001","currency":980,"balance":1000.50}`))
 	})
 
-	out, err := c.Account(context.Background(), "UA293220010000026")
+	out, err := c.Account(context.Background(), "UA293220010000026000000000001")
 	require.NoError(t, err)
-	assert.Equal(t, "UA293220010000026", out.IBAN)
+	assert.Equal(t, "UA293220010000026000000000001", out.IBAN)
 	assert.InDelta(t, 1000.50, out.Balance, 1e-9)
 }
 
@@ -97,12 +97,12 @@ func TestCreateSalaryRegistry_setsIdempotencyKey(t *testing.T) {
 	out, err := c.CreateSalaryRegistry(context.Background(), testSalaryKey,
 		&CreateSalaryRegistryRequest{
 			RegistryName:       "August 2026",
-			SenderIBAN:         "UA1",
+			SenderIBAN:         "UA293220010000026000000000001",
 			SalaryRegistryType: "SALARY",
 			From:               "2026-08-01",
 			To:                 "2026-08-31",
 			Recipients: []SalaryRecipient{
-				{FullName: "Петренко П.", IBAN: "UA2", Amount: 50000},
+				{FullName: "Петренко П.", INN: "3096889974", IBAN: "UA213223130000026007233566001", Amount: 50000},
 			},
 		})
 	require.NoError(t, err)
@@ -152,11 +152,11 @@ func TestSubmitSalaryRegistryBatch(t *testing.T) {
 	out, err := c.SubmitSalaryRegistryBatch(context.Background(), testSalaryKey2,
 		&SubmitSalaryRegistryBatchRequest{
 			RegistryReference:  "salary-2026-09-acme-001",
-			SenderIBAN:         "UA1",
+			SenderIBAN:         "UA293220010000026000000000001",
 			SalaryRegistryType: "salary",
 			From:               "2026-09-01",
 			To:                 "2026-09-30",
-			Recipients:         SalaryRecipients{{INN: "2962300713", IBAN: "UA2", Amount: 50000}},
+			Recipients:         SalaryRecipients{{INN: "2962300713", IBAN: "UA213223130000026007233566001", Amount: 50000}},
 		})
 	require.NoError(t, err)
 	assert.Equal(t, testSalaryKey2, seenKey)
@@ -216,7 +216,7 @@ func TestOperation_sendsOnlyTheGivenRef(t *testing.T) {
 		q := r.URL.Query()
 		assert.Equal(t, "ext-42", q.Get("externalReference"))
 		assert.False(t, q.Has("id"), "empty id must not be sent")
-		_, _ = w.Write([]byte(`{"id":"op-1","externalReference":"ext-42","status":"DONE"}`))
+		_, _ = w.Write([]byte(`{"id":"op-1","externalReference":"ext-42","amount":-100,"status":"DONE"}`))
 	})
 
 	out, err := c.Operation(context.Background(), "", "ext-42")

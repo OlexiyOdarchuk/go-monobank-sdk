@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -171,6 +172,27 @@ func TestAccountTokenIsCheckedWithTheBank(t *testing.T) {
 	})
 }
 
+// The bank's answer is read as in the clients: without one byte order mark.
+func TestAccountCheckSkipsAByteOrderMark(t *testing.T) {
+	const info = `{"clientId":"` + ownerID + `","name":"Owner","accounts":[],"other":1}`
+	for mark, want := range map[string]int{"": 200, "\ufeff": 200, "\ufeff\ufeff": 503} {
+		synctest.Test(t, func(t *testing.T) {
+			bank := &fakeBank{}
+			bank.page.Store(&bankPage{http.StatusOK, "application/json", mark + info})
+			h := accountRelay(t, bank, nil).APIHandler()
+			require.Equal(t, want, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code, "%q", mark)
+			if want != http.StatusOK {
+				return
+			}
+			rec := call(t, h, http.MethodGet, "/personal/client-info", ownerToken, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			assert.InDelta(t, 1, got["other"], 0)
+		})
+	}
+}
+
 func TestBankChecksAreLimitedToOnePerFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bank := &fakeBank{}
@@ -311,6 +333,7 @@ func TestRefusalsOfTheBank(t *testing.T) {
 		{"JSON 403 of an unknown type", bankPage{http.StatusForbidden, "application/x-unknown", refusal}},
 		{"403 with no body", bankPage{http.StatusForbidden, "", ""}},
 		{"403 with a blank body", bankPage{http.StatusForbidden, "text/plain", "\r\n"}},
+		{"JSON 403 behind a mark", bankPage{http.StatusForbidden, "application/json", "\ufeff" + refusal}},
 		{"JSON 401", bankPage{http.StatusUnauthorized, "application/json", refusal}},
 		{"HTML 401", bankPage{http.StatusUnauthorized, "text/html", blockPage}},
 	} {
@@ -806,6 +829,107 @@ func TestNewNormalizesIPv4MappedTrustedProxies(t *testing.T) {
 	}
 }
 
+// ::ffff:0:0/96 holds the IPv4 addresses in their mapped form. An IPv6
+// network over all of it looks as if it had every IPv4 proxy, and has none.
+func TestNewRefusesProxiesOverTheMappedRange(t *testing.T) {
+	for in, refused := range map[string]bool{
+		"::/0": true, "::/1": true, "::/79": true, "::/80": true, "2001:db8::/0": true, "::fffe:0:0/95": true, "::1/64": true,
+		"::/81": false, "::/96": false, "::1/128": false, "8000::/1": false, "::fffe:0:0/96": false,
+		"fd00::/8": false, "::ffff:0:0/96": false, "0.0.0.0/0": false,
+	} {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL:     "https://relay.example/hook",
+			TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32"), netip.MustParsePrefix(in)},
+		}})
+		if !refused {
+			require.NoError(t, err, in)
+
+			continue
+		}
+		require.ErrorIs(t, err, ErrInvalidAPIOptions, in)
+		assert.Contains(t, err.Error(), "TrustedProxies[1]")
+		assert.Contains(t, err.Error(), "::1/128", "how to write one address")
+	}
+}
+
+// RFC 9110, 5.5: whitespace around a field value is not part of it, and a
+// line break cannot be in one.
+func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
+	for _, secret := range []string{
+		adminSecret + " ", " " + adminSecret, adminSecret + "\t", "\t" + adminSecret, adminSecret + "\n", adminSecret + "\r\n", adminSecret + "\r",
+		adminSecret + "\x00", adminSecret + "\x7f" + adminSecret, adminSecret + "\x1f" + adminSecret, adminSecret + "\n" + adminSecret,
+		strings.Repeat(" ", 32),
+		// What a client of the SDK refuses as its token (package auth).
+		"адмін-секрет із літерами поза ASCII 012345", "\u00a0" + adminSecret + "\u00a0",
+	} {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(secret),
+		}})
+		require.ErrorIs(t, err, ErrInvalidAPIOptions, "%q", secret)
+		assert.Contains(t, err.Error(), "AdminSecret")
+		assert.NotContains(t, err.Error(), adminSecret)
+	}
+	// These reach the relay as they are, also through net/http.
+	for _, inside := range []string{
+		"admin secret with spaces inside 0123456789", "admin\tsecret with a tab inside 0123456789",
+	} {
+		srv := httptest.NewServer(newAPIRelay(t, APIOptions{AdminSecret: NewSecret(inside)}).APIHandler())
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/relay/v1/whoami", http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("X-Token", inside)
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		srv.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "%q", inside)
+	}
+}
+
+// A client-info with an errCode, an errorCode, an errorDescription or a top-level member twice, or that is not UTF-8, counts
+// as no answer: 503, and no failed credential.
+func TestUnclearClientInfoIs503(t *testing.T) {
+	const id = `"clientId":"` + ownerID + `"`
+	for _, tt := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"plain", `{` + id + `,"name":"Owner"}`, true},
+		{"a repeat below the top level", `{` + id + `,"accounts":[{"id":"a","id":"b"}],"x":{"y":1,"y":2}}`, true},
+		{"names that differ in letter case", `{` + id + `,"name":"a","Name":"b"}`, true},
+		{"a member twice", `{` + id + `,"name":"family","name":"family"}`, false},
+		{"a member twice, one escaped", `{` + id + `,"name":"family","n\u0061me":"other"}`, false},
+		{"an errCode", `{` + id + `,"errCode":"family"}`, false},
+		{"an errorCode", `{` + id + `,"errorCode":"family"}`, false},
+		{"an errorDescription", `{` + id + `,"errorDescription":"family"}`, false},
+		{"clientId twice", `{` + id + `,` + id + `}`, false},
+		{"another account's with a member twice", `{"clientId":"someone-else","name":"family","name":"b"}`, false},
+		{"a string that is not UTF-8", `{` + id + ",\"name\":\"family\xff\"}", false},
+		{"not UTF-8 below the top level", `{` + id + ",\"jars\":[{\"title\":\"family\xc3\"}]}", false},
+	} {
+		for _, path := range []string{"/relay/v1/whoami", pathClientInfo} {
+			t.Run(tt.name+" "+path, func(t *testing.T) {
+				var errs []error
+				bank := &fakeBank{}
+				bank.page.Store(&bankPage{status: http.StatusOK, contentType: "application/json", body: tt.body})
+				r := accountRelay(t, bank, &errs)
+				rec := call(t, r.APIHandler(), http.MethodGet, path, ownerToken, "")
+				if tt.ok {
+					assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+					assert.Empty(t, errs)
+
+					return
+				}
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+				assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+				assert.Empty(t, r.api.failures.clients, "not a failed credential")
+				require.Len(t, errs, 1)
+				assert.NotContains(t, errs[0].Error(), "family")
+			})
+		}
+	}
+}
+
 func TestNewChecksAPIOptions(t *testing.T) {
 	tests := []struct {
 		name string
@@ -814,6 +938,8 @@ func TestNewChecksAPIOptions(t *testing.T) {
 		{"no ingress", APIOptions{}},
 		{"ingress not a URL", APIOptions{IngressURL: "relay.example/hook"}},
 		{"short admin secret", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret("short-secret")}},
+		{"admin secret not ASCII", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(strings.Repeat("ї", 40))}},
+		{"admin secret with a line break", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(strings.Repeat("a", 40) + "\n")}},
 		{"admin secret in the key form", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(sampleKey)}},
 		{"account check without client id", APIOptions{IngressURL: "https://r.example/h", AccountCheck: &AccountCheck{}}},
 		{"invalid proxy", APIOptions{IngressURL: "https://r.example/h", TrustedProxies: []netip.Prefix{{}}}},
@@ -1177,11 +1303,30 @@ func TestOwnerReadForTheCheckIsBounded(t *testing.T) {
 
 			return nil, ctx.Err()
 		}}
-		o := &owner{reader: info, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
+		o := newOwner(info)
 		start := time.Now()
 		_, ok, problem := o.clientID(context.Background())
 		assert.False(t, ok)
 		require.EqualError(t, problem, reportClientID)
 		assert.Equal(t, bankCheckTimeout, time.Since(start))
 	})
+}
+
+func TestAccountCheckReportsConfiguration(t *testing.T) {
+	for message, opt := range map[string]monobank.Option{
+		"invalid User-Agent": monobank.WithUserAgent("MARK\n"),
+		"invalid base URL":   monobank.WithBaseURL("https://invalid%MARK"),
+		"insecure base URL":  monobank.WithBaseURL("http://MARK.example"),
+	} {
+		t.Run(message, func(t *testing.T) {
+			c, err := newAccountCheck(&AccountCheck{ClientID: ownerID, Options: []monobank.Option{opt}}, nil)
+			require.NoError(t, err)
+			outcome, _, _, problem := c.ask(t.Context(), ownerToken, ownerID)
+			require.Equal(t, checkUnavailable, outcome)
+			require.ErrorContains(t, problem, message)
+			assert.NotContains(t, problem.Error(), "MARK")
+			assert.NotContains(t, problem.Error(), ownerToken)
+			assert.True(t, c.pausedUntil.IsZero())
+		})
+	}
 }

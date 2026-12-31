@@ -3,12 +3,14 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // SearchSalaryRegistryRecipientRequest selects a registry by ID or
@@ -109,6 +111,9 @@ func (rs SalaryRegistryRecipients) LogValue() slog.Value {
 	return listValue(len(rs), func(i int) slog.Value { return rs[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (rs SalaryRegistryRecipients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, rs) }
+
 // SalaryRegistryRecipientErrors lists the problems found in one uploaded
 // row. It is a named type for the same reason as [SalaryRegistryRecipients].
 type SalaryRegistryRecipientErrors []SalaryRegistryRecipientError
@@ -116,6 +121,11 @@ type SalaryRegistryRecipientErrors []SalaryRegistryRecipientError
 // LogValue implements [slog.LogValuer] for the slice.
 func (es SalaryRegistryRecipientErrors) LogValue() slog.Value {
 	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
+}
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (es SalaryRegistryRecipientErrors) Format(f fmt.State, verb rune) {
+	redact.FormatList(f, verb, es)
 }
 
 // LogValue hides all search identifiers.
@@ -156,7 +166,7 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 
 // SearchSalaryRegistryRecipients returns every matching payment in a
 // registry submitted for processing, including rows with validation
-// errors. The bank validates the identifier combination.
+// errors.
 //
 // A RegistryID that is not empty must be a UUID, as the spec says (it is
 // the ID that [Client.SubmitSalaryRegistryBatch] returned). The SDK refuses
@@ -165,15 +175,21 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // both are given; the error names the field, never the ID. An empty
 // RegistryID is left out of the request.
 //
+// A RegistryID or a RegistryReference is required, and the recipient is given
+// by the INN or by DocumentType and DocumentNumber, not by both. The spec
+// answers 400 to a request without a registry, without a recipient, with an
+// INN and any document field, or with half a document; the SDK refuses these,
+// a value of whitespace only and an INN that is not 10 digits, with
+// [ErrInvalidRequest] too. A control character in DocumentNumber or
+// DocumentSeries is sent as it is: the spec says nothing of it.
+//
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
 // fails the call with [monobank.ErrResponseTooLarge]).
 //
-// The call only reads, but it is a POST without an Idempotency-Key, so
-// the default retry policy does not repeat it after a 5xx or 429; set
-// [monobank.WithUnsafeRetries] on the client if you want that, since
-// repeating this search is harmless. The spec documents 429, so
-// expect [monobank.ErrTooManyRequests] under load.
+// Per bank support (2026-12-24), this POST only reads and is safe
+// to repeat. The default policy retries 429 and a 5xx but 501 and 505.
+// Support gives hourly limits of 5000 reads and 100 writes for corp-api.
 //
 // The bank answers 409 (REGISTRY_NOT_PROCESSED) before the registry is
 // processed. A registry that is missing, belongs to another company or
@@ -183,9 +199,13 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // them apart by its ErrorCode. A row whose tax ID or document failed
 // validation on upload is stored without it, so searching for that
 // identifier gives RECIPIENT_NOT_FOUND as well.
+//
+// A 200 without a registryState, or with a blank one, or without recipients, is
+// an error wrapping [monobank.ErrEmptyResponse]. An empty list is not. A
+// recipient that cannot be read is left out, and a [monobank.RowError] comes
+// beside the result with the others.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
-	// monobank:endpoint POST /ext/v2/payments/salary/registries/recipients/search
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -193,19 +213,37 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		if err := checkUUID("registryId", in.RegistryID); err != nil {
 			return nil, err
 		}
+	} else if blank(in.RegistryReference) {
+		return nil, fmt.Errorf("%w: registryId or registryReference is required", ErrInvalidRequest)
 	}
-	body, err := json.Marshal(in)
+	if err := checkOnePerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return nil, err
+	}
+	if err := checkPersonNamed("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries, ""); err != nil {
+		return nil, err
+	}
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries/recipients/search", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SalaryRegistryRecipientSearchResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	readpost.Mark(req)
+	var out recipientsAnswer
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if blank(string(out.RegistryState)) {
+		return nil, seen.Missing("registryState", noFieldError("registryState"))
+	}
+	if out.Recipients.Rows == nil {
+		return nil, seen.Missing("recipients", noFieldError("recipients"))
+	}
+
+	return out.result(), seen.Rows(lostRows("recipients", out.Recipients.Lost))
 }

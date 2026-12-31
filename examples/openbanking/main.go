@@ -71,7 +71,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("create consent: %s", sanitizeLogValue(err.Error()))
 	}
-	fmt.Println("consent:", sanitizeLogValue(consentID))
 
 	if err := authorise(ctx, cli, consentID); err != nil {
 		log.Fatalf("authorise consent: %s", sanitizeLogValue(err.Error()))
@@ -110,6 +109,8 @@ func createConsent(ctx context.Context, cli *openbanking.Client, iban string) (s
 	if err != nil {
 		return "", err
 	}
+	// Printed as a whole, the answer shows only the end of the consent id.
+	fmt.Println("consent created:", sanitizeLogValue(fmt.Sprint(out)))
 	return out.ConsentID, nil
 }
 
@@ -138,10 +139,10 @@ func authorise(ctx context.Context, cli *openbanking.Client, consentID string) e
 			return err
 		}
 		fmt.Println("consent status:", sanitizeLogValue(string(status.ConsentStatus)))
-		if status.ConsentStatus == openbanking.ConsentValid {
+		if status.ConsentStatus.IsValid() {
 			return nil
 		}
-		if status.ConsentStatus != openbanking.ConsentReceived {
+		if status.ConsentStatus.IsFinal() {
 			return fmt.Errorf("consent did not become valid: %s",
 				sanitizeLogValue(string(status.ConsentStatus)))
 		}
@@ -166,7 +167,10 @@ func readAccounts(ctx context.Context, cli *openbanking.Client, consentID string
 		AccountOptions: base,
 		WithBalance:    true,
 	})
-	if err != nil {
+	if errors.Is(err, openbanking.ErrUnreadableRow) {
+		// The other accounts and balances came beside this error.
+		fmt.Println("the list is not complete:", err)
+	} else if err != nil {
 		return err
 	}
 	if len(accounts) == 0 {

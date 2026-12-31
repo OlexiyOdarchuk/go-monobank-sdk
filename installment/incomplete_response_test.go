@@ -172,13 +172,15 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	recordsWithoutFields := []string{
 		`{}`, `{"store_order_id":""}`, `{"store_order_id":null,"total_sum":null,"reverse_list":null}`,
 		`{"order_id":"BODY-MARK"}`, `{"message":"BODY-MARK","state":"SUCCESS"}`,
+		`{"store_order_id":" "}`, `{"store_order_id":"\t\r\n","iban":" ","source":"  ","total_sum":0}`,
 	}
 	required := map[string][]string{
-		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
-		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`},
-		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`},
-		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`},
-		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`},
+		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`, `{"order_id":" "}`},
+		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`, `{"id":"\t "}`},
+		"OrderState":               {`{}`, `{"state":"SUCCESS"}`, `{"order_id":"","state":"SUCCESS"}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`, `{"state":"\t"}`},
+		"ConfirmOrder":             {`{}`, `{"state":"SUCCESS"}`, `{"order_id":" ","state":"SUCCESS"}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`, `{"state":" "}`},
+		"RejectOrder":              {`{}`, `{"state":"FAIL"}`, `{"order_id":null,"state":"FAIL"}`, `{"order_id":"o"}`, `{"message":"ok"}`, "{\"state\":\"\u00a0\"}"},
+		"ReturnOrder":              {`{}`, `{"status":""}`, `{"status":null}`, `{"status":" "}`, `{"message":"BODY-MARK"}`},
 		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
 		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
 		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
@@ -189,6 +191,7 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 			`{"orders":[{"order_id":""}]}`, `{"orders":[{"order_id":null}]}`,
 			`{"orders":[{"invoice_number":"BODY-MARK","total_sum":100.5}]}`,
 			`{"orders":[{"order_id":"o"},{"odb_contract_number":"BODY-MARK"}]}`,
+			`{"orders":[{"order_id":" "}]}`, `{"orders":[{"order_id":"o"},{"order_id":"\t","invoice_number":"BODY-MARK"}]}`,
 		},
 	}
 	for _, c := range callsWithResponseBody() {
@@ -196,20 +199,24 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 			t.Run(c.name+"/"+body, func(t *testing.T) {
 				got, err := c.call(clientReturning(t, c.status, body))
 				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-				assert.Nil(t, got)
+				if c.name == "DailyReport" { // a list without the rows that cannot be read
+					assert.Empty(t, got)
+				} else {
+					assert.Nil(t, got)
+				}
 				assert.NotContains(t, err.Error(), "BODY-MARK")
 			})
 		}
 	}
 }
 
-func TestRecordIDOfAnotherTypeIsAnError(t *testing.T) {
+func TestRecordOfAnotherTypeIsAnError(t *testing.T) {
 	bodies := map[string][]string{
-		"OrderInfo": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
-		"OrderData": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"OrderInfo": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"OrderData": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
 		"DailyReport": {
-			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`, `{"orders":["BODY-MARK"]}`,
-			`{"orders":[{"order_id":987654321}]}`, `[]`,
+			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`,
+			`[]`,
 		},
 	}
 	for _, c := range callsWithResponseBody() {
@@ -236,7 +243,7 @@ func TestRecordErrorText(t *testing.T) {
 	require.EqualError(t, err, "installment: incomplete response: no order fields")
 	_, err = clientReturning(t, http.StatusOK, `{}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: no orders")
-	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o"},{}]}`).DailyReport(ctx, "2026-05-13")
+	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":1},{}]}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: operation 2: no order_id")
 }
 
@@ -250,6 +257,9 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 			TotalSum: installment.NewMoney(2499, 99), Source: installment.SourceMarketplace,
 			CreateTimestamp: "2024-01-16T16:49:51", ReverseList: []installment.Reverse{},
 		},
+		// An optional blank field must survive when another field identifies the response.
+		`{"store_order_id":" ","total_sum":0.01}`: {StoreOrderID: " ", TotalSum: installment.NewMoney(0, 1)},
+
 		`{"total_sum":0.01}`:                {TotalSum: installment.NewMoney(0, 1)},
 		`{"source":"CHECKOUT"}`:             {Source: installment.SourceCheckout},
 		`{"invoice_number":"INV-001234"}`:   {InvoiceNumber: "INV-001234"},
@@ -260,6 +270,7 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 		`{"reverse_list":[{"sum":500}]}`:    {ReverseList: []installment.Reverse{{Sum: installment.NewMoney(500, 0)}}},
 		`{"maskedCard":"5375 41** **** 1"}`: {MaskedCard: "5375 41** **** 1"},
 		`{"iban":"UA12"}`:                   {IBAN: "UA12"},
+		`{"store_order_id":" s "}`:          {StoreOrderID: " s "},
 	} {
 		t.Run(body, func(t *testing.T) {
 			got, err := clientReturning(t, http.StatusOK, body).OrderData(ctx, "o")
@@ -270,6 +281,27 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 			assert.Equal(t, want, *got)
 		})
 	}
+}
+
+// Whitespace is trimmed only to decide: the value reaches the caller as
+// the bank sent it.
+func TestResponseValuesKeepTheirSpaces(t *testing.T) {
+	ctx := context.Background()
+	order, err := clientReturning(t, http.StatusCreated, `{"order_id":" o "}`).
+		CreateOrder(ctx, minimumsOrder())
+	require.NoError(t, err)
+	assert.Equal(t, " o ", order.OrderID)
+	cart, err := clientReturning(t, http.StatusCreated, `{"id":" o "}`).
+		CreateQRCartWithResponse(ctx, validCart())
+	require.NoError(t, err)
+	assert.Equal(t, " o ", cart.ID)
+	state, err := clientReturning(t, http.StatusOK, `{"order_id":" o ","state":" SUCCESS "}`).OrderState(ctx, " o ")
+	require.NoError(t, err)
+	assert.Equal(t, installment.OrderState(" SUCCESS "), state.State)
+	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o ","total_sum":1,"transferred_sum":1,"commission":1}]}`).DailyReport(ctx, "2026-05-13")
+	require.NoError(t, err)
+	require.Len(t, orders, 1)
+	assert.Equal(t, " o ", orders[0].OrderID)
 }
 
 // An empty list is the report of a day without operations.
@@ -333,24 +365,24 @@ func TestFlagsOfTheResponseAreKept(t *testing.T) {
 // The spec marks no response field as required, the ones the SDK already
 // checks included, so its silence decides nothing: checked are the fields the
 // order flow cannot go on without, the flag a yes-or-no call is made for, and
-// the id of each operation of a report. Of an order's details, any one field is
-// enough.
+// the id and the sums of each operation of a report. Of an order's details and
+// of the letter, any one field is enough.
 func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
 		"CreateQRCartWithResponse": `{"id":"o"}`,
-		"OrderState":               `{"state":"SOME_FUTURE_STATE"}`,
-		"ConfirmOrder":             `{"state":"SUCCESS"}`,
-		"RejectOrder":              `{"state":"FAIL"}`,
-		"ReturnOrder":              `{}`,
+		"OrderState":               `{"order_id":"o","state":"SOME_FUTURE_STATE"}`,
+		"ConfirmOrder":             `{"order_id":"o","state":"SUCCESS"}`,
+		"RejectOrder":              `{"order_id":"o","state":"FAIL"}`,
+		"ReturnOrder":              `{"status":"OK"}`,
 		"OrderInfo":                `{"total_sum":2500}`,
 		"OrderData":                `{"total_sum":2500}`,
 		"CheckPaid":                `{"fully_paid":false}`,
-		"GuaranteeLetterData":      `{}`,
-		"GuaranteeLetterDataV2":    `{}`,
+		"GuaranteeLetterData":      `{"header":{"request_id":"r"}}`,
+		"GuaranteeLetterDataV2":    `{"header":{"request_id":"r"}}`,
 		"ValidateClientLegacy":     `{"found":false}`,
 		"ValidateClient":           `{"found":false}`,
-		"DailyReport":              `{"orders":[{"order_id":"o"}]}`,
+		"DailyReport":              `{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":1}]}`,
 	}
 	for _, c := range callsWithResponseBody() {
 		body, ok := accepted[c.name]

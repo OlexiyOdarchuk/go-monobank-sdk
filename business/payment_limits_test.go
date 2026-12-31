@@ -114,9 +114,14 @@ func TestPreparePayment_textLimits(t *testing.T) {
 					})
 				}
 				for _, n := range []int{f.min, f.max} {
-					t.Run(name+" sent", func(t *testing.T) {
+					t.Run(name+" at a limit", func(t *testing.T) {
 						in := limitsRequest()
 						f.set(&in, strings.Repeat(ch, n))
+						// A purpose or a reference of whitespace only is none.
+						if name == "space" && (f.name == "destination" || f.name == "externalReference") {
+							assertRefused(t, in, f.name)
+							return
+						}
 						assertSentUnchanged(t, in)
 					})
 				}
@@ -184,4 +189,44 @@ func TestPreparePayment_limitErrorHasNoValue(t *testing.T) {
 			assert.NotContains(t, err.Error(), tc.value)
 		})
 	}
+}
+
+// The spec marks these fields as required; a blank value names nothing. As
+// monobank-rs.
+func TestPreparePayment_blankRequiredFields(t *testing.T) {
+	fields := map[string]func(*business.PaymentRequest, string){
+		"senderIban":      func(r *business.PaymentRequest, s string) { r.SenderIBAN = s },
+		"receiver.iban":   func(r *business.PaymentRequest, s string) { r.Receiver.IBAN = s },
+		"receiver.edrpou": func(r *business.PaymentRequest, s string) { r.Receiver.EDRPOU = s },
+		"receiver.name":   func(r *business.PaymentRequest, s string) { r.Receiver.Name = s },
+		"ultimateDebit.id": func(r *business.PaymentRequest, s string) {
+			r.UltimateDebit = &business.UltimateDebit{ID: s, Name: "ТОВ ПРИКЛАД"}
+		},
+	}
+	for name, set := range fields {
+		t.Run(name, func(t *testing.T) {
+			for _, blank := range []string{"", " ", "\t\r\n", "\u00a0\u2003\u3000"} {
+				in := limitsRequest()
+				set(&in, blank)
+				assertRefused(t, in, name)
+			}
+			if strings.HasSuffix(name, "ban") {
+				return // see TestRequestValues_iban
+			}
+			in := limitsRequest()
+			set(&in, " a 1 ")
+			assertSentUnchanged(t, in)
+		})
+	}
+}
+
+// The length is checked before the blank reference.
+func TestPreparePayment_externalReferenceLengthFirst(t *testing.T) {
+	in := limitsRequest()
+	in.ExternalReference = "  "
+
+	_, err := prepare(t, &in)
+
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
+	assert.Contains(t, err.Error(), "3 to 256")
 }

@@ -111,9 +111,9 @@ func maskCases() []maskCase {
 		{acquiring.PartialFinalizeRequest{InvoiceID: "inv-1", Amount: 100, Items: []acquiring.CancelItem{item}},
 			"{invoiceId:inv-1 amount:100 items:1}"},
 		{acquiring.PaymentDirectResponse{
-			InvoiceID: "inv-1", TDSUrl: markURL + "tds", Status: acquiring.StatusFailure, FailureReason: "reason",
+			InvoiceID: "inv-1", TDSUrl: markURL + "tds", Status: acquiring.StatusFailure, FailureReason: "reason", ErrCode: "59",
 			Amount: uahMoney(4200), Currency: currency.UAH, CreatedDate: "c-1", ModifiedDate: "m-1",
-		}, "{invoiceId:inv-1 tdsUrl:https://pay.example:8443/*** status:failure failureReason:reason amount:42.00 UAH " +
+		}, "{invoiceId:inv-1 tdsUrl:https://pay.example:8443/*** status:failure failureReason:reason errCode:59 amount:42.00 UAH " +
 			"ccy:UAH createdDate:c-1 modifiedDate:m-1}"},
 		{acquiring.FiscalCheck{
 			ID: "check-1", Type: acquiring.FiscalSale, Status: acquiring.FiscalDone, StatusDescription: "desc",
@@ -128,6 +128,8 @@ func maskCases() []maskCase {
 		{acquiring.EmployeeList{List: []acquiring.Employee{{Name: "MARKname"}}}, "{list:1}"},
 		{acquiring.Submerchant{Code: "code-1", EDRPOU: "MARKedrpou", IBAN: "MARKUA213223130000026007233566001", Owner: "MARKowner"},
 			"{code:code-1 edrpou:*** iban:*** owner:***}"},
+		{acquiring.Terminal{Code: "code-1", Name: "MARKname", Terminal: "MT1"}, "{code:code-1 name:*** terminal:MT1}"},
+		{acquiring.TerminalListResponse{List: []acquiring.Terminal{{Name: "MARKname"}}}, "{list:1}"},
 		{acquiring.SubmerchantList{List: []acquiring.Submerchant{{Owner: "MARKowner"}}}, "{list:1}"},
 		{receiver, "{id:split-1 edrpou:*** name:***}"},
 		{acquiring.SplitReceiverListResponse{List: []acquiring.SplitReceiver{receiver}}, "{list:1}"},

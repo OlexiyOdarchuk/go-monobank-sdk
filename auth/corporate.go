@@ -38,9 +38,8 @@ import (
 // A (whether the client is an adult), d (monoID identification, granted
 // only on separate review). It also says that i cannot be combined with
 // other letters, without defining it, mentions m for accountants
-// (client-info, managedClients), and names c (Checkbox) next to d as a
-// special permission whose client-info response has a separate format
-// that it does not describe.
+// (client-info, managedClients) and g for payments (monoID, clientId).
+// Only the separate client-info response for c (Checkbox) is undocumented.
 //
 // The typed string protects against accidental typos: the compiler
 // will not let you pass "x" where a [Permission] is expected. When
@@ -49,8 +48,8 @@ import (
 type Permission string
 
 // Constants for the letters the corporate spec defines (see
-// [Permission]). The ones it mentions without defining, i, m and c, have
-// none: use Permission("m") and so on. A lower-case and an upper-case
+// [Permission]). The ones it mentions without defining, i, m, g and c,
+// have none: use Permission("m") and so on. A lower-case and an upper-case
 // letter are different permissions.
 //
 // The personal spec says only that the permissions field has one letter
@@ -87,11 +86,8 @@ const (
 	PermAdult Permission = "A"
 	// PermMonoID is "d": identification of the client through monoID.
 	// The spec says the bank grants it only after a separate review,
-	// usually to government bodies. It also says that client-info
-	// answers a separate format for this permission and does not
-	// describe it, so [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank.ClientInfo]
-	// from [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate.Client.ClientInfo]
-	// may stay empty or fail to decode.
+	// usually to government bodies. Use the corporate client's
+	// MonoID method for its separate client-info response.
 	PermMonoID Permission = "d"
 )
 
@@ -254,7 +250,9 @@ const (
 // A PKCS#8 key is refused when its version is not 0 or 1, when its
 // AlgorithmIdentifier has elements besides the algorithm and the curve,
 // and when the private key is followed by an element that is not
-// context-specific. The content of the attributes ([0]) and of unknown
+// context-specific. Attributes [0] can appear once, immediately after
+// the private key. The optional public key [1] can appear once, before
+// unknown extensions. The content of the attributes ([0]) and of unknown
 // context-specific elements after the private key is ignored, but both
 // must be constructed, and an unknown one must hold exactly one readable
 // element.
@@ -306,10 +304,10 @@ func (c *CorpAuthMaker) Format(f fmt.State, verb rune) { redact.Format(f, verb, 
 // New returns a [Corp] authorizer bound to the given requestID. An
 // empty requestID is used for endpoints signed without one (for
 // example /personal/corp/settings, /personal/auth/registration):
-// their X-Sign covers X-Time + path. Such requests still carry
-// X-Key-Id, which the spec says the registration endpoints do not need
-// (there the bank checks the signature with the public key from the
-// body).
+// their X-Sign covers X-Time + path. Such requests carry
+// X-Key-Id too; the corporate client removes it from the registration
+// calls, which per the spec do not need it (there the bank checks the
+// signature with the public key from the body).
 func (c *CorpAuthMaker) New(requestID string) Authorizer {
 	return Corp{maker: c, requestID: requestID}
 }
@@ -343,6 +341,27 @@ type Corp struct {
 	requestID   string
 	permissions string
 }
+
+// LogValue implements [slog.LogValuer]. The request id is hidden, as in
+// the types of package corporate; the key id and the permissions are not
+// secret.
+func (a Corp) LogValue() slog.Value {
+	var attrs []slog.Attr
+	if a.maker != nil {
+		attrs = append(attrs, slog.String("KeyID", a.maker.KeyID))
+	}
+	if a.requestID != "" {
+		attrs = append(attrs, slog.String("requestId", redact.Secret(a.requestID)))
+	}
+	if a.permissions != "" {
+		attrs = append(attrs, slog.String("permissions", a.permissions))
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
+// Format prints the same masked view as [Corp.LogValue] for every verb.
+func (a Corp) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // SetAuth signs the outgoing request and sets the X-Key-Id, X-Time,
 // X-Sign headers plus either X-Request-Id or X-Permissions depending
@@ -512,14 +531,14 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 }
 
 // checkAfterPKCS8Key checks what follows the private key in the PKCS#8
-// SEQUENCE in der: only context-specific elements, each public key among
-// them is pub, and the others pass checkTaggedElement. The version does
+// SEQUENCE in der. The optional public key must match pub. The version does
 // not matter here: a stored public key is checked with version 0 too.
 func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 	rest, err := afterElements(der, pkcs8PrivateKeyFields)
 	if err != nil {
 		return errors.New("unreadable PKCS#8 private key")
 	}
+	previousTag := -1
 	for len(rest) > 0 {
 		var element asn1.RawValue
 		if rest, err = asn1.Unmarshal(rest, &element); err != nil {
@@ -532,9 +551,16 @@ func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 			if err := checkTaggedElement(element); err != nil {
 				return err
 			}
-
+			if element.Tag == pkcs8AttributesTag && previousTag >= 0 {
+				return errors.New("PKCS#8 attributes out of order: export the key again")
+			}
+			previousTag = element.Tag
 			continue
 		}
+		if previousTag >= pkcs8PublicKeyTag {
+			return fmt.Errorf("%w: repeated or misplaced stored public key in PKCS#8: export the key again", ErrInvalidEC)
+		}
+		previousTag = element.Tag
 		var stored asn1.BitString
 		_, err := asn1.UnmarshalWithParams(element.FullBytes, &stored, fmt.Sprintf("tag:%d", pkcs8PublicKeyTag))
 		if err != nil || stored.BitLength%8 != 0 {

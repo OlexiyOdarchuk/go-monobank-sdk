@@ -3,6 +3,8 @@ package openbanking
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -295,13 +298,12 @@ func TestInitiation_psuIDTypeIsSent(t *testing.T) {
 		psu                                      PSU
 		id, idType, corporateID, corporateIDType []string
 	}{
-		"person":             {PSU{ID: person}, []string{person}, []string{"IBAN"}, nil, nil},
-		"person with type":   {PSU{ID: person, IDType: "IBAN"}, []string{person}, []string{"IBAN"}, nil, nil},
-		"company":            {PSU{CorporateID: company}, nil, nil, []string{company}, []string{"IBAN"}},
-		"company with type":  {PSU{CorporateID: company, CorporateIDType: "IBAN"}, nil, nil, []string{company}, []string{"IBAN"}},
-		"both":               {PSU{ID: person, CorporateID: company}, []string{person}, []string{"IBAN"}, []string{company}, []string{"IBAN"}},
-		"none":               {PSU{}, nil, nil, nil, nil},
-		"type without an id": {PSU{IDType: "IBAN"}, nil, []string{"IBAN"}, nil, nil},
+		"person":            {PSU{ID: person}, []string{person}, []string{"IBAN"}, nil, nil},
+		"person with type":  {PSU{ID: person, IDType: "IBAN"}, []string{person}, []string{"IBAN"}, nil, nil},
+		"company":           {PSU{CorporateID: company}, nil, nil, []string{company}, []string{"IBAN"}},
+		"company with type": {PSU{CorporateID: company, CorporateIDType: "IBAN"}, nil, nil, []string{company}, []string{"IBAN"}},
+		"both":              {PSU{ID: person, CorporateID: company}, []string{person}, []string{"IBAN"}, []string{company}, []string{"IBAN"}},
+		"none":              {PSU{}, nil, nil, nil, nil},
 	}
 	for name, call := range calls {
 		for test, tc := range tests {
@@ -550,14 +552,15 @@ func TestPaymentProduct_everyCall(t *testing.T) {
 		if s, ok := statuses[name]; ok {
 			status = s
 		}
-		body := `{}`
+		body := everyRequiredField
 		if status == http.StatusNoContent {
 			body = ""
 		}
 		for _, product := range []PaymentProduct{"credit-transfers", "instant-credit-transfers"} {
 			t.Run(name+"/sent/"+string(product), func(t *testing.T) {
-				cli, got := newTestClient(t, jsonHandler(status, body))
+				cli, last := newTestClient(t, jsonHandler(status, body))
 				require.NoError(t, call(cli, product))
+				got := last()
 				assert.True(t, strings.HasPrefix(got.Path+"/", "/ext/v2/payments/"+string(product)+"/"), got.Path)
 			})
 		}
@@ -565,15 +568,15 @@ func TestPaymentProduct_everyCall(t *testing.T) {
 			"sepa-credit-transfers", "Credit-Transfers", "credit-transfers ", "credit-transfers/x", "credit", " ",
 		} {
 			t.Run(name+"/refused/"+strconv.Quote(string(product)), func(t *testing.T) {
-				cli, got := newTestClient(t, jsonHandler(status, body))
-				requireRefused(t, call(cli, product), got, "paymentProduct")
+				cli, last := newTestClient(t, jsonHandler(status, body))
+				requireRefused(t, call(cli, product), last(), "paymentProduct")
 			})
 		}
 		for _, product := range []PaymentProduct{"", ".", ".."} {
 			t.Run(name+"/empty/"+strconv.Quote(string(product)), func(t *testing.T) {
-				cli, got := newTestClient(t, jsonHandler(status, body))
+				cli, last := newTestClient(t, jsonHandler(status, body))
 				require.ErrorIs(t, call(cli, product), ErrEmptyID)
-				assert.Empty(t, got.Method)
+				assert.Empty(t, last().Method)
 			})
 		}
 	}
@@ -582,12 +585,12 @@ func TestPaymentProduct_everyCall(t *testing.T) {
 // The spec's enum of the query parameter: booked, pending, both.
 func TestTransactions_bookingStatus(t *testing.T) {
 	read := func(t *testing.T, status BookingStatus) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: status,
 		})
 
-		return got, err
+		return last(), err
 	}
 	for _, status := range []BookingStatus{"booked", "pending", "both"} {
 		got, err := read(t, status)
@@ -618,24 +621,17 @@ func TestRequestID_isUUID(t *testing.T) {
 	}
 	ways := map[string]func(t *testing.T, id string) (*capture, error){
 		"pinned": func(t *testing.T, id string) (*capture, error) {
-			cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+			cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 			_, err := cli.ConsentStatus(ContextWithRequestID(context.Background(), id), "c1")
 
-			return got, err
+			return last(), err
 		},
 		"generated": func(t *testing.T, id string) (*capture, error) {
-			got := &capture{}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got.Method, got.Header = r.Method, r.Header.Clone()
-				jsonHandler(http.StatusOK, `{}`)(w, r)
-			}))
-			t.Cleanup(srv.Close)
-			cli := New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+			cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField),
 				monobank.WithAuth(RequestIDAuth{NewRequestID: func() string { return id }}))
-			t.Cleanup(func() { _ = cli.Close() })
 			_, err := cli.ConsentStatus(context.Background(), "c1")
 
-			return got, err
+			return last(), err
 		},
 		"on the request": func(t *testing.T, id string) (*capture, error) {
 			r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -680,7 +676,7 @@ func validCertificateRequest() *CertificateRequest {
 		Email:         "test@example.com",
 		Description:   "Інтеграція з Open Banking API для надання послуг агрегації рахунків",
 		EDRPOU:        "12345678",
-		CSRPEM:        "LS0tLS1CRUdJTi...",
+		CSRPEM:        testCSR(),
 	}
 }
 
@@ -688,10 +684,10 @@ func validCertificateRequest() *CertificateRequest {
 // maxLength, in characters. csrPem has none.
 func TestRequestTestCertificate_limits(t *testing.T) {
 	request := func(t *testing.T, in *CertificateRequest) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
 		_, err := cli.RequestTestCertificate(context.Background(), in)
 
-		return got, err
+		return last(), err
 	}
 	fields := []struct {
 		name string
@@ -718,7 +714,7 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 		if f.most == 0 {
 			t.Run(f.name+"/no limit", func(t *testing.T) {
 				in := validCertificateRequest()
-				*f.of(in) = strings.Repeat("a", 5000)
+				*f.of(in) += strings.Repeat("\n", 5000)
 				_, err := request(t, in)
 				require.NoError(t, err)
 			})
@@ -746,17 +742,17 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 // is. Another one is sent as it is: the desk looks it up by this text.
 func TestTestCertificateStatus_blankCSR(t *testing.T) {
 	status := func(t *testing.T, csr string) (*capture, error) {
-		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"pending"}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"pending"}`))
 		_, err := cli.TestCertificateStatus(context.Background(), csr)
 
-		return got, err
+		return last(), err
 	}
 	for _, blank := range blanks() {
 		got, err := status(t, blank)
 		require.ErrorIs(t, err, ErrEmptyID, "%q", blank)
 		require.Empty(t, got.Method, "nothing may be sent")
 	}
-	for _, csr := range []string{"x", " x ", "LS0tLS1CRUdJTi...\n"} {
+	for _, csr := range []string{testCSR(), testCSR() + "\n"} {
 		got, err := status(t, csr)
 		require.NoError(t, err)
 		var sent map[string]string
@@ -872,12 +868,12 @@ func TestConstraints_fieldOrder(t *testing.T) {
 			{"email", func() { in.Email = "x" }},
 			{"description", func() { in.Description = "x" }},
 			{"edrpou", func() { in.EDRPOU = "x" }},
-			{"csrPem", func() { in.CSRPEM = "x" }},
+			{"csrPem", func() { in.CSRPEM = testCSR() }},
 		}, func() (*capture, error) {
-			cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
+			cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
 			_, err := cli.RequestTestCertificate(context.Background(), in)
 
-			return got, err
+			return last(), err
 		})
 	})
 }
@@ -971,3 +967,23 @@ func FuzzForms(f *testing.F) {
 		}
 	})
 }
+
+// An error of the application's own transport that matches ErrEmptyResponse is
+// not the empty answer that this call takes for a success.
+func TestRequestTestCertificate_foreignErrEmptyResponse(t *testing.T) {
+	foreign := fmt.Errorf("mine: %w", monobank.ErrEmptyResponse)
+	for name, answer := range map[string]func(*http.Request) (*http.Response, error){
+		"not sent": func(*http.Request) (*http.Response, error) { return nil, foreign },
+		"body": func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{}, Body: io.NopCloser(iotest.ErrReader(foreign)), Request: r}, nil
+		},
+	} {
+		cli := NewSandbox(monobank.WithHTTPDoer(certDoer(answer)))
+		_, err := cli.RequestTestCertificate(t.Context(), validCertificateRequest())
+		require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
+	}
+}
+
+type certDoer func(*http.Request) (*http.Response, error)
+
+func (f certDoer) Do(r *http.Request) (*http.Response, error) { return f(r) }

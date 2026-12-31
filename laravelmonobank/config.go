@@ -9,6 +9,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	"go.laravel.com/config"
@@ -55,7 +56,8 @@ var webhookSecretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 //	| PersonalWebhookPathSecret  | MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET  | /webhooks/monobank/personal/<secret>     |
 //	| AcquiringWebhookPathSecret | MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET | /webhooks/monobank/acquiring/<secret>    |
 //
-// The installment route, /webhooks/monobank/installment, has no path secret.
+// The installment route, /webhooks/monobank/installment, and the business
+// route, /webhooks/monobank/business, have no path secret.
 //
 // Laravel reads an empty variable, or one set to null or empty, as unset.
 //
@@ -96,6 +98,11 @@ type Config struct {
 	// installment.WithBaseURL the client talks to production.
 	InstallmentOptions []installment.Option
 
+	// BodyTimeout in the options of the webhooks below limits the reading
+	// of the whole body by the handler: 0 means 10 s, a negative value no
+	// limit of its own. Laravel's SERVER_BODY_TIMEOUT, how long a body may
+	// go without new data, applies too, and the earlier one ends the read.
+
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
 	// is nil, the key comes from the bank's public /bank/sync. When no
@@ -109,6 +116,17 @@ type Config struct {
 	// When no deduper is set, an in-memory one is used, unless NoDedup is
 	// set.
 	AcquiringWebhook acquiring.WebhookHandlerOptions
+
+	// BusinessWebhook configures the receiver of corp-api payment webhooks
+	// (business.NewWebhookHandler). Setting OnEvent mounts the route, which
+	// has no path secret; SigningSecrets, Tokens and OnUnparsed are then
+	// required, and any of them set without OnEvent stops the start. When
+	// no deduper is set, an in-memory one is used.
+	//
+	// The route does not need MONOBANK_BUSINESS_TOKEN. The endpoint where
+	// the bank gets its access tokens is the application's own, for example
+	// a business.TokenHandler, whose Tokens method goes here.
+	BusinessWebhook business.WebhookHandlerOptions
 
 	// InstallmentCallback configures the handler of Покупка частинами
 	// callbacks (installment.NewCallbackHandler). Setting OnEvent mounts
@@ -225,7 +243,7 @@ func (cfg Config) LogValue() slog.Value {
 }
 
 // Format implements [fmt.Formatter], so every verb prints the masked
-// [Config.LogValue].
+// [Config.LogValue], except %p, and %w with a value that is no error.
 func (cfg Config) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprint(f, cfg.LogValue())
 }

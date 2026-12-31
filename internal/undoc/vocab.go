@@ -303,12 +303,35 @@ var contentTypes = []string{
 const otherContentType = "other"
 
 // queryNames are the query parameters the SDK's clients set. A report
-// names a parameter only when it is one of these.
+// names a parameter only when it is one of these, so a new one has to be
+// added here and to the list in monobank-rs, whose Worker takes the reports.
 var queryNames = []string{
-	"bookingStatus", "cancelRef", "cardToken", "code", "dateFrom", "dateTo", "direction", "email",
+	"bookingStatus", "cancelRef", "cardToken", "code", "cursor", "dateFrom", "dateTo", "direction", "email",
 	"externalPaymentId", "externalReference", "from", "id", "identification", "invoiceId", "limit",
-	"offset", "page", "pageId", "period", "qrId", "query", "splitReceiverId", "status",
-	"subscriptionId", "to", "walletId",
+	"offset", "page", "pageId", "period", "qrId", "query", "requestId", "splitReceiverId", "status",
+	"subscriptionId", "to", "walletId", "withBalance",
+}
+
+// sensitiveNames are the fields whose unknown values no report describes,
+// the same two in monobank-rs and in the report server.
+var sensitiveNames = []string{"documentType", "gender"}
+
+// sensitivePath reports whether the field at path, as [Path.String] writes
+// it, is one of sensitiveNames, or anything inside it.
+func sensitivePath(path string) bool {
+	for name := range strings.SplitSeq(path, ".") {
+		if index(sensitiveNames, strings.TrimRight(name, elemSeg)) >= 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// sensitiveKey reports whether a key of a body is one of sensitiveNames, in
+// any case, as a decoder may read it.
+func sensitiveKey(key string) bool {
+	return slices.ContainsFunc(sensitiveNames, func(n string) bool { return strings.EqualFold(n, key) })
 }
 
 // The platforms Go builds for (go tool dist list).

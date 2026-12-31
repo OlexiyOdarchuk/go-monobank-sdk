@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -38,9 +39,10 @@ const (
 	maxKeyTargets = math.MaxInt32
 	// maxKeyName bounds KeyRequest.Name, in bytes.
 	maxKeyName = 256
-	// maxExpiry is the last second of the year 9999, in unix seconds: the
-	// largest expiry every date library can read.
-	maxExpiry = 253402300799
+	// maxExpiry is 9999-12-30T22:00:00Z in unix seconds: the latest whole
+	// second that both this SDK and monobank-rs can hold. It has a type
+	// because it does not fit the int of a 32-bit platform.
+	maxExpiry int64 = 253402207200
 )
 
 // Errors of the key methods.
@@ -134,9 +136,9 @@ type KeyRequest struct {
 	MaxTargets int
 	// ExpiresAt is when the key stops working; the zero time means never.
 	// It is kept in whole seconds, and must be in the future and no later
-	// than the year 9999. An expired
-	// key is then treated as revoked: it is removed, and cannot be
-	// changed back.
+	// than 253402207200 unix seconds (9999-12-30T22:00:00Z); a later one in
+	// [APIOptions.StateFile] is read as that. An expired key is then treated
+	// as revoked: it is removed, and cannot be changed back.
 	ExpiresAt time.Time
 }
 
@@ -298,9 +300,10 @@ func (k *apiKey) expired(now time.Time) bool {
 
 // dropExpired forgets the keys that have expired, and their targets: an
 // expired key is as good as revoked, so it cannot be changed back to life,
-// and it does not count toward MaxKeys. The state file loses them at its next write.
-// a.changing is held, so a key whose expiry is just being changed is not
-// dropped, and a.mu for writing.
+// and it does not count toward MaxKeys. The state file loses them at its
+// next write. a.changing is held, so a key whose expiry is just being
+// changed is not dropped, and a.mu for writing. Between changes the worker
+// of a target does it for its key: see dropExpiredKey.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
 		if k.expired(now) {
@@ -340,11 +343,12 @@ func checkExpiry(t, now time.Time) error {
 	if t.IsZero() {
 		return nil
 	}
-	if !t.After(now) {
-		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
-	}
+	// First, because After is wrong for seconds near the end of int64.
 	if t.Unix() > maxExpiry {
 		return fmt.Errorf("%w: expiresAt must be at most %d", ErrInvalidKeyRequest, maxExpiry)
+	}
+	if !t.After(now) {
+		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
 	}
 
 	return nil
@@ -370,7 +374,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 	if a == nil {
 		return IssuedKey{}, ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return IssuedKey{}, err
 	}
 	if err := checkName(req.Name); err != nil {
@@ -469,7 +473,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if a == nil {
 		return KeyInfo{}, ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return KeyInfo{}, err
 	}
 	if u.Name != nil {
@@ -544,22 +548,32 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // refused and its targets get nothing, at once, even while the state file
 // is being written. The change is then saved in the state file, whether or
 // not ctx has ended, and the key's targets are removed with their queued
-// deliveries. A pull of the key that waits then ends with 403, and the
-// events waiting to be pulled are dropped and reported to
-// [Options.OnError].
+// deliveries, one report to [Options.OnError] for each queue. A pull of
+// the key that waits then ends with 403 (with 204 if its own wait ends
+// before the save), and the events waiting to be pulled are dropped and
+// reported to [Options.OnError].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
 // once Shutdown was called, or the error of the state file; then the key
-// works again, with its targets, as the file still has it.
+// works again, with its targets, as the file still has it. During
+// the write, matching events queue under the usual limits, and are sent
+// only if it fails. Deliveries already being sent may finish.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
 		return ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return err
 	}
 	a.mu.Lock()
+	// Nothing would be saved: the key and its deliveries are not
+	// interrupted for it. Asked again below, once it is this change's turn.
+	if a.stopping() {
+		a.mu.Unlock()
+
+		return webhook.ErrShuttingDown
+	}
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()
@@ -571,12 +585,34 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	expired := k.expired(time.Now())
 	delete(a.keys, id)
 	a.revoked[id] = k
+	for _, g := range a.targets {
+		if g.owner == id {
+			g.target.hold()
+		}
+	}
 	a.mu.Unlock()
 
 	if err := a.lockChanges(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer a.unlockChanges()
+	// A successful save (including another writer's) has already
+	// forgotten this key. Otherwise restore it even if the store panics.
+	defer func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.revoked[id] != k {
+			return
+		}
+		delete(a.revoked, id)
+		a.keys[id] = k
+		for _, g := range a.targets {
+			if g.owner == id {
+				g.target.release()
+			}
+		}
+		a.mail.resume(id)
+	}()
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	unsaved := a.revoked[id] != nil // else another change's write saved it
@@ -587,11 +623,6 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 			err = a.save(nil, a.targets)
 		}
 		if err != nil {
-			a.mu.Lock()
-			delete(a.revoked, id)
-			a.keys[id] = k
-			a.mu.Unlock()
-
 			return err
 		}
 	}

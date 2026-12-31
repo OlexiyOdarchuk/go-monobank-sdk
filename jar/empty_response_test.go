@@ -39,6 +39,10 @@ func TestByLongID_errCodeIn200(t *testing.T) {
 		{"errCode only", `{"errCode":"NOT_FOUND"}`, "jar: 200 NOT_FOUND"},
 		{"with errText", `{"errCode":"NOT_FOUND","errText":"jar not found"}`, "jar: 200 NOT_FOUND: jar not found"},
 		{"errText not a string", `{"errCode":"NOT_FOUND","errText":123}`, "jar: 200 NOT_FOUND"},
+		{"errorCode", `{"errorCode":"NOT_FOUND","jarId":"abc123","amount":1,"currency":980}`, "jar: 200 NOT_FOUND"},
+		{"both codes", `{"errCode":"A","errorCode":"B"}`, "jar: 200 B"},
+		{"errorCode, blank errCode", `{"errorCode":"TMR","errCode":" "}`, "jar: rate limited: jar: 200 TMR"},
+		{"errorDescription with jar fields", `{"errorDescription":"later","jarId":"abc123","amount":1,"currency":980}`, "jar: 200: later"},
 		{"with jar fields", `{"errCode":"TMR","jarId":"abc123","amount":1}`, "jar: rate limited: jar: 200 TMR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,9 +61,14 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 		{"unknown fields only", `{"ok":true}`, noFields},
 		{"jar fields are null", `{"jarId":null,"amount":null,"extJarId":null,"jarAmount":null}`, noFields},
 		{"empty errCode only", `{"errCode":""}`, noFields},
-		{"errorDescription", `{"errorDescription":"Too many requests"}`, noFields + ": Too many requests"},
+		{"errorDescription", `{"errorDescription":"Too many requests"}`, "jar: 200: Too many requests"},
+		{"errorDescription a number", `{"errorDescription":7}`, "jar: 200: 7"},
+		{"errorCode of no code type", `{"errorCode":[1]}`, "jar: errorCode is neither a string nor a number: jar: 200"},
+		{"errCode of no code type, errorCode", `{"errCode":[1],"errorCode":"X"}`, "jar: 200 X"},
+		{"errCode false", `{"errCode":false}`, noFields},
 		// Reported as the errCode, which is the better reason; see errcode_type_test.go.
-		{"errCode not a string", `{"errCode":404,"errText":"not found"}`, "jar: errCode is not a string: jar: 200: not found"},
+		{"numeric errCode", `{"errCode":404,"errText":"not found"}`, "jar: 200 404: not found"},
+		{"errCode of no code type", `{"errCode":true,"errText":"not found"}`, "jar: errCode is neither a string nor a number: jar: 200: not found"},
 	} {
 		t.Run(tc.name+"/ByLongID", func(t *testing.T) {
 			info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
@@ -74,33 +83,12 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 	}
 }
 
-// One field of the jar is enough, and a zero amount is a value.
-func TestResponse200WithOneJarField(t *testing.T) {
-	for _, body := range []string{`{"jarId":"abc123"}`, `{"amount":0}`, `{"goal":0}`} {
-		_, err := clientFor(t, body).ByLongID(context.Background(), "abc123")
-		assert.NoError(t, err, body)
-	}
+// One field of the jar is enough for ByShortID, and a zero amount is a
+// value. What ByLongID needs is in incomplete_answer_test.go.
+func TestByShortID_oneJarField(t *testing.T) {
 	for _, body := range []string{`{"extJarId":"ext"}`, `{"longJarId":"long"}`, `{"jarAmount":0}`, `{"jarGoal":0}`} {
 		_, err := clientFor(t, body).ByShortID(context.Background(), "shortXY")
 		assert.NoError(t, err, body)
-	}
-}
-
-// No successful /bank/jar body has been seen live, so its descriptive
-// fields mark a jar too.
-func TestByLongID_descriptiveFieldMarksJar(t *testing.T) {
-	for _, tc := range []struct {
-		body string
-		want jar.Info
-	}{
-		{`{"title":"Збір"}`, jar.Info{Title: "Збір"}},
-		{`{"ownerName":"Власник"}`, jar.Info{OwnerName: "Власник"}},
-		{`{"currency":980}`, jar.Info{Currency: 980}},
-	} {
-		info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
-		if assert.NoError(t, err, tc.body) {
-			assert.Equal(t, &tc.want, info, tc.body)
-		}
 	}
 }
 
@@ -117,13 +105,16 @@ func TestByShortID_realResponseShape(t *testing.T) {
 	info, err := clientFor(t, body).ByShortID(context.Background(), "shortXY")
 	require.NoError(t, err)
 	assert.Equal(t, &jar.SendInfo{
-		Name:        "Збір",
-		Description: "опис",
-		Avatar:      "https://example.com/a.png",
-		JarAmount:   4242,
-		JarGoal:     100000,
-		JarStatus:   "ACTIVE",
-		IsTrusted:   true,
-		LongJarID:   "extABC123",
+		Name:         "Збір",
+		Description:  "опис",
+		Avatar:       "https://example.com/a.png",
+		JarAmount:    4242,
+		JarGoal:      100000,
+		JarStatus:    "ACTIVE",
+		IsTrusted:    true,
+		LongJarID:    "extABC123",
+		OwnerName:    "Власник",
+		Currency:     980,
+		HasJarAmount: true,
 	}, info)
 }

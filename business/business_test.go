@@ -59,13 +59,13 @@ func TestAccounts(t *testing.T) {
 
 func TestAccountBalances(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/ext/v1/accounts/UA293220010000026/balances", r.URL.Path)
+		assert.Equal(t, "/ext/v1/accounts/UA293220010000026000000000001/balances", r.URL.Path)
 		assert.Equal(t, "2026-01-01", r.URL.Query().Get("dateFrom"))
 		assert.Equal(t, "2026-01-31", r.URL.Query().Get("dateTo"))
 		_, _ = w.Write([]byte(`[{"date":"2026-01-15","balance":10,"isFinal":true}]`))
 	})
 
-	out, err := c.AccountBalances(context.Background(), "UA293220010000026", "2026-01-01", "2026-01-31")
+	out, err := c.AccountBalances(context.Background(), "UA293220010000026000000000001", "2026-01-01", "2026-01-31")
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	assert.True(t, out[0].IsFinal)
@@ -101,7 +101,7 @@ func TestCreateContact(t *testing.T) {
 	err := c.CreateContact(context.Background(), &CreateContactRequest{
 		FirstName:    "Петро",
 		LastName:     "Петренко",
-		DocumentType: IDCard,
+		DocumentType: IDCard, DocumentNumber: "123456",
 	})
 	require.NoError(t, err)
 }
@@ -135,17 +135,17 @@ func TestPreparePayment_setsIdempotencyKey(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		var got PaymentRequest
 		require.NoError(t, json.Unmarshal(body, &got))
-		assert.Equal(t, "UA-from", got.SenderIBAN)
+		assert.Equal(t, "UA293220010000026000000000001", got.SenderIBAN)
 		_, _ = w.Write([]byte(`{"id":"pmt-1"}`))
 	})
 
 	out, err := c.PreparePayment(context.Background(), "test-uuid",
 		&PaymentRequest{
-			SenderIBAN:  "UA-from",
-			Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+			SenderIBAN:  "UA293220010000026000000000001",
+			Receiver:    PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
 			Destination: "test payment",
 			Amount:      100,
-			Currency:    "UAH",
+			Currency:    "980",
 		})
 	require.NoError(t, err)
 	assert.Equal(t, "test-uuid", seenIdem)
@@ -165,17 +165,17 @@ func TestPaymentStateByReference(t *testing.T) {
 
 func TestStatement_omitsTo(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		// /ext/v1/statement/UA1/1700000000 — five path segments, no `to`
+		// /ext/v1/statement/UA293220010000026000000000001/1700000000 — five path segments, no `to`
 		segs := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		require.Equal(t, 5, len(segs), "to should be omitted when zero")
-		assert.Equal(t, "UA1", segs[3])
+		assert.Equal(t, "UA293220010000026000000000001", segs[3])
 		assert.Equal(t, "1700000000", segs[4])
 		assert.Equal(t, "DOWN", r.URL.Query().Get("direction"))
 		_, _ = w.Write([]byte(`[]`))
 	})
 
 	from := time.Unix(1_700_000_000, 0)
-	_, err := c.Statement(context.Background(), "UA1", from, time.Time{}, StatementDown, 0)
+	_, err := c.Statement(context.Background(), "UA293220010000026000000000001", from, time.Time{}, StatementDown, 0)
 	require.NoError(t, err)
 }
 
@@ -209,12 +209,12 @@ func TestPayslipPDF_returnsRawBytes(t *testing.T) {
 }
 
 // Regression: PayslipPDF passes a *[]byte to Client.Do, which must
-// route through the raw-bytes branch, NOT json.Decode. A body that
-// is not even valid JSON should come back verbatim — proving the
+// route through the raw-bytes branch, NOT json.Decode. A PDF, which is
+// not valid JSON, should come back verbatim — proving the
 // SDK does not accidentally try to parse a PDF as JSON.
 func TestPayslipPDF_doesNotJSONDecode(t *testing.T) {
 	// Body is intentionally not valid JSON.
-	raw := []byte{0x00, 0xFF, '%', 'P', 'D', 'F', 0x01, 0x02, 0x03, '}'}
+	raw := []byte{'%', 'P', 'D', 'F', '-', 0x00, 0xFF, 0x01, 0x02, 0x03, '}'}
 	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write(raw)

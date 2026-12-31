@@ -120,7 +120,7 @@ func TestAsAPIError_fieldTypes(t *testing.T) {
 		{"both of another type", `{"errCode":[1],"errText":[2]}`, "", ""},
 		{"later value of another type clears the code", `{"errCode":"A","errCode":[1],"errText":"bad"}`, "", "bad"},
 		{"later string replaces the code", `{"errCode":[1],"errCode":"A","errText":"bad"}`, "A", "bad"},
-		{"null after a string clears the code", `{"errCode":"A","errCode":null,"errText":"bad"}`, "", "bad"},
+		{"null after a string keeps the code", `{"errCode":"A","errCode":null,"errText":"bad"}`, "A", "bad"},
 		{"string after null sets the code", `{"errCode":null,"errCode":"A","errText":"bad"}`, "A", "bad"},
 		{"field names in another case", `{"ERRCODE":1001,"ERRTEXT":"bad"}`, "1001", "bad"},
 		{"neither field", `{"traceId":"abc"}`, "", ""},
@@ -223,8 +223,7 @@ func TestAsAPIError_numberCodeThroughClient(t *testing.T) {
 }
 
 // The shared client reads errCode into its own ErrorCode. AsAPIError reads the
-// body itself, so its result does not depend on that field, and the text of the
-// shared error is still the body.
+// body itself, so its result does not depend on that field.
 func TestAsAPIError_sharedErrorCode(t *testing.T) {
 	const body = `{"errCode":"NOT_FOUND","errText":"invalid 'invoiceId'"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -239,8 +238,8 @@ func TestAsAPIError_sharedErrorCode(t *testing.T) {
 	var base *monobank.APIError
 	require.ErrorAs(t, err, &base)
 	assert.Equal(t, "NOT_FOUND", base.ErrorCode)
-	assert.Empty(t, base.ErrorDescription)
-	assert.Contains(t, base.Error(), body)
+	assert.Equal(t, "invalid 'invoiceId'", base.ErrorDescription)
+	assert.Contains(t, base.Error(), "NOT_FOUND: invalid 'invoiceId'")
 	e, ok := acquiring.AsAPIError(err)
 	require.True(t, ok)
 	assert.Equal(t, acquiring.CodeNotFound, e.Code)
@@ -251,6 +250,7 @@ func TestAsAPIError_sharedErrorCode(t *testing.T) {
 		{`{"errCode":"NOT_FOUND","errText":"t"}`, "NOT_FOUND", "t"},
 		{`{"errText":"t"}`, "", "t"},
 		{`{"errorCode":"OTHER"}`, "", ""},
+		{`{"errCode":" ","errText":"t"}`, "", "t"},
 		{`<html>`, "", ""},
 	} {
 		for _, shared := range []string{"", "NOT_FOUND", "OTHER"} {

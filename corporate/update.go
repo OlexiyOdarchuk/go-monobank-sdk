@@ -3,19 +3,21 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // ErrInvalidCompanyUpdate is returned from [Client.UpdateCompany] for an update
-// that sets no field, or that sets Permissions to an empty or blank string
-// (which the spec would read as removing every permission). Nothing is sent.
+// that sets no field, that sets Permissions to an empty or blank string
+// (which the spec would read as removing every permission), or whose
+// Permissions has a character that is not an ASCII letter. Nothing is sent.
 // The error text names the field, never its value.
 var ErrInvalidCompanyUpdate = errors.New("corporate: invalid company update")
 
@@ -64,7 +66,7 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 //     [ErrLogoWrongType];
 //   - an update that sets no field (a nil Email, Phone and Permissions, an
 //     empty Logo and RemoveLogo false), and a Permissions that is empty or
-//     blank, match [ErrInvalidCompanyUpdate]; the text names the field.
+//     blank or has a character that is not an ASCII letter, match [ErrInvalidCompanyUpdate]; the text names the field.
 //
 // Permissions is the full desired set, one character per permission:
 // removed permissions apply at once, added ones that the bank grants
@@ -80,9 +82,13 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 // or permissions, an email already used by another application, a company
 // that is not approved, or a disabled key. An explicit empty Email or
 // Phone is sent as it is.
+//
+// The spec requires no field of the answer, so an empty [ProviderInfo] is not
+// an error and does not say that nothing was changed: [Client.GetSettings]
+// shows the company as it is now. A field of an unexpected JSON type reads as
+// absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1update/post
 func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error) {
-	// monobank:endpoint POST /personal/corp/update
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -97,30 +103,33 @@ func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*
 	if err := checkCompanyUpdate(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "corporate", ErrInvalidCompanyUpdate)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/update", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out ProviderInfo
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out), http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-// checkCompanyUpdate refuses an update with no field set and one whose
+// checkCompanyUpdate refuses an update with no field set, one whose
 // permission set is empty, which the spec would read as removing every
-// permission. A field counts as set when it is sent: a nil pointer and an
+// permission, and one with a permission that Auth refuses too. A field counts as set when it is sent: a nil pointer and an
 // empty Logo are omitted from the body, so an update with only those would
 // go out as {}.
 func checkCompanyUpdate(in *UpdateCompanyRequest) error {
 	if in.Permissions != nil && strings.TrimSpace(*in.Permissions) == "" {
 		return fmt.Errorf("%w: Permissions is empty or blank, which would remove every permission; leave it nil to keep them",
 			ErrInvalidCompanyUpdate)
+	}
+	if in.Permissions != nil && strings.ContainsFunc(*in.Permissions, notLetter) {
+		return fmt.Errorf("%w: Permissions has a character that is not a letter", ErrInvalidCompanyUpdate)
 	}
 	if in.Email == nil && in.Phone == nil && len(in.Logo) == 0 && !in.RemoveLogo && in.Permissions == nil {
 		return fmt.Errorf("%w: nothing to change, set at least one field", ErrInvalidCompanyUpdate)

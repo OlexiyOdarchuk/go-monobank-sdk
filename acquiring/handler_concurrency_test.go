@@ -59,7 +59,7 @@ func testBody(t *testing.T, s *monobanktest.AcquiringWebhookSigner) []byte {
 	t.Helper()
 
 	return s.MarshalBody(t, &InvoiceStatusResponse{
-		InvoiceID: "p2_x", Status: InvoiceSuccess, ModifiedDate: "2099-01-01T00:00:00Z",
+		InvoiceID: "p2_x", Status: InvoiceSuccess, Currency: 980, ModifiedDate: "2099-01-01T00:00:00Z",
 	})
 }
 
@@ -167,7 +167,7 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
-	h.keys.Timeout = 20 * time.Millisecond
+	h.keys.Wait = 20 * time.Millisecond
 
 	body := testBody(t, other)
 	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))

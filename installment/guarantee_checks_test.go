@@ -113,7 +113,7 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 	}{
 		"no invoice": {nil, `{"order_id":"` + testUUID + `"}`},
 		"empty invoice": {
-			&installment.OrderDataRequestInvoice{}, `{"order_id":"` + testUUID + `","invoice":{}}`,
+			&installment.OrderDataRequestInvoice{}, `{"order_id":"` + testUUID + `"}`,
 		},
 		"date only": {
 			&installment.OrderDataRequestInvoice{Date: "2024-01-23"},
@@ -131,7 +131,6 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eachLetterCall(t, func(t *testing.T, call letterCall) {
 				in := &installment.OrderDataRequest{OrderID: testUUID, Invoice: tc.invoice}
-				requireLetterSent(t, call, in)
 				sent, _ := sendLetter(t, call, in)
 				require.Len(t, sent, 1)
 				require.JSONEq(t, tc.want, string(sent[0]))
@@ -150,6 +149,21 @@ func TestGuaranteeLetter_checkOrder(t *testing.T) {
 		in.OrderID = "o"
 		requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, wantNumberError)
 		in.Invoice.Number = "1"
+		requireLetterSent(t, call, in)
+	})
+}
+
+func TestGuaranteeLetterInvoiceDate(t *testing.T) {
+	eachLetterCall(t, func(t *testing.T, call letterCall) {
+		in := validLetter()
+		for _, date := range []string{" ", "2025-02-29", "2024-2-01", "2024-01-23T00:00:00Z", "PRIVATE"} {
+			in.Invoice.Date = date
+			requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, "installment: invalid invoice: invoice.date must be a date in the form YYYY-MM-DD")
+		}
+		in.Invoice.Number = " "
+		requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, wantNumberError)
+		in.Invoice.Number = ""
+		in.Invoice.Date = "2024-02-29"
 		requireLetterSent(t, call, in)
 	})
 }

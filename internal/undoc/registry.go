@@ -19,29 +19,38 @@ import (
 // safe to register while another goroutine reads. Reading from several
 // goroutines is safe.
 type Registry struct {
-	enums  map[reflect.Type]map[string]struct{}
-	wire   map[reflect.Type]reflect.Type
-	leaves map[reflect.Type]JSONType
+	enums map[reflect.Type]map[string]struct{}
+	// sensitive are the enums whose unknown values no report describes.
+	sensitive map[reflect.Type]struct{}
+	wire      map[reflect.Type]reflect.Type
+	leaves    map[reflect.Type]JSONType
+	like      map[reflect.Type]reflect.Type
+	unread    map[reflect.Type][]string
 
 	// schemas caches each type's schema; a schema is never changed once
 	// built. Registering clears it.
 	mu      sync.Mutex
 	schemas map[reflect.Type]*node
+	// plans caches each type's enumPlan the same way.
+	plans map[reflect.Type]*enumPlan
 }
 
 // NewRegistry is an empty Registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		enums:  map[reflect.Type]map[string]struct{}{},
-		wire:   map[reflect.Type]reflect.Type{},
-		leaves: map[reflect.Type]JSONType{},
+		enums:     map[reflect.Type]map[string]struct{}{},
+		sensitive: map[reflect.Type]struct{}{},
+		wire:      map[reflect.Type]reflect.Type{},
+		leaves:    map[reflect.Type]JSONType{},
+		like:      map[reflect.Type]reflect.Type{},
+		unread:    map[reflect.Type][]string{},
 	}
 }
 
-// changed drops the cached schemas after a registration.
+// changed drops the cached schemas and plans after a registration.
 func (r *Registry) changed() {
 	r.mu.Lock()
-	r.schemas = nil
+	r.schemas, r.plans = nil, nil
 	r.mu.Unlock()
 }
 
@@ -58,6 +67,42 @@ func Enum[T ~string](r *Registry, values ...T) {
 		set[string(v)] = struct{}{}
 	}
 	r.changed()
+}
+
+// SensitiveEnum is [Enum] for a T that tells something about a person, such
+// as a gender or a kind of identity document. A report says only that the
+// value is unknown: not the value, its length or its character class.
+//
+// The report server takes such a report only for the fields in
+// sensitiveNames (maintainer, 2026-12-30). One for a field of another name
+// gives the warn and is not sent, until both lists have the name.
+func SensitiveEnum[T ~string](r *Registry, values ...T) {
+	r.sensitive[reflect.TypeFor[T]()] = struct{}{}
+	Enum(r, values...)
+}
+
+// EnumHit is the value of the enum t at path, which [Registry.EnumKnown]
+// does not know. got is the one JSON type the value came as: [String], or
+// [Integer] when the model reads a number as text, with value then the
+// number as it was written. Nothing of the value is kept, nor its type,
+// when t is a [SensitiveEnum], or when the field has a name in
+// sensitiveNames, marked or not.
+// A hidden field is always shown as a string.
+func (r *Registry) EnumHit(t reflect.Type, path Path, value string, got JSONType) EnumHit {
+	path = path.shown()
+	if r.withheld(t, path.String()) {
+		return withheldHit(path)
+	}
+
+	return newEnumHit(path, value, got)
+}
+
+// withheld reports whether nothing may be said about a value of the enum t
+// at path.
+func (r *Registry) withheld(t reflect.Type, path string) bool {
+	_, ok := r.sensitive[t]
+
+	return ok || sensitivePath(path)
 }
 
 // EnumTypes lists the registered enum types.
@@ -82,10 +127,22 @@ func (r *Registry) EnumKnown(t reflect.Type, v string) (registered, known bool) 
 
 // Keys registers that t, which has its own UnmarshalJSON, reads the keys
 // of the struct wire, by wire's JSON tags. A type that decodes through a
-// copy of itself (type raw T) passes itself as wire. Without this, the
-// keys under t are shown as "?".
+// copy of itself (type raw T) passes itself as wire, and one that reads a
+// list or a map passes that. Without this, the keys under t are shown as
+// "?".
+//
+// A field of wire whose type reads more than its own JSON type says so with
+// a method ReadsAs, see [readsAs].
 func (r *Registry) Keys(t, wire reflect.Type) {
 	r.wire[t] = wire
+	r.changed()
+}
+
+// ReadsLike registers that a value of type t is read by the decoder of the type
+// as, wherever it is: a currency code that may also come as text. A report
+// gives the type that as [readsAs].
+func (r *Registry) ReadsLike(t, as reflect.Type) {
+	r.like[t] = as
 	r.changed()
 }
 
@@ -95,6 +152,20 @@ func (r *Registry) Leaf(t reflect.Type, jt JSONType) {
 	r.leaves[t] = jt
 	r.changed()
 }
+
+// Unread registers names that the spec has in the object t reads and the SDK
+// leaves out on purpose, so that they are no [NewField]. A report still shows
+// them as "?".
+func (r *Registry) Unread(t reflect.Type, names ...string) {
+	r.unread[t] = append(r.unread[t], names...)
+	r.changed()
+}
+
+// readsAs is a type with its own UnmarshalJSON that stands for another one,
+// such as an int that may also come as text, or a value that is dropped when
+// it does not fit. A report gives the names and the expected type of the
+// other; what the decoder takes is no mismatch.
+type readsAs interface{ ReadsAs() reflect.Type }
 
 // nodeKind says how a model type reads JSON.
 type nodeKind uint8
@@ -120,8 +191,10 @@ type node struct {
 	jt   JSONType
 	// enum is the type when it is a registered enum.
 	enum bool
-	// typ is the Go type a leaf decodes into.
+	// typ is the Go type a leaf decodes into, and own that it has a decoder
+	// of its own that the registry describes; then typ is set for any kind.
 	typ reflect.Type
+	own bool
 	// quoted is a leaf with the ",string" option: its value comes as a
 	// JSON string that holds it.
 	quoted bool
@@ -129,6 +202,11 @@ type node struct {
 	// structs' fields in their place.
 	fields []field
 	byName map[string]int
+	// unread are the lower-cased names that are no new fields, though the
+	// model has no name of a report for them.
+	unread map[string]struct{}
+	// raw is a struct with the same names whose values are not decoded.
+	raw reflect.Type
 	// elem is the value of a map or the element of a list.
 	elem *node
 }
@@ -143,23 +221,92 @@ type field struct {
 // key with other letters is never shown, even if a Unicode folding would
 // match.
 func (n *node) lookup(key string) (int, bool) {
-	if n == nil || n.kind != structNode {
+	if n == nil || n.kind != structNode || !ascii(key) {
 		return 0, false
-	}
-	for i := range len(key) {
-		if key[i] >= utf8.RuneSelf {
-			return 0, false
-		}
 	}
 	i, ok := n.byName[strings.ToLower(key)]
 
 	return i, ok
 }
 
+// isUnread reports whether key is a name the SDK leaves out on purpose
+// ([Registry.Unread]), or that of a field without a JSON name.
+func (n *node) isUnread(key string) bool {
+	_, ok := n.unread[strings.ToLower(key)]
+
+	return ok && ascii(key)
+}
+
+func ascii(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+
+	return true
+}
+
+// at is the field at path, as [Path.String] writes it, and its JSON type. It
+// stops before a name the schema does not have, and at a hidden field, which is
+// always shown as a string.
+func (n *node) at(path string) (p Path, jt JSONType) {
+	for seg := range strings.SplitSeq(path, ".") {
+		name := strings.TrimRight(seg, elemSeg)
+		if name != "" {
+			i, ok := n.lookup(name)
+			if !ok {
+				break
+			}
+			p, n = p.with(n.fields[i].name), n.fields[i].node
+			if sensitiveKey(name) {
+				break
+			}
+		}
+		for range strings.Count(seg, elemSeg) {
+			if n.kind != listNode {
+				break
+			}
+			p, n = p.with(elemSeg), n.elem
+		}
+	}
+
+	return p, n.jt
+}
+
 var (
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
+
+// Has reports whether the type t has the field at path, in which "[]" is an
+// element of a list.
+func (r *Registry) Has(t reflect.Type, path []string) bool {
+	if t == nil {
+		return false
+	}
+	n := r.schema(t)
+	for _, seg := range path {
+		if n == nil {
+			return false
+		}
+		if seg == elemSeg {
+			if n.kind != listNode {
+				return false
+			}
+			n = n.elem
+
+			continue
+		}
+		i, ok := n.lookup(seg)
+		if !ok {
+			return false
+		}
+		n = n.fields[i].node
+	}
+
+	return true
+}
 
 // schema is the schema of t, built once and cached.
 func (r *Registry) schema(t reflect.Type) *node {
@@ -186,17 +333,35 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 	}
 	n := &node{kind: leafNode, typ: t}
 	memo[t] = n
+	if as, ok := r.like[t]; ok {
+		*n = *r.build(as, memo)
+
+		return n
+	}
 	if jt, ok := r.leaves[t]; ok {
 		n.jt = jt
 
 		return n
 	}
 	if w, ok := r.wire[t]; ok {
-		r.fillStruct(n, w, memo)
+		if n.own = true; w.Kind() == reflect.Struct {
+			r.fillStruct(n, w, memo)
+			n.leaveOut(r.unread[t])
+
+			return n
+		}
+		*n = *r.build(w, memo)
+		n.typ, n.own = t, true
 
 		return n
 	}
 	pt := reflect.PointerTo(t)
+	if as, ok := reflect.New(t).Interface().(readsAs); ok {
+		*n = *r.build(as.ReadsAs(), memo)
+		n.typ, n.own = t, true
+
+		return n
+	}
 	switch {
 	case pt.Implements(jsonUnmarshaler) || t.Implements(jsonUnmarshaler):
 		if t == reflect.TypeFor[json.RawMessage]() {
@@ -260,6 +425,26 @@ func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*no
 		n.byName[k] = len(n.fields)
 		n.fields = append(n.fields, f)
 	}
+	names := make([]string, len(n.fields))
+	for i, f := range n.fields {
+		names[i] = f.name
+	}
+	n.raw = rawStruct(names...)
+	for _, c := range allCandidates(w) {
+		if !c.tagged {
+			n.leaveOut([]string{c.name})
+		}
+	}
+	n.leaveOut(r.unread[w])
+}
+
+func (n *node) leaveOut(names []string) {
+	for _, name := range names {
+		if n.unread == nil {
+			n.unread = map[string]struct{}{}
+		}
+		n.unread[strings.ToLower(name)] = struct{}{}
+	}
 }
 
 // candidate is a field encoding/json may decode into, by its name.
@@ -271,13 +456,18 @@ type candidate struct {
 	quoted bool
 }
 
-// collect is the fields of the struct t that encoding/json decodes into,
-// by its rules: embedded structs without a tag are promoted, a
+// candidates are the fields of the struct t that encoding/json decodes
+// into, by its rules: embedded structs without a tag are promoted, a
 // shallower field hides a deeper one of the same name, and of several
 // at one depth the single tagged one wins, else none. A winner without
 // a json tag is left out, so its key shows as "?": the allowlist is
 // the models' tags. The fields are in encoding/json's order.
-func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+func candidates(t reflect.Type) []candidate {
+	return slices.DeleteFunc(allCandidates(t), func(c candidate) bool { return !c.tagged })
+}
+
+// allCandidates are the [candidates] with those that have no JSON name.
+func allCandidates(t reflect.Type) []candidate {
 	type level struct {
 		typ   reflect.Type
 		index []int
@@ -353,11 +543,15 @@ func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field 
 		}
 	}
 	slices.SortFunc(all, func(a, b candidate) int { return slices.Compare(a.index, b.index) })
+
+	return all
+}
+
+// collect is the schema of each of the [candidates] of t.
+func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+	all := candidates(t)
 	out := make([]field, 0, len(all))
 	for _, c := range all {
-		if !c.tagged {
-			continue
-		}
 		n := r.build(c.f.Type, memo)
 		if c.quoted {
 			n = &node{kind: leafNode, jt: String, typ: n.typ, quoted: true}

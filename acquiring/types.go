@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -44,18 +45,34 @@ type ServerKey struct {
 
 // QR is one row in /api/merchant/qr/list.
 type QR struct {
-	ShortQrID  string `json:"shortQrId"`
-	QrID       string `json:"qrId"`
-	AmountType string `json:"amountType"` // merchant | client | fix
+	ShortQrID string `json:"shortQrId"`
+	QrID      string `json:"qrId"`
+	// AmountType says who enters the amount: [QRAmountMerchant],
+	// [QRAmountClient] or [QRAmountFixed].
+	AmountType string `json:"amountType"`
 	PageURL    string `json:"pageUrl"`
 }
+
+// Possible values of [QR.AmountType].
+const (
+	// QRAmountMerchant: the merchant sets the amount, with
+	// [Client.CreateInvoice] and QrID.
+	QRAmountMerchant = "merchant"
+	// QRAmountClient: the client enters the amount.
+	QRAmountClient = "client"
+	// QRAmountFixed: the amount is fixed.
+	QRAmountFixed = "fix"
+)
 
 // QRList is the wire shape of /api/merchant/qr/list.
 type QRList struct {
 	List []QR `json:"list"`
 }
 
-// QRDetails is the response to /api/merchant/qr/details.
+// QRDetails is the response to /api/merchant/qr/details. The spec requires
+// only ShortQrID. A Currency of 0 means that the bank named none: its ccy
+// was absent, null, blank, 0 or, in an answer to [Client.QRDetails], a number
+// outside 1 to 999.
 type QRDetails struct {
 	ShortQrID string        `json:"shortQrId"`
 	InvoiceID string        `json:"invoiceId,omitempty"`
@@ -66,11 +83,15 @@ type QRDetails struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (q *QRDetails) UnmarshalJSON(data []byte) error {
 	type raw QRDetails
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*q = QRDetails(r)
+	*q = QRDetails(r.raw)
+	q.Currency = currency.Code(r.Currency)
 	q.Amount.Code = q.Currency
 	return nil
 }
@@ -177,6 +198,15 @@ type CancelItem struct {
 
 // MerchantPaymInfo is the marketing/checkout metadata attached to an invoice.
 type MerchantPaymInfo struct {
+	// Reference is the merchant's own reference, in the spec the number of
+	// a receipt or an order. Give every payment attempt a new one, such as
+	// "order-42-1", and store it with the order: [Client.Statement] then
+	// shows what came of an attempt whose answer was lost. See "Unknown
+	// outcomes" in the package documentation.
+	//
+	// An equal Reference is not enough to take an order for paid: compare
+	// the InvoiceID with the one your [Client.CreateInvoice] returned, and
+	// the amount and the currency.
 	Reference string `json:"reference,omitempty"`
 	// Destination is the payment purpose. The spec limits it to 280
 	// characters (maxLength); a longer one is refused with
@@ -363,6 +393,26 @@ type PaymentInfo struct {
 	AgentFee      money.Money   `json:"agentFee,omitempty"`
 }
 
+// decodePaymentInfo reads paymentInfo, with codes sent as numbers too. nil
+// and null give nil.
+func decodePaymentInfo(raw json.RawMessage) (*PaymentInfo, error) {
+	if len(raw) == 0 {
+		return nil, nil //nolint:nilnil // no paymentInfo is not an error
+	}
+	var o object
+	if json.Unmarshal(raw, &o) == nil && o != nil {
+		o.asText("approvalCode", "rrn", "tranId", "terminal", "country")
+		var err error
+		if raw, err = json.Marshal(o); err != nil {
+			return nil, err
+		}
+	}
+	var info *PaymentInfo
+	err := json.Unmarshal(raw, &info)
+
+	return info, err
+}
+
 // WalletStatus is the tokenization state of a card.
 type WalletStatus string
 
@@ -415,7 +465,12 @@ const (
 	StatusHold       ProcessingStatus = "hold"
 )
 
-// CancelOp is one element in the cancel history of an invoice.
+// CancelOp is one element in the cancel history of an invoice. The spec
+// does not require Amount and Currency here: when both are zero, the bank
+// did not say how much was returned, which is not the same as nothing. A
+// Currency of 0 means that the bank named none: its ccy was absent, null,
+// blank, 0 or, in the answer to a call, a number outside 1 to 999. A webhook
+// with such a number is an event that cannot be read.
 type CancelOp struct {
 	Status       ProcessingStatus `json:"status"`
 	Amount       money.Money      `json:"amount,omitempty"`
@@ -430,11 +485,18 @@ type CancelOp struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (c *CancelOp) UnmarshalJSON(data []byte) error {
 	type raw CancelOp
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*c = CancelOp(r)
+	*c = CancelOp(r.raw)
+	c.Currency = currency.Code(r.Currency)
+	c.ApprovalCode, c.RRN = string(r.ApprovalCode), string(r.RRN)
 	c.Amount.Code = c.Currency
 	return nil
 }
@@ -467,11 +529,23 @@ type InvoiceStatusResponse struct {
 // its own Currency and is populated by its UnmarshalJSON.
 func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 	type raw InvoiceStatusResponse
-	var r raw
+	var r struct {
+		raw
+		Currency    wireCurrency    `json:"ccy"`
+		ErrCode     lenient.Text    `json:"errCode"`
+		PaymentInfo json.RawMessage `json:"paymentInfo"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*i = InvoiceStatusResponse(r)
+	info, err := decodePaymentInfo(r.PaymentInfo)
+	if err != nil {
+		return err
+	}
+	*i = InvoiceStatusResponse(r.raw)
+	i.Currency = currency.Code(r.Currency)
+	i.ErrCode = string(r.ErrCode)
+	i.PaymentInfo = info
 	c := i.Currency
 	i.Amount.Code = c
 	i.FinalAmount.Code = c
@@ -485,7 +559,13 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	ExtRef    string `json:"extRef,omitempty"`
+	// ExtRef identifies one attempt of a refund: a new one for every
+	// request, stored before sending with your own ID of the refund. Do not
+	// derive it from the length of CancelList. CancelList of
+	// [InvoiceStatusResponse] shows it, that of a statement row does not.
+	// When a new attempt is allowed: see "Unknown outcomes" in the package
+	// documentation.
+	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
 	// whole payment; a negative value is rejected with
@@ -497,6 +577,8 @@ type CancelRequest struct {
 
 // CancelResponse is the response to POST /api/merchant/invoice/cancel.
 type CancelResponse struct {
+	// Status is [StatusSuccess], [StatusProcessing] or [StatusFailure]. A refund
+	// that failed comes this way too, with a nil error, so check it.
 	Status       ProcessingStatus `json:"status"`
 	CreatedDate  string           `json:"createdDate"`
 	ModifiedDate string           `json:"modifiedDate"`
@@ -506,8 +588,12 @@ type CancelResponse struct {
 // to POST /api/merchant/invoice/cancel.
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef is optional on the wire; set a unique one on every refund
-	// to find it in the CancelList of [Client.InvoiceStatus].
+	// ExtRef identifies one attempt of a refund: a new one for every
+	// request, stored before sending with your own ID of the refund. Do not
+	// derive it from the length of CancelList. CancelList of
+	// [InvoiceStatusResponse] shows it, that of a statement row does not.
+	// When a new attempt is allowed: see "Unknown outcomes" in the package
+	// documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before
@@ -520,16 +606,8 @@ type PartialCancelRequest struct {
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// Amount is the amount to capture, in minor units. The current spec
-	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
-	// amount is the safe form. The older ReDoc page (v2410) makes it
-	// optional but does not say what the bank does without it; this SDK
-	// has assumed that the whole hold is finalized. A zero Amount is
-	// still accepted by the SDK and left off the wire: that is the
-	// existing documented behavior of this published v2 API, refusing it
-	// would break callers, and whether to refuse it is the maintainer's
-	// decision. A negative value is rejected with [ErrInvalidAmount]
-	// before sending. For a partial capture prefer
-	// [Client.FinalizeInvoicePartial], which rejects zero too.
+	// (v2412, monobank.ua/api-docs) marks it required, so zero or a
+	// negative value is rejected with [ErrInvalidAmount] before sending.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
@@ -616,13 +694,17 @@ type ReceiptResponse struct {
 
 // CardData is the raw card details supplied with payment-direct. The
 // current docs and the older ReDoc spec both mark all three fields
-// required, so each is always sent.
+// required, so each is always sent. [Client.PaymentDirect] refuses a value of
+// another form with [ErrInvalidRequest], before sending.
 type CardData struct {
-	// PAN is the card number.
+	// PAN is the card number: 12 to 19 digits without spaces. In test mode the
+	// bank takes any number with a valid check digit (the Luhn algorithm); the
+	// SDK does not look at that digit.
 	PAN string `json:"pan"`
-	// Exp is the expiry date as mmyy, for example "0642".
+	// Exp is the expiry date as mmyy, four digits without a slash, for
+	// example "0642".
 	Exp string `json:"exp"`
-	// CVV is the card verification code.
+	// CVV is the card verification code: 3 digits, or 4.
 	CVV string `json:"cvv"`
 }
 
@@ -663,26 +745,43 @@ type PaymentDirectRequest struct {
 	InitiationKind InitiationKind `json:"initiationKind,omitempty"`
 }
 
-// PaymentDirectResponse is the response to /payment-direct.
+// PaymentDirectResponse is the response to /payment-direct and, as
+// [WalletPaymentResponse], to /wallet/payment.
+//
+// Check Status first: [StatusSuccess] and [StatusFailure] are final. Send
+// the buyer to TDSUrl only when Status is [StatusProcessing] and TDSUrl is
+// not empty. Otherwise, while Status is not final, follow the InvoiceID
+// with [Client.PollInvoice].
 type PaymentDirectResponse struct {
-	InvoiceID     string           `json:"invoiceId"`
+	InvoiceID string `json:"invoiceId"`
+	// TDSUrl is the address of the 3-D Secure check. The docs do not say
+	// whether it can come with a final Status.
 	TDSUrl        string           `json:"tdsUrl,omitempty"`
 	Status        ProcessingStatus `json:"status"`
 	FailureReason string           `json:"failureReason,omitempty"`
-	Amount        money.Money      `json:"amount"`
-	Currency      currency.Code    `json:"ccy"`
-	CreatedDate   string           `json:"createdDate"`
-	ModifiedDate  string           `json:"modifiedDate"`
+	// ErrCode is the code of a failed payment, as in [InvoiceStatusResponse].
+	// It is not in the spec of this answer.
+	ErrCode      string        `json:"errCode,omitempty"`
+	Amount       money.Money   `json:"amount"`
+	Currency     currency.Code `json:"ccy"`
+	CreatedDate  string        `json:"createdDate"`
+	ModifiedDate string        `json:"modifiedDate"`
 }
 
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (p *PaymentDirectResponse) UnmarshalJSON(data []byte) error {
 	type raw PaymentDirectResponse
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+		ErrCode  lenient.Text `json:"errCode"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*p = PaymentDirectResponse(r)
+	*p = PaymentDirectResponse(r.raw)
+	p.ErrCode = string(r.ErrCode)
+	p.Currency = currency.Code(r.Currency)
 	p.Amount.Code = p.Currency
 	return nil
 }
@@ -696,20 +795,23 @@ const (
 	DPAN CardDataType = "DPAN"
 )
 
-// SyncCardData is the wire card payload for /sync-payment.
+// SyncCardData is the wire card payload for /sync-payment. PAN, Exp and a CVV
+// that is not empty have the form that [CardData] describes.
 type SyncCardData struct {
-	PAN          string       `json:"pan"`
-	Type         CardDataType `json:"type"`
-	Exp          string       `json:"exp"`
-	CVV          string       `json:"cvv,omitempty"`
-	EciIndicator string       `json:"eciIndicator"`
-	Cavv         string       `json:"cavv,omitempty"`
-	Tavv         string       `json:"tavv,omitempty"`
-	DsTranID     string       `json:"dsTranId,omitempty"`
-	TReqID       string       `json:"tReqID,omitempty"`
-	Mit          string       `json:"mit,omitempty"`
-	Sst          float64      `json:"sst,omitempty"`
-	Tid          string       `json:"tid,omitempty"`
+	PAN  string       `json:"pan"`
+	Type CardDataType `json:"type"`
+	Exp  string       `json:"exp"`
+	CVV  string       `json:"cvv,omitempty"`
+	// EciIndicator is the result of the authentication, for example "02":
+	// 1 to 3 digits.
+	EciIndicator string  `json:"eciIndicator"`
+	Cavv         string  `json:"cavv,omitempty"`
+	Tavv         string  `json:"tavv,omitempty"`
+	DsTranID     string  `json:"dsTranId,omitempty"`
+	TReqID       string  `json:"tReqID,omitempty"`
+	Mit          string  `json:"mit,omitempty"`
+	Sst          float64 `json:"sst,omitempty"`
+	Tid          string  `json:"tid,omitempty"`
 }
 
 // ApplePayPayload is the decrypted Apple Pay data for /sync-payment.
@@ -718,8 +820,10 @@ type SyncCardData struct {
 // decryption — not the raw encrypted container. To pass the raw
 // container instead, use [WalletPaymentRequest.AToken].
 type ApplePayPayload struct {
-	Token        string `json:"token"`
-	Exp          string `json:"exp"`
+	Token string `json:"token"`
+	// Exp is the expiry date as mmyy, for example "0642".
+	Exp string `json:"exp"`
+	// EciIndicator is as in [SyncCardData].
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`
 }
@@ -729,8 +833,10 @@ type ApplePayPayload struct {
 // To pass the raw Google Pay token instead, use
 // [WalletPaymentRequest.GToken].
 type GooglePayPayload struct {
-	Token        string `json:"token"`
-	Exp          string `json:"exp"`
+	Token string `json:"token"`
+	// Exp is the expiry date as mmyy, for example "0642".
+	Exp string `json:"exp"`
+	// EciIndicator is as in [SyncCardData].
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`
 }
@@ -742,13 +848,15 @@ type GooglePayPayload struct {
 // basket or an email from being sent to an endpoint that has no place
 // for them.
 type SyncMerchantPaymInfo struct {
-	// Reference is the order or receipt number of the merchant.
+	// Reference is as in [MerchantPaymInfo]: a new one for every payment
+	// attempt.
 	Reference string `json:"reference,omitempty"`
 	// Destination is the purpose of the payment, set by the merchant.
 	Destination string `json:"destination,omitempty"`
 }
 
 // SyncPaymentRequest is the body of POST /api/merchant/invoice/sync-payment.
+// The spec gives it no webHookUrl; see [Client.SyncPayment].
 type SyncPaymentRequest struct {
 	Amount           int64                 `json:"amount"`
 	Currency         currency.Code         `json:"ccy"`
@@ -779,7 +887,10 @@ const (
 
 // StatementInvoice is one row in /api/merchant/statement.
 type StatementInvoice struct {
-	InvoiceID     string           `json:"invoiceId"`
+	InvoiceID string `json:"invoiceId"`
+	// Status is hold, processing, success or failure. Only
+	// [StatusSuccess] means that the invoice was paid. No status shows
+	// a refund: check CancelList too.
 	Status        ProcessingStatus `json:"status"`
 	MaskedPan     string           `json:"maskedPan"`
 	Date          string           `json:"date"`
@@ -801,9 +912,9 @@ type StatementInvoice struct {
 	SplitReceiverList []StatementSplitReceiver `json:"splitReceiverList,omitempty"`
 	// Metadata echoes back the key→value map (string values) sent in
 	// MerchantPaymInfo.Metadata when the invoice was created. The docs
-	// type it only as "object", so a row whose metadata is anything other
-	// than an object of strings (a string, an array, a number as a value)
-	// gets a nil Metadata, and the rest of the row decodes as usual.
+	// type it only as "object", so a value that is not a string is left
+	// out, and metadata without a string value or of another type (a
+	// string, an array) is nil. The rest of the row decodes as usual.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
@@ -816,13 +927,18 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		// Shadows raw.Metadata: the shallower field wins in encoding/json.
-		Metadata json.RawMessage `json:"metadata"`
+		Metadata     json.RawMessage `json:"metadata"`
+		Currency     wireCurrency    `json:"ccy"`
+		ApprovalCode lenient.Text    `json:"approvalCode"`
+		RRN          lenient.Text    `json:"rrn"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*s = StatementInvoice(r.raw)
 	s.Metadata = stringMapOrNil(r.Metadata)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	c := s.Currency
 	s.Amount.Code = c
 	s.ProfitAmount.Code = c
@@ -836,14 +952,25 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// stringMapOrNil decodes an object of strings and returns nil for
-// anything else, null and an absent field included.
+// stringMapOrNil returns the string values of an object. Values of other
+// types are left out: the caller sent strings, so any other value is not
+// one of them. It returns nil if there was something but no string, and for
+// anything that is not an object, null and an absent field included.
 func stringMapOrNil(b json.RawMessage) map[string]string {
 	if len(b) == 0 {
 		return nil
 	}
-	var m map[string]string
-	if err := json.Unmarshal(b, &m); err != nil {
+	var values map[string]any
+	if err := json.Unmarshal(b, &values); err != nil || values == nil {
+		return nil
+	}
+	m := make(map[string]string, len(values))
+	for k, v := range values {
+		if s, ok := v.(string); ok {
+			m[k] = s
+		}
+	}
+	if len(m) == 0 && len(values) > 0 {
 		return nil
 	}
 	return m
@@ -878,11 +1005,18 @@ type StatementRefund struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (s *StatementRefund) UnmarshalJSON(data []byte) error {
 	type raw StatementRefund
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*s = StatementRefund(r)
+	*s = StatementRefund(r.raw)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	s.Amount.Code = s.Currency
 	return nil
 }

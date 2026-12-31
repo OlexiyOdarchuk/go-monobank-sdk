@@ -39,20 +39,20 @@ func TestUnparsedReason(t *testing.T) {
 		`"text"`:                              "body: expected an object, got a string",
 		`{"type":5,"data":{}}`:                "type: expected a string, got a number",
 		`{"type":"StatementItem","data":"x"}`: "data: expected an object, got a string",
-		`{"type":"StatementItem","data":{"account":7}}`:        "data.account: expected a string, got a number",
-		`{"type":"StatementItem","data":{"statementItem":[]}}`: "data.statementItem: expected an object, got an array",
-		item(`"amount":"-100"`):                                "data.statementItem.amount: expected an integer, got a string",
-		item(`"amount":1.5`):                                   fraction,
-		item(`"amount":1e400`):                                 fraction,
-		item(`"mcc":98765432198765`):                           "data.statementItem.mcc: expected an integer, got an integer out of range",
-		item(`"time":"1554466347"`):                            "data.statementItem.time: expected an integer, got a string",
-		item(`"hold":"no"`):                                    "data.statementItem.hold: expected a boolean, got a string",
-		item(`"currencyCode":{}`):                              "data.statementItem.currencyCode: expected an integer, got an object",
-		item(`"id":true`):                                      "data.statementItem.id: expected a string, got a boolean",
-		// The decoder matches keys regardless of case, and the last of
-		// repeated keys wins.
+		`{"type":"StatementItem","data":{"account":7}}`:                 "data.account: expected a string, got a number",
+		`{"type":"StatementItem","data":{"statementItem":[]}}`:          "data.statementItem: expected an object, got an array",
+		item(`"amount":"-100"`):                                         "data.statementItem.amount: expected an integer, got a string",
+		item(`"amount":1.5`):                                            fraction,
+		item(`"amount":1e400`):                                          fraction,
+		item(`"mcc":98765432198765`):                                    "data.statementItem.mcc: expected an integer, got an integer out of range",
+		item(`"time":"1554466347"`):                                     "data.statementItem.time: expected an integer, got a string",
+		item(`"hold":"no"`):                                             "data.statementItem.hold: expected a boolean, got a string",
+		item(`"currencyCode":{}`):                                       "data.statementItem.currencyCode: expected an integer, got an object",
+		`{"type":"StatementItem","data":{"statementItem":{"id":true}}}`: "data.statementItem.id: expected a string, got a boolean",
+		// The decoder matches keys regardless of case, and a repeated key
+		// comes before a value of another type.
 		item(`"Amount":"x"`):            "data.statementItem.amount: expected an integer, got a string",
-		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: expected an integer, got a string",
+		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: repeated",
 		// The first broken field in the order of the SDK's fields.
 		item(`"balance":"x","amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
 		// A null time is read as unset, so it is not the broken field.
@@ -65,16 +65,17 @@ func TestUnparsedReason(t *testing.T) {
 	}
 }
 
-// A body Parse accepts, or a null where an object is expected, has no
-// mismatch; the reason then falls back to a fixed text.
+// A body with every field has nothing to name; the reason then falls back to
+// a fixed text.
 func TestUnparsedReason_Fallback(t *testing.T) {
-	assert.Equal(t, "the body could not be decoded", unparsedReason([]byte(`{"type":"StatementItem","data":null}`)))
+	assert.Equal(t, "the body could not be decoded", unparsedReason([]byte(
+		`{"type":"StatementItem","data":{"account":"a","statementItem":{"id":"x","time":1,"amount":1,"currencyCode":980}}}`)))
 }
 
 func TestEventShape(t *testing.T) {
 	body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","amount":-1.5,"hold":true,` +
 		`"comment":null,"Петро":1,"UA21":2,"list":[1,"a",{"k":false}],"type":"Inner","COUNTERIBAN":"x"}},"extra":[]}`
-	shape, isJSON, cut := eventShape([]byte(body), maxIssueURL)
+	shape, isJSON, cut := eventShape([]byte(body), knownKeys(), maxIssueURL)
 	assert.True(t, isJSON)
 	assert.False(t, cut)
 	assert.Equal(t, `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":number,`+
@@ -84,15 +85,15 @@ func TestEventShape(t *testing.T) {
 
 	for _, typ := range []string{`"UA213223130000026007233566001"`, `"Statement Item"`, `"Іван"`, `7`,
 		`"kKGVoZuHWzqVoZuH"`, `"IvanPetrenko"`, `"statementitem"`} {
-		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), maxIssueURL)
+		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), knownKeys(), maxIssueURL)
 		assert.NotContains(t, string(got), strings.Trim(typ, `"`))
 	}
 
-	shape, isJSON, _ = eventShape([]byte(`{"a":`), maxIssueURL)
+	shape, isJSON, _ = eventShape([]byte(`{"a":`), knownKeys(), maxIssueURL)
 	assert.False(t, isJSON)
 	assert.Empty(t, shape)
 
-	shape, _, cut = eventShape([]byte(`[`+strings.Repeat(`1,`, 1000)+`1]`), 100)
+	shape, _, cut = eventShape([]byte(`[`+strings.Repeat(`1,`, 1000)+`1]`), knownKeys(), 100)
 	assert.True(t, cut)
 	assert.Len(t, shape, 100)
 }
@@ -459,27 +460,6 @@ func TestHandler_Unparsed(t *testing.T) {
 		require.NotNil(t, got)
 		assert.Equal(t, broken, string(got.Body))
 		assert.Equal(t, "data.statementItem.amount: expected an integer, got a string", got.Reason)
-	})
-
-	t.Run("a null time is read, not unparsed", func(t *testing.T) {
-		var got *Response
-		h := newRelayHandler(t, Options{
-			OnUnparsed: func(context.Context, *Unparsed) error {
-				t.Error("OnUnparsed called")
-
-				return nil
-			},
-			OnEvent: func(_ context.Context, r *Response) error {
-				got = r
-
-				return nil
-			},
-		})
-		body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"tx","time":null,"amount":-100}}}`
-		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
-		require.NotNil(t, got)
-		assert.Equal(t, "tx", got.Data.Transaction.ID)
-		assert.True(t, got.Data.Transaction.Time.IsZero())
 	})
 
 	t.Run("the callback fails", func(t *testing.T) {

@@ -7,12 +7,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
 
 func TestSearchSalaryRegistryRecipients(t *testing.T) {
@@ -56,6 +59,32 @@ func TestSearchSalaryRegistryRecipients(t *testing.T) {
 		// has no "private-" in it.
 		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", v, v, v), testRegistryID)
 		assert.NotContains(t, v.LogValue().String(), testRegistryID)
+	}
+}
+
+// The spec says nothing of a control character in a document, and the search
+// only reads, so the bank decides, as with the other lookups.
+func TestSearchSalaryRegistryRecipients_controlCharacterIsSent(t *testing.T) {
+	var sent map[string]string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+		_, _ = io.WriteString(w, `{"registryState":"DONE","recipients":[]}`)
+	})
+	in := SearchSalaryRegistryRecipientRequest{RegistryReference: "r", DocumentType: OldPassport, DocumentNumber: "12\n34", DocumentSeries: "А\x00Б"}
+	_, err := c.SearchSalaryRegistryRecipients(t.Context(), &in)
+	require.NoError(t, err)
+	assert.Equal(t, "12\n34", sent["documentNumber"])
+	assert.Equal(t, "А\x00Б", sent["documentSeries"])
+
+	// What names nobody is refused as before, and a write refuses the character.
+	in.DocumentNumber = "\n"
+	_, err = c.SearchSalaryRegistryRecipients(t.Context(), &in)
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	for _, person := range []CreateContactRequest{
+		{DocumentType: OldPassport, DocumentNumber: "12\n34"},
+		{DocumentType: OldPassport, DocumentNumber: "1234", DocumentSeries: "А\x00Б"},
+	} {
+		require.ErrorIs(t, c.CreateContact(t.Context(), &person), ErrInvalidRequest)
 	}
 }
 
@@ -132,4 +161,45 @@ func TestRecipientSearchEnumDecode(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(`{"status":"`+wire+`"}`), &rec))
 		assert.Equal(t, want, rec.Status, wire)
 	}
+}
+
+func TestRecipientSearchRetry(t *testing.T) {
+	for _, status := range []int{503, 429} {
+		var calls atomic.Int32
+		_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.JSONEq(t, `{"registryReference":"ref","inn":"3096889974"}`, string(body))
+			assert.Empty(t, r.Header.Get("Idempotency-Key"))
+			if calls.Add(1) == 1 {
+				w.WriteHeader(status)
+				return
+			}
+			fmt.Fprint(w, `{"registryState":"DONE","recipients":[]}`)
+		})
+		c := New("test", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+		ctx, track := notsent.Track(t.Context())
+		result, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryReference: "ref", INN: testINN})
+		require.NoError(t, err)
+		assert.Equal(t, RegistryStateDone, result.RegistryState)
+		assert.EqualValues(t, 2, calls.Load())
+		assert.False(t, track.Unsettled())
+	}
+}
+
+func TestSearchRetryDoesNotApplyToWrites(t *testing.T) {
+	var calls atomic.Int32
+	_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(503) })
+	c := New("test", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+	ctx, track := notsent.Track(t.Context())
+	_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryReference: "ref", INN: testINN})
+	require.Error(t, err)
+	assert.EqualValues(t, 3, calls.Load())
+	_, unsent := track.NotSent(err)
+	assert.False(t, unsent)
+	assert.False(t, track.Unsettled())
+	err = c.SaveWebhook(ctx, &WebhookRequest{Login: "test", TokenSecret: "one", SigningSecret: "two", TokenURL: "https://example.org/token", HookURL: "https://example.org/hook"})
+	require.Error(t, err)
+	assert.EqualValues(t, 4, calls.Load())
+	assert.True(t, track.Unsettled())
 }

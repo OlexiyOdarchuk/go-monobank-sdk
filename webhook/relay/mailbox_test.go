@@ -121,9 +121,16 @@ func FuzzParseCursor(f *testing.F) {
 	})
 }
 
+// lostTo is what m drops when f is put in the mailboxes of keys.
+func lostTo(m *mailboxes, keys []string, f *forward, now time.Time) []mailLoss {
+	_, lost := m.push(keys, f, now)
+
+	return lost
+}
+
 func TestMailboxStartsAtTheFirstPull(t *testing.T) {
 	m := newMailboxes(1 << 20)
-	assert.Empty(t, m.push([]string{key1}, fwd("before"), t0))
+	assert.Empty(t, lostTo(m, []string{key1}, fwd("before"), t0))
 	assert.Empty(t, m.keys())
 	turn, _, err := m.begin(key1, t0, epochOf(epoch1))
 	require.NoError(t, err)
@@ -194,11 +201,11 @@ func TestPast1024EventsTheOldestIsDropped(t *testing.T) {
 	m := newMailboxes(1 << 20)
 	opened(t, m, key1, epoch1)
 	for i := range 1024 {
-		require.Empty(t, m.push([]string{key1}, fwd(fmt.Sprint(i+1)), t0))
+		require.Empty(t, lostTo(m, []string{key1}, fwd(fmt.Sprint(i+1)), t0))
 	}
 	for i := range 2 {
 		assert.Equal(t, []mailLoss{{key: key1, n: 1, why: whyFull}},
-			m.push([]string{key1}, fwd(fmt.Sprint(i+1025)), t0))
+			lostTo(m, []string{key1}, fwd(fmt.Sprint(i+1025)), t0))
 	}
 	got := look(t, m, key1, cursor{epoch1, 0}, t0)
 	assert.Equal(t, cursor{epoch1, 3}, got.cursor)
@@ -209,13 +216,13 @@ func TestByteCapTakesFromTheLargestMailbox(t *testing.T) {
 	m := newMailboxes(10)
 	opened(t, m, key1, epoch1)
 	opened(t, m, key2, epoch2)
-	assert.Empty(t, m.push([]string{key1, key2}, fwd("abcd"), t0))
+	assert.Empty(t, lostTo(m, []string{key1, key2}, fwd("abcd"), t0))
 	assert.Equal(t, int64(4), m.bytes, "a shared body counts once")
-	assert.Empty(t, m.push([]string{key1}, fwd("efgh"), t0))
+	assert.Empty(t, lostTo(m, []string{key1}, fwd("efgh"), t0))
 	assert.Equal(t, int64(8), m.bytes)
 	// 11 bytes. key1 holds the most, 8, and loses the shared body: that
 	// frees nothing. Then key2 holds the most, 7, and loses it too.
-	assert.Equal(t, []mailLoss{{key1, 1, whyBytes}, {key2, 1, whyBytes}}, m.push([]string{key2}, fwd("ijk"), t0))
+	assert.Equal(t, []mailLoss{{key1, 1, whyBytes}, {key2, 1, whyBytes}}, lostTo(m, []string{key2}, fwd("ijk"), t0))
 	assert.Equal(t, int64(7), m.bytes)
 	assert.Equal(t, "efgh", string(look(t, m, key1, cursor{}, t0).fwd.body))
 	assert.Equal(t, "ijk", string(look(t, m, key2, cursor{}, t0).fwd.body))
@@ -224,10 +231,10 @@ func TestByteCapTakesFromTheLargestMailbox(t *testing.T) {
 func TestByteCapIsReachedNotPassed(t *testing.T) {
 	m := newMailboxes(10)
 	opened(t, m, key1, epoch1)
-	assert.Empty(t, m.push([]string{key1}, fwd("0123456789"), t0), "exactly the cap")
-	assert.Equal(t, []mailLoss{{key1, 1, whyBytes}}, m.push([]string{key1}, fwd("x"), t0))
+	assert.Empty(t, lostTo(m, []string{key1}, fwd("0123456789"), t0), "exactly the cap")
+	assert.Equal(t, []mailLoss{{key1, 1, whyBytes}}, lostTo(m, []string{key1}, fwd("x"), t0))
 	// Larger than the cap: the older event goes first, then the event.
-	assert.Equal(t, []mailLoss{{key1, 2, whyBytes}}, m.push([]string{key1}, fwd("0123456789a"), t0))
+	assert.Equal(t, []mailLoss{{key1, 2, whyBytes}}, lostTo(m, []string{key1}, fwd("0123456789a"), t0))
 	assert.Equal(t, pulled{kind: pullEmpty, cursor: cursor{epoch1, 3}}, look(t, m, key1, cursor{epoch1, 0}, t0),
 		"the cursor shows that events were dropped")
 }
@@ -258,8 +265,8 @@ func TestMailboxIdleForADayIsRemoved(t *testing.T) {
 
 	later := t0.Add(day - 1)
 	assert.Equal(t, uint64(1), look(t, m, key1, cursor{}, later).cursor.seq, "not a day yet; the pull starts it anew")
-	assert.Empty(t, m.push([]string{key1}, fwd("two"), later.Add(day-1)))
-	assert.Equal(t, []mailLoss{{key1, 2, whyIdle}}, m.push([]string{key1}, fwd("three"), later.Add(day)))
+	assert.Empty(t, lostTo(m, []string{key1}, fwd("two"), later.Add(day-1)))
+	assert.Equal(t, []mailLoss{{key1, 2, whyIdle}}, lostTo(m, []string{key1}, fwd("three"), later.Add(day)))
 	assert.Empty(t, m.keys())
 	assert.Zero(t, m.bytes)
 
@@ -269,7 +276,7 @@ func TestMailboxIdleForADayIsRemoved(t *testing.T) {
 	assert.Equal(t, pulled{kind: pullEmpty, cursor: cursor{epoch: epoch2}}, got)
 
 	// A waiting pull keeps its mailbox, whatever the clock says.
-	assert.Empty(t, m.push(nil, fwd("x"), later.Add(3*day)))
+	assert.Empty(t, lostTo(m, nil, fwd("x"), later.Add(3*day)))
 	assert.Equal(t, []string{key1}, m.keys())
 	turn.end()
 
@@ -277,7 +284,7 @@ func TestMailboxIdleForADayIsRemoved(t *testing.T) {
 	turn, _, err = m.begin(key2, later.Add(day), epochOf(epoch1))
 	require.NoError(t, err)
 	turn.end()
-	assert.Empty(t, m.push([]string{key1, key2}, fwd("x"), later.Add(day)))
+	assert.Empty(t, lostTo(m, []string{key1, key2}, fwd("x"), later.Add(day)))
 	_, lost, err := m.begin(key2, later.Add(9*day), epochOf(epoch2))
 	require.NoError(t, err)
 	assert.Equal(t, []mailLoss{{key1, 1, whyIdle}, {key2, 1, whyIdle}}, lost)
@@ -323,7 +330,7 @@ func TestStopEndsEveryPullForGood(t *testing.T) {
 	turn.end()
 	_, _, err = m.begin(key1, t0, noEpoch(t))
 	require.ErrorIs(t, err, errMailStopped)
-	assert.Empty(t, m.push([]string{key1}, fwd("late"), t0))
+	assert.Empty(t, lostTo(m, []string{key1}, fwd("late"), t0))
 	assert.Empty(t, m.stop())
 	assert.Empty(t, m.keys())
 	assert.Zero(t, m.bytes)
@@ -472,7 +479,7 @@ func TestMailboxesFollowTheModel(t *testing.T) {
 			case op < 45: // push
 				to := slices.DeleteFunc(slices.Clone(keys), func(string) bool { return r.IntN(2) == 0 })
 				f := fwd(strings.Repeat("x", r.IntN(30)))
-				note(model.push(to, f, now), m.push(to, f, now))
+				note(model.push(to, f, now), lostTo(m, to, f, now))
 				require.LessOrEqual(t, m.bytes, m.maxBytes)
 			case op < 88: // pull
 				turn := turns[key]

@@ -74,11 +74,11 @@ func TestParseErrorBody_errorCodeTypes(t *testing.T) {
 		{"array before the description", `{"errorCode":[1],"errorDescription":"bad"}`, "bad", ""},
 		{"code without a description", `{"errorCode":1001}`, "", "1001"},
 		{"another type without a description", `{"errorCode":true}`, "", ""},
-		{"description of another type keeps the code", `{"errorDescription":42,"errorCode":"X"}`, "", "X"},
+		{"description of another type keeps the code", `{"errorDescription":{"a":1},"errorCode":"X"}`, "", "X"},
 		{"description null keeps the code", `{"errorDescription":null,"errorCode":"X"}`, "", "X"},
 		{"later value of another type clears the code", `{"errorCode":"A","errorCode":[1],"errorDescription":"bad"}`, "bad", ""},
 		{"later string replaces the code", `{"errorCode":[1],"errorCode":"A","errorDescription":"bad"}`, "bad", "A"},
-		{"null after a string clears the code", `{"errorCode":"A","errorCode":null,"errorDescription":"bad"}`, "bad", ""},
+		{"null after a string keeps the code", `{"errorCode":"A","errorCode":null,"errorDescription":"bad"}`, "bad", "A"},
 		{"string after null sets the code", `{"errorCode":null,"errorCode":"A","errorDescription":"bad"}`, "bad", "A"},
 		{"field names in another case", `{"ERRORDESCRIPTION":"bad","ERRORCODE":1001}`, "bad", "1001"},
 		{"neither field", `{"traceId":"abc"}`, "", ""},
@@ -103,20 +103,20 @@ func TestParseErrorBody_errCode(t *testing.T) {
 		wantDesc string
 		wantCode string
 	}{
-		{"relay", `{"errCode":"BAD_FILTER","errText":"unknown field"}`, "", "BAD_FILTER"},
+		{"relay", `{"errCode":"BAD_FILTER","errText":"unknown field"}`, "unknown field", "BAD_FILTER"},
 		{"next to a description", `{"errCode":"X","errorDescription":"bad"}`, "bad", "X"},
-		{"text alone", `{"errText":"bad"}`, "", ""},
-		{"integer", `{"errCode":1001,"errText":"bad"}`, "", "1001"},
-		{"exponent", `{"errCode":1e3,"errText":"bad"}`, "", "1e3"},
+		{"text alone", `{"errText":"bad"}`, "bad", ""},
+		{"integer", `{"errCode":1001,"errText":"bad"}`, "bad", "1001"},
+		{"exponent", `{"errCode":1e3,"errText":"bad"}`, "bad", "1e3"},
 		{"empty string", `{"errCode":"","errorDescription":"bad"}`, "bad", ""},
 		{"null", `{"errCode":null,"errorDescription":"bad"}`, "bad", ""},
 		{"object", `{"errCode":{"id":1},"errorDescription":"bad"}`, "bad", ""},
 		{"array", `{"errCode":[1],"errorDescription":"bad"}`, "bad", ""},
 		{"true", `{"errCode":true,"errorDescription":"bad"}`, "bad", ""},
-		{"description of another type keeps the code", `{"errorDescription":42,"errCode":"X"}`, "", "X"},
+		{"description of another type keeps the code", `{"errorDescription":[42],"errCode":"X"}`, "", "X"},
 		{"later value of another type clears the code", `{"errCode":"A","errCode":[1]}`, "", ""},
 		{"later string replaces the code", `{"errCode":[1],"errCode":"A"}`, "", "A"},
-		{"null after a string clears the code", `{"errCode":"A","errCode":null}`, "", ""},
+		{"null after a string keeps the code", `{"errCode":"A","errCode":null}`, "", "A"},
 
 		{"both, errorCode first", `{"errorCode":"A","errCode":"B"}`, "", "A"},
 		{"both, errCode first", `{"errCode":"B","errorCode":"A"}`, "", "A"},
@@ -125,8 +125,12 @@ func TestParseErrorBody_errCode(t *testing.T) {
 		{"errorCode empty", `{"errorCode":"","errCode":"B"}`, "", "B"},
 		{"errorCode null", `{"errorCode":null,"errCode":"B"}`, "", "B"},
 		{"errorCode an object", `{"errorCode":{"id":1},"errCode":"B"}`, "", "B"},
-		{"errorCode cleared by its last value", `{"errorCode":"A","errCode":"B","errorCode":null}`, "", "B"},
-		{"errorCode blank", `{"errorCode":" ","errCode":"B"}`, "", " "},
+		{"errorCode kept beside its null", `{"errorCode":"A","errCode":"B","errorCode":null}`, "", "A"},
+		{"errorCode blank", `{"errorCode":" ","errCode":"B"}`, "", "B"},
+		{"both blank", `{"errorCode":" ","errCode":"\t"}`, "", ""},
+		{"blank description", `{"errorDescription":" ","errText":"\n","message":"m"}`, "m", ""},
+		{"description a number", `{"errorDescription":0,"errText":"t"}`, "0", ""},
+		{"spaces around", `{"errorCode":" a ","errorDescription":" b "}`, " b ", " a "},
 		{"name in upper case", `{"ERRCODE":"a"}`, "", "a"},
 		{"name in lower case", `{"errcode":"a"}`, "", "a"},
 		{"both of another type", `{"errorCode":[],"errCode":false,"errorDescription":"bad"}`, "bad", ""},
@@ -227,17 +231,8 @@ func TestAPIError_codeTMRAtOtherStatus(t *testing.T) {
 
 // Error() does not read ErrorCode. If it ever does, the code has to be
 // escaped there like the rest.
-func TestAPIError_ErrorLeavesOutTheCode(t *testing.T) {
-	with := &APIError{Method: "GET", URL: "https://example.com/x", StatusCode: 400, ErrorDescription: "bad", ErrorCode: "zq\nzq"}
-	without := *with
-	without.ErrorCode = ""
-	assert.Equal(t, without.Error(), with.Error())
-	with.ErrorDescription, without.ErrorDescription = "", ""
-	assert.Equal(t, without.Error(), with.Error())
-}
-
-// The code of a relay's answer is in the field, and the text of the error is
-// still the body, with the code and the message.
+// The code and the message of a relay's answer are in the fields and in the
+// text of the error.
 func TestAPIError_ErrCodeThroughClient(t *testing.T) {
 	const body = `{"errCode":"OUT_OF_SCOPE","errText":"not in the scope"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -253,9 +248,9 @@ func TestAPIError_ErrCodeThroughClient(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Equal(t, "OUT_OF_SCOPE", apiErr.ErrorCode)
-	assert.Empty(t, apiErr.ErrorDescription)
+	assert.Equal(t, "not in the scope", apiErr.ErrorDescription)
 	assert.Equal(t, body, string(apiErr.Body))
-	assert.EqualError(t, apiErr, "GET "+srv.URL+"/x: HTTP 403 (expected [200]): "+body)
+	assert.EqualError(t, apiErr, "GET "+srv.URL+"/x: HTTP 403 (expected [200]): OUT_OF_SCOPE: not in the scope")
 }
 
 // A body that is not one complete JSON object gives nothing, whichever
@@ -342,14 +337,14 @@ func TestAPIError_ErrorPrefersDescription(t *testing.T) {
 	assert.NotContains(t, s, `{"errorDescription"`)
 }
 
-func TestAPIError_ErrorFallsBackToBodyWhenNoDescription(t *testing.T) {
+func TestAPIError_ErrorLeavesOutTheBody(t *testing.T) {
 	e := &APIError{
 		Method:     http.MethodGet,
 		URL:        "https://api.monobank.ua/x",
 		StatusCode: http.StatusBadGateway,
 		Body:       []byte(`<html>upstream timeout</html>`),
 	}
-	assert.Contains(t, e.Error(), "upstream timeout")
+	assert.NotContains(t, e.Error(), "upstream timeout")
 }
 
 func TestAPIError_NonJSONBodyLeavesDescriptionEmpty(t *testing.T) {

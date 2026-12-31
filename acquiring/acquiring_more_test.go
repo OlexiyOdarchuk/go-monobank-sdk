@@ -144,13 +144,14 @@ func TestSyncPayment_merchantPaymInfoOmitted(t *testing.T) {
 func TestSyncPayment_apiError(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"errCode":"BAD_REQUEST","errText":"cardData, applePay or googlePay is required"}`))
+		_, _ = w.Write([]byte(`{"errCode":"BAD_REQUEST","errText":"invalid exp"}`))
 	})
 
 	out, err := c.SyncPayment(context.Background(), &SyncPaymentRequest{
 		Amount:           100,
 		Currency:         980,
 		MerchantPaymInfo: &SyncMerchantPaymInfo{Reference: "order-8"},
+		CardData:         &SyncCardData{PAN: "4242424242424242", Exp: "0642"},
 	})
 	assert.Nil(t, out)
 	var apiErr *monobank.APIError

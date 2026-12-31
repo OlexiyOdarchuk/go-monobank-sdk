@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 )
 
@@ -43,16 +44,24 @@ func main() {
 	fmt.Printf("Merchant: %s (EDRPOU %s)\n", mer.MerchantName, mer.EDRPOU)
 
 	// Create a 1.00 UAH invoice (100 kopecks).
+	reference := fmt.Sprintf("demo-%d", time.Now().Unix()) // new for every payment attempt
 	inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
 		Amount:   100,
 		Currency: 980,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   fmt.Sprintf("demo-%d", time.Now().Unix()),
+			Reference:   reference,
 			Destination: "go-monobank-sdk example invoice",
 		},
 		Validity:    600, // 10 minutes
 		PaymentType: acquiring.PaymentDebit,
 	})
+	if monobank.MayHaveBeenDone(err) {
+		// The invoice may exist, but nobody has got its page, so a new one with
+		// a new reference is safe. For a charge (PaymentDirect, WalletPayment,
+		// SyncPayment) or a QR cash desk look for the payment first.
+		log.Fatalf("CreateInvoice: the outcome is unknown, look for the reference %s in Statement: %s",
+			reference, sanitizeLogValue(err.Error()))
+	}
 	if err != nil {
 		log.Fatalf("CreateInvoice: %s", sanitizeLogValue(err.Error()))
 	}
@@ -75,6 +84,9 @@ func main() {
 		fmt.Printf("  status=%s amount=%s finalAmount=%s\n",
 			st.Status, st.Amount, st.FinalAmount)
 
+		// These statuses end the polling. Before charging again for the
+		// order, a shop follows "Unknown outcomes" in the package
+		// documentation of acquiring.
 		switch st.Status {
 		case acquiring.InvoiceSuccess, acquiring.InvoiceFailure,
 			acquiring.InvoiceReversed, acquiring.InvoiceExpired:

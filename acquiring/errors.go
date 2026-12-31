@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // ErrCode is the machine-readable error identifier the acquiring API
@@ -42,7 +46,9 @@ const (
 	// asking for extended details of a successful payment.
 	CodeHoldInvoiceNotFinalized ErrCode = "HOLD_INVOICE_NOT_FINALIZED"
 	// CodeWrongCancelAmount: a cancel carried a wrong amount, or the
-	// payment has already been cancelled.
+	// payment has already been cancelled. It does not tell which, so it does
+	// not prove that the money was returned: see CancelList of
+	// [Client.InvoiceStatus].
 	CodeWrongCancelAmount ErrCode = "WRONG_CANCEL_AMOUNT"
 	// CodeTokenNotFound: the card token given in the request was not
 	// found.
@@ -77,10 +83,9 @@ const (
 
 // APIError is the typed view of an acquiring error response. The
 // base [monobank.Client] surfaces every non-2xx as
-// *[monobank.APIError], which has the `errCode` in its ErrorCode but not
-// the text: it reads the personal/corporate `errorDescription`, while
-// acquiring ships {"errCode": "...", "errText": "..."}. [AsAPIError]
-// bridges the two: it pulls the underlying *monobank.APIError out of an
+// *[monobank.APIError], which has the `errCode` in its ErrorCode and the
+// `errText` in its ErrorDescription. [AsAPIError] gives them their types and
+// predicates: it pulls the underlying *monobank.APIError out of an
 // error chain and parses its body into this richer type.
 //
 // APIError wraps the underlying transport error, so
@@ -130,6 +135,12 @@ func (e *APIError) Error() string {
 	}
 }
 
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
 // Unwrap exposes the underlying *[monobank.APIError] so the standard
 // sentinels (monobank.ErrUnauthorized, ErrNotFound,
 // ErrTooManyRequests, ...) still match via errors.Is on a value
@@ -142,10 +153,11 @@ func (e *APIError) Unwrap() error {
 }
 
 // errCodeBody is the acquiring error shape. The spec types errCode as a
-// string; [lenient.Text] keeps the body readable when it is not.
+// string; [lenient.Field] keeps the body readable when it is not, and of a
+// repeated one the last that is filled.
 type errCodeBody struct {
-	ErrCode lenient.Text `json:"errCode"`
-	ErrText string       `json:"errText"`
+	ErrCode lenient.Field `json:"errCode"`
+	ErrText string        `json:"errText"`
 }
 
 // isTypeMismatch reports whether err from encoding/json is a field of an
@@ -167,7 +179,7 @@ func isTypeMismatch(err error) bool {
 //	if apiErr, ok := acquiring.AsAPIError(err); ok {
 //	    switch apiErr.Code {
 //	    case acquiring.CodeNotFound:     // invoice gone
-//	    case acquiring.CodeTooManyRequests: // back off
+//	    case acquiring.CodeTooManyRequests: // back off; for a write see IsTooManyRequests
 //	    }
 //	}
 //
@@ -189,13 +201,15 @@ func AsAPIError(err error) (*APIError, bool) {
 	}
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
-	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
-		out.Code = ErrCode(banktext.Code(string(body.ErrCode)))
+	if err := json.Unmarshal(jsonfield.WithoutMark(base.Body), &body); err == nil || isTypeMismatch(err) {
+		if body.ErrCode.Text != "" {
+			out.Code = ErrCode(banktext.Code(body.ErrCode.Text))
+		}
 		out.Text = body.ErrText
 	}
 	// A body with errorDescription instead of errText: use it as the
 	// text.
-	if out.Text == "" {
+	if strings.TrimSpace(out.Text) == "" {
 		out.Text = base.ErrorDescription
 	}
 	return out, true
@@ -273,6 +287,9 @@ func IsNotFound(err error) bool {
 // [monobank.ErrTooManyRequests] goes by the status alone. The caller
 // should back off and retry later: the SDK already retries a 429 of a
 // request that is safe to repeat, but not TMR with a status such as 400.
+// That is for a read and for a refused request: after a 200, a 408 or a 5xx of
+// a write the call may have been done, so do not repeat it and read the state
+// first, for an invoice with [Client.InvoiceStatus].
 func IsTooManyRequests(err error) bool {
 	return is(err, http.StatusTooManyRequests, CodeTooManyRequests)
 }
@@ -280,7 +297,9 @@ func IsTooManyRequests(err error) bool {
 // IsInternalError reports whether err is a 500, or carries
 // INTERNAL_ERROR or CANCEL_NOT_AVAILABLE. A 500 with INTERNAL_ERROR is
 // generally safe to retry for an idempotent read; CANCEL_NOT_AVAILABLE
-// means the cancel itself is not possible, so retrying will not help.
+// means the cancel itself is not possible, so retrying will not help. After any
+// other 5xx of a write the call may have been done: do not repeat it, read the
+// state first, as for [IsTooManyRequests].
 func IsInternalError(err error) bool {
 	return is(err, http.StatusInternalServerError, internalErrorCodes...)
 }

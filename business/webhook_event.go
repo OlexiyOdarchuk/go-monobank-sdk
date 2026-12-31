@@ -43,12 +43,19 @@ func (t WebhookEventType) known() bool {
 // reversal separately. Events may arrive out of order and more than once, so
 // keep the state of a payment by Payment.ID.
 //
+// The "version" of the body is not checked: the spec gives only 1 and does not
+// say what another would change, so an event with another version, or none, is
+// read by the same rules.
+//
 // [WebhookEvent.LogValue] and [WebhookEvent.Format] mask personal data.
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookEvent struct {
 	// EventID and DeliveryID are X-Bank-Event-Id and X-Bank-Delivery-Id.
 	// They are for auditing: a repeated delivery may have new ones, so tell
-	// repeats by [WebhookEvent.DedupKey].
+	// repeats by [WebhookEvent.DedupKey]. Per bank support (2026-12-24),
+	// DeliveryID is unique per attempt. A transfer between accounts of the
+	// same company produces two events. The answer about reversals was
+	// ambiguous, so continue to handle a reversed payment separately.
 	EventID, DeliveryID string
 	// Type is X-Bank-Event-Type. It tells the direction of the payment.
 	Type WebhookEventType
@@ -114,7 +121,8 @@ type WebhookPayment struct {
 	// the direction is told by [WebhookEvent.Type], not by the sign. Use
 	// [WebhookPayment.AmountMoney] to calculate with it.
 	Amount json.Number `json:"amount"`
-	// CurrencyCode is an ISO 4217 letter code such as "UAH", as sent.
+	// CurrencyCode is an ISO 4217 letter code such as "UAH", as sent. An
+	// event with a number that is not 1 to 999 there is an unparsed one.
 	CurrencyCode     string `json:"currencyCode"`
 	ReceiptID        string `json:"receiptId,omitempty"`
 	SalaryRegistryID string `json:"salaryRegistryId,omitempty"`
@@ -226,8 +234,11 @@ func isJSONNumber(s string) bool {
 	return ok && string(n) == s
 }
 
-// LogValue implements [slog.LogValuer], masking the payment as
-// [StatementItem.LogValue] masks a statement entry.
+// LogValue implements [slog.LogValuer], hiding the names, the
+// codes and both IBANs as a whole: an event is logged on arrival, and its
+// id finds the same operation in the statement. externalReference is
+// shown, as for a [StatementItem]: it is the merchant's own reference,
+// not personal data.
 func (p WebhookPayment) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", p.ID),
@@ -240,10 +251,10 @@ func (p WebhookPayment) LogValue() slog.Value {
 		slog.Bool("descriptionSet", p.Description != ""),
 		slog.Bool("receiptIdSet", p.ReceiptID != ""),
 		slog.Bool("salaryRegistryIdSet", p.SalaryRegistryID != ""),
-		slog.String("companyIban", redactIBAN(p.CompanyIBAN)),
-		slog.String("counterIban", redactIBAN(p.CounterIBAN)),
-		slog.String("counterEdrpou", redactID(p.CounterEdrpou)),
-		slog.String("counterName", maskName(p.CounterName)),
+		slog.String("companyIban", redact.Secret(p.CompanyIBAN)),
+		slog.String("counterIban", redact.Secret(p.CounterIBAN)),
+		slog.String("counterEdrpou", redact.ID(p.CounterEdrpou)),
+		slog.String("counterName", redact.Secret(p.CounterName)),
 		slog.Bool("ultimateDebitSet", p.UltimateDebit != nil),
 	)
 }

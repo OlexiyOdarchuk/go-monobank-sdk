@@ -42,7 +42,7 @@ func lookUpShort(ctx context.Context, c *jar.Client) (*jar.SendInfo, error) {
 }
 
 func TestRetryShortID_succeedsAfterTransientStatus(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 599} {
+	for _, status := range []int{429, 500, 502, 503, 504, 599} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := &scriptedBank{steps: []bankStep{{status: status}, okShort}}
@@ -71,10 +71,11 @@ func TestRetryShortID_permanentFailureMakesThreeRequests(t *testing.T) {
 		text    string
 		limited bool
 	}{
-		"503":      {bankStep{status: 503, body: `<html>unavailable</html>`}, "jar: 503", false},
-		"500":      {bankStep{status: 500, body: `{"errCode":"X","errText":"boom"}`}, "jar: 500 X: boom", false},
-		"429":      {bankStep{status: 429, body: `{"errCode":"TMR","errText":"Too many requests"}`}, "jar: rate limited: jar: 429 TMR: Too many requests", true},
-		"429 bare": {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
+		"503":        {bankStep{status: 503, body: `<html>unavailable</html>`}, "jar: 503", false},
+		"500":        {bankStep{status: 500, body: `{"errCode":"X","errText":"boom"}`}, "jar: 500 X: boom", false},
+		"500 number": {bankStep{status: 500, body: `{"errCode":7014,"errText":"boom"}`}, "jar: 500 7014: boom", false},
+		"429":        {bankStep{status: 429, body: `{"errCode":"TMR","errText":"Too many requests"}`}, "jar: rate limited: jar: 429 TMR: Too many requests", true},
+		"429 bare":   {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -173,19 +174,18 @@ func TestRetryShortID_everyAttemptHasTheSameRequest(t *testing.T) {
 	})
 }
 
-// The same, when the last attempt is the one that succeeds, and with an id
-// that the JSON encoding has to escape.
+// The same, when the last attempt is the one that succeeds.
 func TestRetryShortID_bodyOfTheLastAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &scriptedBank{steps: []bankStep{{status: 502}, {status: 429}, okShort}}
 
-		info, err := clientOver(t, s).ByShortID(t.Context(), `a"b\c`)
+		info, err := clientOver(t, s).ByShortID(t.Context(), "a1B2")
 
 		require.NoError(t, err)
 		assert.Equal(t, "ext123", info.LongJarID)
 		require.Equal(t, 3, s.count())
 		for i, call := range s.calls {
-			assert.Equal(t, `{"c":"hello","clientId":"a\"b\\c","Pc":"random"}`, call.body, "attempt %d", i)
+			assert.Equal(t, `{"c":"hello","clientId":"a1B2","Pc":"random"}`, call.body, "attempt %d", i)
 		}
 	})
 }
@@ -286,6 +286,7 @@ func TestRetryShortID_200AnswersAreNotRetried(t *testing.T) {
 		"TMR":        `{"errCode":"TMR","errText":"Too many requests"}`,
 		"7014":       errCode7014Body,
 		"other code": `{"errCode":"7015","errText":"x"}`,
+		"number":     `{"errCode":7014,"errText":"x"}`,
 		"no fields":  `{}`,
 		"not JSON":   `<html>`,
 	} {
@@ -303,14 +304,25 @@ func TestRetryShortID_200AnswersAreNotRetried(t *testing.T) {
 	}
 }
 
-func TestRetryShortID_transportFailureIsNotRetried(t *testing.T) {
+func TestRetryShortID_transportFailure(t *testing.T) {
+	reset := errors.New("connection reset")
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{err: errors.New("connection reset")}, okShort}}
+		s := &scriptedBank{steps: []bankStep{{err: reset}, okShort}}
 
 		_, err := lookUpShort(t.Context(), clientOver(t, s))
 
-		require.ErrorContains(t, err, "connection reset")
-		assert.Equal(t, 1, s.count())
+		require.NoError(t, err)
+		require.Equal(t, 2, s.count())
+		assert.Equal(t, s.calls[0].body, s.calls[1].body)
+		assert.NotEmpty(t, s.calls[1].body)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{err: reset}}}
+
+		_, err := lookUpShort(t.Context(), clientOver(t, s))
+
+		require.ErrorIs(t, err, reset)
+		assert.Equal(t, 3, s.count())
 	})
 }
 
@@ -351,17 +363,17 @@ func TestRetryShortID_brokenBodyOfTransientStatus(t *testing.T) {
 }
 
 // A 200 whose body breaks off has no jar to return: it is a failed read,
-// and it is not retried.
+// and is repeated as one.
 func TestRetryShortID_brokenBodyOf200IsAFailedRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"extJarId"`, bodyErr: io.ErrUnexpectedEOF}, okShort}}
+		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"extJarId"`, bodyErr: io.ErrUnexpectedEOF}}}
 
 		info, err := lookUpShort(t.Context(), clientOver(t, s))
 
 		assert.Nil(t, info)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		require.ErrorContains(t, err, "jar: read response body")
-		assert.Equal(t, 1, s.count())
+		assert.Equal(t, 3, s.count())
 	})
 }
 

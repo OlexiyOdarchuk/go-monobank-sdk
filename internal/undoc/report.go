@@ -158,15 +158,20 @@ func (s Seen) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue
 func (s Seen) MarshalJSON() ([]byte, error) { return s.parts().MarshalJSON() }
 
 // EnumHit is a value of a registered enum that the registry does not
-// know, at a path. The payload carries only the value's length and
-// character class. The local link and warn show the value itself when
-// it is a plain word: at most 32 ASCII letters, digits and underscores,
-// fewer than 5 of them digits. Any other value is "?" there.
+// know, at a path. The payload carries only the value's JSON type, length
+// and character class. The local link and warn show the value itself when
+// it came as a string and is a plain word: at most 32 ASCII letters, digits
+// and underscores, fewer than 5 of them digits. Any other value is "?"
+// there.
 type EnumHit struct {
 	path   Path
+	got    JSONType
 	value  string
 	length int
 	class  string
+	// withheld is set for a sensitive enum: the other fields are empty, and
+	// a report gives the type as a string whatever came.
+	withheld bool
 }
 
 // maxEnumLength bounds the length a payload gives.
@@ -179,10 +184,15 @@ var enumClasses = []string{
 	"digits", "other",
 }
 
-func newEnumHit(path Path, value string) EnumHit {
-	h := EnumHit{path: path, value: value}
+func withheldHit(path Path) EnumHit { return EnumHit{path: path, got: String, withheld: true} }
+
+func newEnumHit(path Path, value string, got JSONType) EnumHit {
+	if sensitivePath(path.String()) {
+		return withheldHit(path)
+	}
+	h := EnumHit{path: path, got: got, value: value}
 	h.class, h.length = ValueFacts(value)
-	if !enumValueShown(value) {
+	if got != String || !enumValueShown(value) {
 		h.value = unknownSeg
 	}
 
@@ -308,11 +318,22 @@ type Report struct {
 	value    string
 	length   int
 	class    string
+	// withheld says that an unknown value is not described: got is its type
+	// alone.
+	withheld bool
+	// hidden is that of [Mismatch].
+	hidden bool
+	// missing says that the field at path did not come. The payload cannot
+	// say so, so it does not validate and nobody gets it.
+	missing bool
 
 	// payload is the report's JSON, cut to maxPayload when the shapes
 	// allow it, with the depths of the shapes in it.
 	payload             []byte
 	respDepth, reqDepth int
+
+	// sending is what the warn says about sending; [Publish] sets it.
+	sending sending
 }
 
 // Unparsed is the report of a body that does not decode into
@@ -321,6 +342,37 @@ type Report struct {
 // validate and is never sent; its warn is still given.
 func (r *Registry) Unparsed(where Where, action Action, s Seen) *Report {
 	return r.report(currentEnv(), Unparsed, where, action, s, nil, nil)
+}
+
+// unparsedAt is [Registry.Unparsed] for a body of which the field at path, as
+// [mismatchAt] reads it, could not be used. It is about the first field that
+// does not decode when there is no such field.
+func (r *Registry) unparsedAt(where Where, action Action, s Seen, path string) *Report {
+	rep := r.Unparsed(where, action, s)
+	parts := s.parts()
+	if parts.BodyType == nil || len(parts.Body) > maxScan || !json.Valid(parts.Body) {
+		return rep
+	}
+	if m, ok := mismatchAt(parts.Body, r.schema(parts.BodyType), path); ok {
+		rep.path, rep.expected, rep.got, rep.enum, rep.inMap, rep.hidden = m.path, m.expected, m.got, m.enum, m.inMap, m.hidden
+		rep.fit()
+	}
+
+	return rep
+}
+
+// missing is the report of a body without the field at path, for the warn
+// alone. A path that is not one of the model's leaves it at the last field
+// that is.
+func (r *Registry) missing(where Where, action Action, s Seen, path string) *Report {
+	rep := r.report(currentEnv(), Unparsed, where, action, s, nil, nil)
+	rep.path, rep.got, rep.enum, rep.inMap, rep.missing = Path{}, 0, false, false, true
+	if t := s.parts().BodyType; t != nil {
+		rep.path, rep.expected = r.schema(t).at(path)
+	}
+	rep.fit()
+
+	return rep
 }
 
 // UnexpectedStatus is the report of a status, or an error body, the
@@ -371,6 +423,9 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 		if len(s.Body) <= maxScan && json.Valid(s.Body) {
 			if m, ok := mismatch(s.Body, root, Path{}); ok {
 				rep.path, rep.expected, rep.got, rep.enum, rep.inMap = m.path, m.expected, m.got, m.enum, m.inMap
+				rep.hidden = m.hidden
+			} else if typeOf(s.Body) == Null {
+				rep.got = Null
 			}
 		}
 	case UnexpectedStatus:
@@ -380,9 +435,13 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 		}
 	case UnknownValue:
 		rep.path, rep.expected, rep.enum = eh.path, String, true
-		rep.got, rep.value, rep.length, rep.class = String, eh.value, eh.length, eh.class
+		rep.got, rep.value, rep.length, rep.class = eh.got, eh.value, eh.length, eh.class
+		rep.withheld = eh.withheld
 	case NewField:
 		rep.path, rep.expected, rep.got = fh.path, Object, fh.got
+	}
+	if rep.got != 0 && sensitivePath(rep.path.String()) {
+		rep.got = String // as in the shape
 	}
 	rep.fit()
 
@@ -502,7 +561,7 @@ type wireExpected struct {
 }
 
 // wireGot is the got part. For an unknown enum value it has the value's
-// class and length, never the value.
+// class and length, never the value; for a sensitive one only the type.
 type wireGot struct {
 	Class  string `json:"class,omitempty"`
 	Length *int   `json:"length,omitempty"`
@@ -512,8 +571,8 @@ type wireGot struct {
 // linkGot is the got part of the local link: the value itself, when it
 // is a plain word, in place of its class and length.
 type linkGot struct {
-	Type  string `json:"type"`
-	Value string `json:"value,omitempty"`
+	Type  string          `json:"type,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
 }
 
 func (rep *Report) wire(respDepth, reqDepth int) wireReport {
@@ -569,7 +628,7 @@ func (rep *Report) wireExpected() wireExpected {
 
 func (rep *Report) wireGot() wireGot {
 	g := wireGot{Type: rep.got.String()}
-	if rep.kind == UnknownValue {
+	if rep.kind == UnknownValue && !rep.withheld {
 		n := rep.length
 		g.Class, g.Length = rep.class, &n
 	}

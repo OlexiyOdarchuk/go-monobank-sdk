@@ -68,7 +68,10 @@ go mod download
 make ci          # fmt-check + vet + test-race
 ```
 
-Потрібен Go 1.26+ — для кореневого модуля і для `otelmonobank`.
+Потрібен Go 1.26+ — для кореневого модуля і для `otelmonobank`. CI тестує
+обидва на 1.26 і 1.27 (`test (1.26.x)` і `test (1.27.x)`); тести на 1.27 локально:
+`GOTOOLCHAIN=go1.27.5 GOWORK=off go test ./...`. Не покладайтеся в тестах на точний
+текст помилок стандартної бібліотеки: він різниться між версіями.
 `otelmonobank` — окремий модуль зі своїм `go.mod`: `go test ./...` з
 кореня і `make ci` його не тестують, для обох модулів разом є
 `make test-all` (без `laravelmonobank`).
@@ -93,7 +96,12 @@ gopls, golangci-lint, gotools, gh, git).
 - **Лінт:** конфіг у `.golangci.yml`. У CI лінтера немає, а на `main` є
   старі зауваження, тож дивіться на свої:
   `golangci-lint run --new-from-merge-base=origin/main`.
-- **Race:** `go test -race ./...` — обов'язково перед PR.
+- **Race:** `go test -race` для змінених пакетів — обов'язково перед PR. Повний
+  прогін робить CI, а job `race-stress` ще й повторює тести 10 разів:
+  `go test -short -count=10 -race -timeout=300s ./...`. З `-short` пропускайте
+  (`testing.Short()`) лише тест, який читає вихідний код чи порівнює таблицю без
+  горутин, або такий, чиї горутини лише ділять роботу чистої функції: десять
+  однакових прогонів нічого не додають.
 - **Коментарі й godoc:** англійською (як уже зроблено в існуючих
   пакетах); цитати з документації monobank — мовою оригіналу. README і
   `CHANGELOG.md` — українською.
@@ -129,18 +137,26 @@ MONO_ACQUIRING_TOKEN=… go test -tags=integration -run Integration ./acquiring/
 |---|---|
 | `bank` | — (публічні ендпоінти) |
 | `acquiring` | `MONO_ACQUIRING_TOKEN`; опційно `MONO_T2P_EXTERNAL_PAYMENT_ID`; `MONO_ACQUIRING_TEST_TOKEN` (тестовий токен з api.monobank.ua) для `TestIntegration_TestMode` |
-| `installment` | `CHAST_STORE_ID`, `CHAST_SECRET`, `MONO_QR_ID`; опційно `CHAST_BASE_URL` (дефолт — sandbox), `MONO_CALLBACK` |
+| `installment` | `CHAST_STORE_ID`, `CHAST_SECRET`, опційно `CHAST_BASE_URL` (дефолт — sandbox). Для тестів QR-кошика див. таблицю нижче |
 | `business` | `MONO_BUSINESS_TOKEN`; опційно `MONO_BUSINESS_IBAN` |
 | `openbanking` | `OB_CERT`, `OB_KEY`; опційно `OB_CA`, `OB_IBAN`, `OB_CONSENT_ID`, `OB_PSU_IP`, `OB_BASE_URL` (дефолт — stage); `OB_PROBE_HANDSHAKE=1` вмикає пробний виклик без сертифіката |
 
-Чотири тести рухають гроші, видаляють дані або створюють роботу людині в
-банку, тож самих креденшалів їм мало — потрібен ще явний опт-ін:
+Для #372 перевірте звіт за день без операцій командою
+`go test -tags=integration -count=1 -v -run '^TestIntegration_DailyReport$' ./installment/`.
+Потрібні лише `CHAST_STORE_ID` та `CHAST_SECRET`. Дату 2020-01-01 можна замінити
+через `INSTALLMENT_REPORT_DATE` (РРРР-ММ-ДД). Тест лише читає звіт.
+
+Тести з таблиці змінюють дані, рухають гроші або створюють роботу людині в
+банку, тож потребують явної згоди навіть у пісочниці. `TestIntegration_TestMode`
+створює й скасовує тестовий рахунок: для нього згода — це сам `MONO_ACQUIRING_TEST_TOKEN`.
 
 | Тест | Опт-ін | Що робить |
 |---|---|---|
 | `POSTransactionCancelWithResponse` | `MONO_ALLOW_REFUND=yes-refund-real-money` + `MONO_POS_RRN`, `MONO_POS_AMOUNT` | справжнє повернення коштів |
 | `TestIntegrationReceipt` | `MONO_ALLOW_REFUND=yes-refund-real-money`, бойовий `MONO_ACQUIRING_TOKEN` і `go test -v` | чекає, поки ви оплатите рахунок на 1 грн, бере квитанцію й повертає кошти |
+| `TestIntegration_QRCart`, `TestIntegration_CancelQRCart_noCart` | `MONO_ALLOW_QR_CART=yes-create-and-cancel-qr-carts` + `MONO_QR_ID`, опційно `MONO_CALLBACK` | Перший тест створює й скасовує кошик. Другий скасовує кошик за QR-кодом, навіть якщо його створили раніше. Використовуйте окремий порожній QR-код, недоступний покупцям. |
 | `DeleteImport` | `MONO_ALLOW_PAYSLIP_DELETE=yes-delete-payslips` + `MONO_BUSINESS_PAYSLIP_PERIOD` | видаляє імпорт розрахункових листів за період |
+| `TestIntegration_CreateConsent`, `TestIntegration_StartConsentAuthorisation` | `OB_ALLOW_CONSENT=yes-create-consent` + `OB_IBAN` або `OB_CONSENT_ID` | перший створює згоду на доступ до рахунку й відкликає її, другий починає її підтвердження |
 | `RequestTestCertificate` | `OB_ALLOW_CERT_REQUEST=yes-request-certificate` + `OB_CSR_PEM`, `OB_ORG`, `OB_CONTACT`, `OB_PHONE`, `OB_EMAIL`, `OB_EDRPOU` | подає заявку, яку обробляє людина |
 
 Ці опт-іни **не** кладіть у секрети CI — запускайте руками, свідомо.

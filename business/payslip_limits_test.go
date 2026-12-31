@@ -117,19 +117,23 @@ func TestBatchEmployeeIdentification_limits(t *testing.T) {
 			assertUploadRefused(t, oneEmployee(id), "employee 1: identification must be 1 to 50 characters")
 		})
 	}
+	t.Run("refused 50 bad bytes", func(t *testing.T) {
+		assertUploadRefused(t, oneEmployee(strings.Repeat("\xff", 50)), "employees[0].identification is not valid UTF-8")
+	})
+	t.Run("refused blank", func(t *testing.T) {
+		assertUploadRefused(t, oneEmployee(" "), "employee 1: identification is empty or blank")
+	})
 	sent := map[string]string{
-		"1 ascii":      "1",
-		"1 cyrillic":   "ж",
-		"1 emoji":      "😀",
-		"2 ascii":      "12",
-		"49 ascii":     strings.Repeat("1", 49),
-		"50 ascii":     strings.Repeat("1", 50),
-		"26 cyrillic":  cyr(26),
-		"49 cyrillic":  cyr(49),
-		"50 cyrillic":  cyr(50),
-		"50 emoji":     emoji(50),
-		"50 bad bytes": strings.Repeat("\xff", 50),
-		"blank":        " ",
+		"1 ascii":     "1",
+		"1 cyrillic":  "ж",
+		"1 emoji":     "😀",
+		"2 ascii":     "12",
+		"49 ascii":    strings.Repeat("1", 49),
+		"50 ascii":    strings.Repeat("1", 50),
+		"26 cyrillic": cyr(26),
+		"49 cyrillic": cyr(49),
+		"50 cyrillic": cyr(50),
+		"50 emoji":    emoji(50),
 	}
 	for name, id := range sent {
 		t.Run("sent "+name, func(t *testing.T) {
@@ -354,19 +358,19 @@ func TestDeletePayslips_identificationsMinItems(t *testing.T) {
 			Period: "2026-01", Identifications: []string{"3262002039", "1234567890"},
 		})
 	})
-	// The spec gives the items no limit of their own: only the list is checked.
-	t.Run("items are not checked", func(t *testing.T) {
+	// The spec gives the items no limit of their own.
+	t.Run("item length is not checked", func(t *testing.T) {
 		assertDeleteSent(t, business.DeletePayslipsRequest{
-			Period: "2026-01", Identifications: []string{"", strings.Repeat("1", 51), "ж"},
+			Period: "2026-01", Identifications: []string{strings.Repeat("1", 51), "ж"},
 		})
 	})
 }
 
 // The identification query parameter of the PDF call has no limit in the spec
-// (the 1 to 50 is on the field of the batch), so only the period is checked.
-func TestPayslipPDF_identificationIsNotChecked(t *testing.T) {
+// (the 1 to 50 is on the field of the batch), so its length is not checked.
+func TestPayslipPDF_identificationLengthIsNotChecked(t *testing.T) {
 	for name, id := range map[string]string{
-		"empty": "", "51 characters": strings.Repeat("1", 51), "cyrillic": strings.Repeat("ж", 200),
+		"51 characters": strings.Repeat("1", 51), "cyrillic": strings.Repeat("ж", 200),
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, rec := newRecorder(t)
@@ -425,7 +429,7 @@ func TestPayslipPeriod_format(t *testing.T) {
 		"января 2026", "Jan 2026", "2026-Jan",
 		strings.Repeat("2026-01", 100),
 	}
-	valid := []string{"2026-01", "2026-09", "2026-10", "2026-12", "1970-01", "0000-01", "9999-12", "2099-06"}
+	valid := []string{"2026-01", "2026-09", "2026-10", "2026-12", "1970-01", "0001-01", "9999-12", "2099-06"}
 
 	for name, call := range periodCalls() {
 		t.Run(name, func(t *testing.T) {

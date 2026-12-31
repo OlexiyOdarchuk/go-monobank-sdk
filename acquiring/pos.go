@@ -3,16 +3,24 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // DefaultPOSLanguage is the Accept-Language sent on
 // POST /api/merchant/pos-transaction-cancel when
 // [POSTransactionCancelRequest.Language] is empty.
-const DefaultPOSLanguage = "uk"
+const DefaultPOSLanguage = POSLanguageUkrainian
+
+// Possible values of [POSTransactionCancelRequest.Language].
+const (
+	POSLanguageUkrainian = "uk"
+	POSLanguageEnglish   = "en"
+)
 
 // POSTransactionCancelRequest is the body of
 // POST /api/merchant/pos-transaction-cancel. RRN is the reference
@@ -24,8 +32,10 @@ type POSTransactionCancelRequest struct {
 	RRN    string `json:"rrn"`
 	Amount int64  `json:"amount"`
 	// Language goes out as the Accept-Language header, which the docs
-	// mark as required: the language of the response, "uk" or "en".
-	// Empty means [DefaultPOSLanguage]. It is not part of the body.
+	// mark as required: the language of the response,
+	// [POSLanguageUkrainian] or [POSLanguageEnglish]; the docs allow no
+	// other, and one returns [ErrInvalidRequest] before the request. Empty
+	// means [DefaultPOSLanguage]. It is not part of the body.
 	Language string `json:"-"`
 }
 
@@ -77,11 +87,13 @@ type POSTransactionCancelStatusResponse struct {
 // terminal and discards the response body. Amount is checked as in
 // [Client.POSTransactionCancelWithResponse].
 //
+// A 200 with anything but JSON in it, such as a page of a proxy, is an error
+// that says the refund may have been done.
+//
 // Deprecated: use [Client.POSTransactionCancelWithResponse], which
 // returns the documented 200 body (the refund transaction id and the
-// initiation status).
+// initiation status). Like it, this method sends the request once.
 func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCancelRequest) error {
-	// monobank:endpoint POST /api/merchant/pos-transaction-cancel
 	_, err := c.posTransactionCancel(ctx, in, false)
 
 	return err
@@ -99,6 +111,10 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // for that webhook, and offer [Client.POSTransactionCancelStatus] for
 // when it was not received.
 //
+// A 200 with no body at all is a success with an empty response. An answer
+// without a status, or with an errCode, an errorCode or an errorDescription,
+// gives an error that says the refund may have been done, together with what could be read.
+//
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns
 // [ErrInvalidAmount] and nothing is sent. Documented errors: 400 (invalid parameters,
@@ -107,37 +123,45 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // ([IsNotFound]: no transaction with this RRN), 429
 // ([IsTooManyRequests]).
 //
-// This call moves money outward, so the retry rules matter. Being a
-// POST it is not retried automatically, and monobank documents no
-// idempotency key for it — the bank has nothing to deduplicate
-// against. Enabling [monobank.WithUnsafeRetries] therefore makes a
-// timed-out refund eligible for a second attempt that the bank may
-// well honor a second time. Leave it off for this client, and on an
-// ambiguous failure check the refund's status instead of retrying.
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// it moves money outward, and monobank documents no idempotency key for
+// it, so a repeat could refund twice. A retry layer of your own must not
+// repeat it either.
+//
+// After a lost response, check [Client.POSTransactionCancelStatus].
+// A missing record alone cannot justify another refund. If you have no
+// cancelRef, or it finds nothing, a person checks with the bank before
+// another refund.
+//
+// An empty or blank RRN returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelWithResponse(
 	ctx context.Context, in *POSTransactionCancelRequest,
 ) (*POSTransactionCancelResponse, error) {
-	// monobank:endpoint POST /api/merchant/pos-transaction-cancel
 	return c.posTransactionCancel(ctx, in, true)
 }
 
 func (c *Client) posTransactionCancel(
-	ctx context.Context, in *POSTransactionCancelRequest, decode bool,
+	ctx context.Context, in *POSTransactionCancelRequest, readBody bool,
 ) (*POSTransactionCancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.RRN == "" {
-		return nil, ErrEmptyID
+	if blankID(in.RRN) {
+		return nil, emptyID("RRN")
 	}
-	if err := requirePositiveAmount("a refund", in.Amount); err != nil {
+	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+	switch in.Language {
+	case "", POSLanguageUkrainian, POSLanguageEnglish:
+	default:
+		return nil, invalid("POSTransactionCancelRequest.Language must be uk or en")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/pos-transaction-cancel", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -147,15 +171,42 @@ func (c *Client) posTransactionCancel(
 		lang = DefaultPOSLanguage
 	}
 	req.Header.Set("Accept-Language", lang)
-	if !decode {
-		return nil, c.c.Do(req, nil, http.StatusOK)
+	if !readBody {
+		// The spec has no RRN in the answer, so there is none to compare: it could
+		// be the refund's own.
+		return nil, c.sendWrite(req, askedFor{id: in.RRN})
 	}
-	var out POSTransactionCancelResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
+	a, err := c.send(req)
+	if err != nil {
+		o := beside(err)
+		o.asText("tranId")
+		out, _ := decode[POSTransactionCancelResponse](o)
+		err = noteRefusal(err, operation(in.RRN))
+		if blankID(string(out.Status)) && blankID(out.TranID) {
+			return nil, err
+		}
 
-	return &out, nil
+		return &out, err
+	}
+	if a.cut == nil && len(bytes.TrimSpace(a.body)) == 0 {
+		// A 200 says that the refund has been started. An error here could
+		// make the caller refund twice.
+		return &POSTransactionCancelResponse{}, nil
+	}
+	o, err := parseAnswer[POSTransactionCancelResponse](a.body, a.cut)
+	if len(o) == 0 && err != nil {
+		report[POSTransactionCancelResponse](a, nil, err)
+
+		return nil, mayBeDone(in.RRN, err)
+	}
+	o.asText("tranId")
+	out, bad := decode[POSTransactionCancelResponse](o)
+	if err == nil {
+		err = o.need(bad, fieldStatus)
+	}
+	report(a, &out, err)
+
+	return &out, mayBeDone(in.RRN, err)
 }
 
 // POSTransactionCancelStatus returns a refund created by
@@ -176,10 +227,14 @@ func (c *Client) posTransactionCancel(
 //
 // A 404 ([IsNotFound]) means no refund with this cancelRef exists for
 // this merchant.
+//
+// Status and Amount may be absent and are then empty. One that is there and
+// cannot be read is an error.
+//
+// An empty or blank cancelRef returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
-	// monobank:endpoint GET /api/merchant/pos-transaction-cancel/status
-	if cancelRef == "" {
-		return nil, ErrEmptyID
+	if blankID(cancelRef) {
+		return nil, emptyID("cancelRef")
 	}
 	q := url.Values{}
 	q.Set("cancelRef", cancelRef)
@@ -188,10 +243,20 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out POSTransactionCancelStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return fetch(c, req, askedFor{field: "cancelRef", id: cancelRef}, func(o object) (*POSTransactionCancelStatusResponse, error) {
+		o.asText("cancelRef", "originalTranId", "rrn")
+		out, bad := decode[POSTransactionCancelStatusResponse](o)
+		// The spec requires no field, but without any of these the answer is
+		// not about a refund.
+		if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
+			return nil, err
+		}
+		// Left empty, they would say that none came.
+		if err := unreadable(bad, fieldStatus, fieldAmount); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }

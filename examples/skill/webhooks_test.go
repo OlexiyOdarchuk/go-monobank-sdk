@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
@@ -19,7 +20,10 @@ func TestInvoiceDelivery(t *testing.T) {
 		Keys:  c,
 		Dedup: acquiring.NewMemoryDeduper(16),
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
-			if inv.InvoiceID != "demo" || inv.Status != acquiring.InvoiceSuccess {
+			// The invoice ID CreateInvoice returned, and the amount and the
+			// currency of the order. An equal reference is not enough.
+			if inv.InvoiceID != "demo" || inv.Amount.Minor != 4200 || inv.Currency != 980 ||
+				inv.Status != acquiring.InvoiceSuccess {
 				t.Error("unexpected invoice")
 			}
 			calls++
@@ -31,6 +35,7 @@ func TestInvoiceDelivery(t *testing.T) {
 	}
 	body := signer.MarshalBody(t, acquiring.InvoiceStatusResponse{
 		InvoiceID: "demo", Status: acquiring.InvoiceSuccess,
+		Amount: money.Money{Minor: 4200, Code: 980}, Currency: 980,
 	})
 	for range 2 {
 		rec := httptest.NewRecorder()

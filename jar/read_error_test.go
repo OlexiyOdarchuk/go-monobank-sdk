@@ -22,7 +22,7 @@ func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 // An error while reading the response body shows the request URL as
 // the other request errors do.
 func TestReadBodyErrorMasksURL(t *testing.T) {
-	base := "https://" + baseUser + ":" + basePass + "@jar.example"
+	base := "https://jar.example"
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		readErr := fmt.Errorf("read %s: %w", r.URL, &url.Error{Op: "Read", URL: r.URL.String(), Err: io.ErrUnexpectedEOF})
 

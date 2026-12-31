@@ -161,8 +161,9 @@ func TestAdoptionThatWasNotSentIsUndone(t *testing.T) {
 }
 
 // Once the transport was called, only a 4xx says that the bank kept its
-// webhook.
+// webhook. For a 429 see TestAdoptionMayHaveBeenDone.
 func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
+	connectionRefused := errors.New("connection refused")
 	answers := func(status int) func(*testing.T, func()) []monobank.Option {
 		return func(t *testing.T, _ func()) []monobank.Option {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -201,7 +202,6 @@ func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 	}{
 		"400": {opts: answers(http.StatusBadRequest), refused: true},
 		"403": {opts: answers(http.StatusForbidden), want: monobank.ErrForbidden, refused: true},
-		"429": {opts: answers(http.StatusTooManyRequests), want: monobank.ErrTooManyRequests},
 		"500": {opts: answers(http.StatusInternalServerError)},
 		"timeout after the request was written": {opts: func(t *testing.T, _ func()) []monobank.Option {
 			return []monobank.Option{
@@ -216,12 +216,10 @@ func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 
 			return req.Context().Err()
 		}), want: context.Canceled},
-		"connection refused": {opts: func(*testing.T, func()) []monobank.Option {
-			srv := httptest.NewServer(http.NotFoundHandler())
-			srv.Close()
-
-			return []monobank.Option{monobank.WithBaseURL(srv.URL)}
-		}},
+		// A closed test server's port can already belong to another test.
+		"connection refused": {opts: transport(func(func(), *http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: connectionRefused}
+		}), want: connectionRefused},
 		"DNS": {opts: transport(func(func(), *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "bank.example", IsNotFound: true}}
 		})},
@@ -428,7 +426,9 @@ func TestAdoptionReportIsMatchedByIdentity(t *testing.T) {
 		"a timeout of http.Client": {context.DeadlineExceeded, func(ctx context.Context, _ error) error {
 			return timedOut(ctx)
 		}},
-		"not comparable": {uncomparableError{[]int{1}}, func(_ context.Context, refusal error) error { return refusal }},
+		"not comparable": {uncomparableError{[]int{1}}, func(context.Context, error) error {
+			return uncomparableError{[]int{1}}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := personal.New("token", monobank.WithBaseURL("https://bank.example"),
@@ -454,7 +454,7 @@ func TestAdoptionReadThatWasSentAndSetThatWasNot(t *testing.T) {
 			posts.Add(1)
 		}
 		gets.Add(1)
-		_, _ = io.WriteString(w, `{"webHookUrl":"`+adoptedURL+`"}`)
+		_, _ = io.WriteString(w, `{"clientId":"c1","webHookUrl":"`+adoptedURL+`"}`)
 	}))
 	defer srv.Close()
 	r := newAPIRelay(t, APIOptions{
@@ -485,7 +485,6 @@ func TestAdoptionRefusedAfterAnEarlierAttempt(t *testing.T) {
 		"400":                         {answers: []int{400}, sent: 1, refused: true},
 		"500, 400":                    {answers: []int{500, 400}, sent: 2},
 		"503, 403":                    {answers: []int{503, 403}, sent: 2},
-		"429, 400":                    {answers: []int{429, 400}, sent: 2},
 		"502, 429, 400":               {answers: []int{502, 429, 400}, sent: 3},
 		"429, 502, 400":               {answers: []int{429, 502, 400}, sent: 3},
 		"408 is not retried":          {answers: []int{408, 400}, sent: 1},
@@ -562,7 +561,7 @@ func TestAdoptionRefusedInAClientThatRepeats(t *testing.T) {
 			sent := 0
 			c := personal.New("token", monobank.WithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodGet {
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"clientId":"c1"}`))}, nil
 				}
 				status := tt.answers[sent]
 				sent++

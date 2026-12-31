@@ -52,9 +52,18 @@ func newRecorder(t *testing.T) (*business.Client, *recorder) {
 		rec.mu.Unlock()
 		switch req.URL.Path {
 		case "/ext/v1/payslips/batch":
-			_, _ = w.Write([]byte(`{"result":{"period":"2026-01","status":"LOADED"}}`))
+			_, _ = w.Write([]byte(`{"result":{"period":"2026-01","status":"LOADED",` +
+				`"batchStats":{"employeesInBatch":1,"successInBatch":1,"failedInBatch":0},` +
+				`"overallStats":{"totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}}}`))
 		case "/ext/v2/payments/salary/registries":
 			_, _ = w.Write([]byte(`{"id":"r-1","registryReference":"ref-1","state":"API_LOADING"}`))
+		case "/ext/v1/payslip-imports/status":
+			_, _ = w.Write([]byte(`{"result":{"status":"LOADED",` +
+				`"totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}}`))
+		case "/ext/v1/payslip-imports/send":
+			_, _ = w.Write([]byte(`{"result":{"status":"SENT","employeesSent":1}}`))
+		case "/ext/v1/payslips/pdf":
+			_, _ = w.Write([]byte("%PDF-1.7"))
 		default:
 			_, _ = w.Write([]byte(`{"id":"r-1","state":"SAVED"}`))
 		}
@@ -72,6 +81,22 @@ func salaryRecipient(amount int64) business.SalaryRecipient {
 		INN:      "3096889974",
 		IBAN:     "UA213223130000026007233566001",
 		Amount:   amount,
+	}
+}
+
+// salaryRegistry and salaryBatch are complete requests with the examples of
+// the spec.
+func salaryRegistry(rs ...business.SalaryRecipient) business.CreateSalaryRegistryRequest {
+	return business.CreateSalaryRegistryRequest{
+		RegistryName: "Заробітна плата за серпень 2025", SenderIBAN: "UA293220010000026000000000001",
+		SalaryRegistryType: "salary", From: "2025-08-01", To: "2025-08-31", Recipients: rs,
+	}
+}
+
+func salaryBatch(rs ...business.SalaryRecipient) business.SubmitSalaryRegistryBatchRequest {
+	return business.SubmitSalaryRegistryBatchRequest{
+		RegistryReference: "salary-2026-09-001", SenderIBAN: "UA293220010000026000000000001",
+		SalaryRegistryType: "salary", From: "2026-09-01", To: "2026-09-30", Recipients: rs,
 	}
 }
 
@@ -182,14 +207,6 @@ func TestSalaryRecipientAmount_namesTheRecipient(t *testing.T) {
 			})
 		})
 	}
-}
-
-// The v1 spec gives recipients no minItems or maxItems, so an empty list is
-// not this check's business.
-func TestCreateSalaryRegistry_emptyRecipientsNotChecked(t *testing.T) {
-	op := salaryOps()[0]
-	assertSalarySent(t, op, nil)
-	assertSalarySent(t, op, business.SalaryRecipients{})
 }
 
 // The request is refused for the missing idempotency key before its amounts

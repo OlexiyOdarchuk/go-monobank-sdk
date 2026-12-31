@@ -3,6 +3,7 @@ package business
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/vtopc/epoch"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
 // The body of a payment webhook is read by a table of fields and not by
@@ -76,6 +79,9 @@ var webhookFields = []webhookField{
 // read, and otherwise says why it was not; p is then empty.
 func readWebhookPayment(body []byte) (p WebhookPayment, reason string) {
 	p, reason = readWebhookFields(body)
+	if reason == "" {
+		reason = repeatedKey(body)
+	}
 	switch {
 	case reason == "":
 		return p, ""
@@ -84,6 +90,21 @@ func readWebhookPayment(body []byte) (p WebhookPayment, reason string) {
 		return WebhookPayment{}, "the body holds bytes that are not UTF-8"
 	default:
 		return WebhookPayment{}, reason
+	}
+}
+
+// repeatedKey says which key of a payment event its object has twice, also of
+// the ones that are not read; "" when none does. Names are compared exactly,
+// as readWebhookFields reads them.
+func repeatedKey(body []byte) string {
+	path, isJSON := webhookModels().RepeatedKey(body, reflect.TypeFor[webhookBody](), undoc.ExactKeys)
+	switch {
+	case !isJSON: // eventjson has read it, and has no limit of depth
+		return "the body is nested deeper than the decoder reads"
+	case path != "":
+		return undoc.RepeatedReason(path, "duplicate field")
+	default:
+		return ""
 	}
 }
 
@@ -124,12 +145,17 @@ func readWebhookFields(body []byte) (p WebhookPayment, reason string) {
 
 	// These have the right type and still cannot be used. They come after
 	// every type, as in monobank-rs. An empty id or status would give
-	// different payments one dedup key.
+	// different payments one dedup key, and an amount without a currency is no
+	// amount.
 	switch {
 	case strings.TrimSpace(p.ID) == "":
 		return p, "payment.id: empty"
+	case strings.TrimSpace(p.CurrencyCode) == "":
+		return p, "payment.currencyCode: empty"
 	case strings.TrimSpace(string(p.Status)) == "":
 		return p, "payment.status: empty"
+	case isNumber(p.CurrencyCode) && !isCurrencyNumber(p.CurrencyCode):
+		return p, "payment.currencyCode: an integer out of range"
 	}
 	payment := eventjson.Once(root, "payment")
 	for _, t := range []struct {
@@ -158,6 +184,21 @@ func readWebhookFields(body []byte) (p WebhookPayment, reason string) {
 	}
 
 	return p, ""
+}
+
+// isNumber reports whether s is a number, of any length, and not a name.
+func isNumber(s string) bool {
+	digits := strings.TrimLeft(s, "+-")
+
+	return digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
+// isCurrencyNumber reports whether s is a currency code. A name is not looked
+// at: the bank may send one that the SDK does not know yet.
+func isCurrencyNumber(s string) bool {
+	_, ok := currency.Parse(s)
+
+	return ok
 }
 
 // accepts reports whether v, as eventjson reads it, has the type k.

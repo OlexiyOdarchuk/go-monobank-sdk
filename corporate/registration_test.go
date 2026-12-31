@@ -2,10 +2,12 @@ package corporate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +31,33 @@ func TestRegister_failedStatusIsError(t *testing.T) {
 	assert.Nil(t, out)
 }
 
+// An errCode beside the status does not hide that nothing was saved.
+func TestRegister_failedStatusWithAnErrCode(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		failed bool
+	}{
+		{http.StatusOK, `{"errCode":"X","status":"FAILED"}`, true},
+		{http.StatusOK, `{"errCode":"X","status":"New"}`, false},
+		{http.StatusOK, `{"errCode":"X"}`, false},
+		{http.StatusAccepted, `{"errCode":"X","status":"FAILED"}`, false},
+	} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		})
+		out, err := c.Register(t.Context(), validRegistration())
+		assert.Nil(t, out)
+		var answer *monobank.APIError
+		require.ErrorAs(t, err, &answer, tc.body)
+		assert.Equal(t, "X", answer.ErrorCode)
+		assert.Equal(t, tc.failed, errors.Is(err, ErrRegistrationFailed), "%d %s", tc.status, tc.body)
+		assert.Equal(t, !tc.failed, strings.Contains(err.Error(), "may have been done"), "%v", err)
+		assert.Equal(t, !tc.failed, monobank.MayHaveBeenDone(err), "%v", err)
+	}
+}
+
 // Every state the spec lists for registration/status decodes, and a
 // poller can tell which of them end the application.
 func TestRegistrationStatus_states(t *testing.T) {
@@ -36,24 +65,25 @@ func TestRegistrationStatus_states(t *testing.T) {
 		wire     string
 		want     RegistrationState
 		terminal bool
+		keyID    string
 	}{
-		{"Draft", RegistrationDraft, false},
-		{"WaitSigner", RegistrationWaitSigner, false},
-		{"WaitSignAs", RegistrationWaitSignAs, false},
-		{"WaitSign", RegistrationWaitSign, false},
-		{"New", RegistrationNew, false},
-		{"Approved", RegistrationApproved, true},
-		{"Declined", RegistrationDeclined, true},
-		{"SignRejected", RegistrationSignRejected, true},
-		{"SignExpired", RegistrationSignExpired, true},
-		{"Canceled", RegistrationCanceled, true},
+		{"Draft", RegistrationDraft, false, ""},
+		{"WaitSigner", RegistrationWaitSigner, false, ""},
+		{"WaitSignAs", RegistrationWaitSignAs, false, ""},
+		{"WaitSign", RegistrationWaitSign, false, ""},
+		{"New", RegistrationNew, false, ""},
+		{"Approved", RegistrationApproved, true, "k"},
+		{"Declined", RegistrationDeclined, true, ""},
+		{"SignRejected", RegistrationSignRejected, true, ""},
+		{"SignExpired", RegistrationSignExpired, true, ""},
+		{"Canceled", RegistrationCanceled, true, ""},
 		// A state the bank adds later keeps a poller waiting.
-		{"SomethingNew", RegistrationState("SomethingNew"), false},
+		{"SomethingNew", RegistrationState("SomethingNew"), false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.wire, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"status":"` + tc.wire + `","keyId":""}`))
+				_, _ = w.Write([]byte(`{"status":"` + tc.wire + `","keyId":"` + tc.keyID + `"}`))
 			})
 
 			out, err := c.RegistrationStatus(context.Background(), []byte("PEM"))

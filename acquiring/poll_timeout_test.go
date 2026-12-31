@@ -20,6 +20,7 @@ var hang = monobanktest.ResponderFunc(func(_ http.ResponseWriter, r *http.Reques
 })
 
 func TestPollInvoice_timeoutDuringRequestKeepsLastStatus(t *testing.T) {
+	t.Parallel()
 	srv := monobanktest.NewServer(t)
 	srv.Handle(http.MethodGet, "/api/merchant/invoice/status", monobanktest.Sequence(
 		monobanktest.JSON(`{"invoiceId":"p2_x","status":"processing","amount":4200,"ccy":980}`),
@@ -61,6 +62,7 @@ func TestPollInvoice_callerDeadlineDuringRequest(t *testing.T) {
 }
 
 func TestPollInvoice_cancelDuringRequestIsNotTimeout(t *testing.T) {
+	t.Parallel()
 	srv := monobanktest.NewServer(t)
 	srv.Handle(http.MethodGet, "/api/merchant/invoice/status", monobanktest.Sequence(
 		monobanktest.JSON(`{"invoiceId":"p2_x","status":"processing","amount":4200,"ccy":980}`),

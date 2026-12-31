@@ -36,6 +36,7 @@ func assertNoMarks(t *testing.T, s string) {
 
 func TestRouteTemplate(t *testing.T) {
 	cases := map[string]string{
+		"/tenant42/v2/personal/statement/abc/1/2":            "/{id}/v2" + wantRoute, // a base path
 		"/personal/statement/abc/1/2":                        wantRoute,
 		"/personal/statement/abc/1":                          "/personal/statement/{account}/{from}",
 		"/ext/v1/accounts/UA213223130000026007233566001":     "/ext/v1/accounts/{iban}",
@@ -43,6 +44,13 @@ func TestRouteTemplate(t *testing.T) {
 		"/ext/v2/payments/credit-transfers/p1/status":        "/ext/v2/payments/{product}/{payment}/status",
 		"/new/Thing42/items/":                                "/new/{id}/items/",
 		"/ext/v1/payments/salary/registries/r-1/status":      "/ext/v1/payments/salary/registries/{id}/status",
+		"/ext/v1/salary-contacts/search":                     "/ext/v1/salary-contacts/search",
+		"/ext/v1/salary-contacts/batch":                      "/ext/v1/salary-contacts/batch",
+		"/ext/v1/salary-contacts/searches":                   "/ext/v1/salary-contacts/{id}",
+		"/ext/v2/payments/salary/registries":                 "/ext/v2/payments/salary/registries",
+		"/proxy/ext/v2/payments/salary/registries":           "/proxy/ext/v2/payments/salary/registries",
+		"/ext/v2/payments/salary/registries/finalize":        "/ext/v2/payments/salary/registries/finalize",
+		"/ext/v2/payments/instant-transfers/p1":              "/ext/v2/payments/{product}/{payment}",
 		"/ext/v2/consents/account-access/c-1/authorisations": "/ext/v2/consents/account-access/{consent}/authorisations",
 	}
 	for in, want := range cases {
@@ -56,39 +64,34 @@ func TestRouteTemplate(t *testing.T) {
 
 func TestLoggedURLIsSingleLine(t *testing.T) {
 	cases := []struct {
-		name                      string
-		u                         url.URL
-		wantTemplate, wantNoQuery string
+		name         string
+		u            url.URL
+		wantTemplate string
 	}{
 		{
 			name:         "ordinary",
 			u:            url.URL{Scheme: "https", Host: "api.monobank.ua", Path: "/personal/statement/abc/1/2", RawQuery: "x=1"},
 			wantTemplate: "https://api.monobank.ua" + wantRoute,
-			wantNoQuery:  "https://api.monobank.ua/personal/statement/abc/1/2",
 		},
 		{
 			name:         "line breaks in host",
 			u:            url.URL{Scheme: "https", Host: "a\r\nb\nc\rd", Path: "/personal/client-info"},
 			wantTemplate: "https://abcd/personal/client-info",
-			wantNoQuery:  "https://abcd/personal/client-info",
 		},
 		{
 			name:         "line breaks in scheme",
 			u:            url.URL{Scheme: "ht\r\ntps", Host: "host", Path: "/personal/client-info"},
 			wantTemplate: "https://host/personal/client-info",
-			wantNoQuery:  "https://host/personal/client-info",
 		},
 		{
 			name:         "line breaks in path",
 			u:            url.URL{Scheme: "https", Host: "host", Path: "/a\r\nb"},
 			wantTemplate: "https://host/{id}",
-			wantNoQuery:  "https://host/a%0D%0Ab",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.wantTemplate, templateURL(&tc.u))
-			assert.Equal(t, tc.wantNoQuery, withoutQuery(&tc.u))
 		})
 	}
 }
@@ -203,7 +206,7 @@ func TestWithLogger_infoAndAboveShowRouteTemplate(t *testing.T) {
 	}
 }
 
-func TestWithLogger_debugOmitsQuery(t *testing.T) {
+func TestWithLogger_debugShowsRouteTemplate(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -217,8 +220,9 @@ func TestWithLogger_debugOmitsQuery(t *testing.T) {
 
 	out := buf.String()
 	assert.Contains(t, out, "monobank: sending request")
-	assert.Contains(t, out, markAccount, "Debug keeps the path, as documented")
-	assert.NotContains(t, out, markQuery)
+	assert.Contains(t, out, "monobank: http response")
+	assert.Equal(t, 2, strings.Count(out, "url="+srv.URL+wantRoute))
+	assertNoMarks(t, out)
 }
 
 // The returned error has no request values whatever the transport or

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +39,7 @@ import (
 //	  .seller_phone, .nds, .ext_initial_sum
 //	                        optional, no limit
 //
-// An empty optional field is left out of the request.
+// Empty optional fields other than Program.Type are omitted.
 //
 // The SDK's own rules, which the spec does not state: store_order_id,
 // invoice.number and point_id are not whitespace only; a phone has at most
@@ -228,15 +229,40 @@ func TestValidateClient_phoneForm(t *testing.T) {
 	}
 }
 
+func TestCreateOrderProgramType(t *testing.T) {
+	const golden = `{"store_order_id":"ORD-1","client_phone":"+380501234561","total_sum":2500.00,` +
+		`"invoice":{"number":"INV-1","date":"2026-05-13","source":"INTERNET"},` +
+		`"available_programs":[{"type":"payment_installments","available_parts_count":[3,6]}],` +
+		`"products":[{"name":"a","count":1,"sum":0.01},{"name":"b","count":2,"sum":1.00}]}`
+	for _, tc := range []struct{ name, input, want string }{
+		{"default", "", "payment_installments"},
+		{"spec example", "payment_installments", "payment_installments"},
+		{"custom", " other ", " other "},
+		{"whitespace", " ", " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in, before := minimumsOrder(), minimumsOrder()
+			in.AvailablePrograms[0].Type = tc.input
+			before.AvailablePrograms[0].Type = tc.input
+			sent, err := send(t, createOrder(t, in))
+			require.NoError(t, err)
+			require.Len(t, sent, 1)
+			assert.Equal(t, strings.Replace(golden, "payment_installments", tc.want, 1), string(sent[0]))
+			assert.Equal(t, before, in)
+		})
+	}
+}
+
 func TestCreateOrder_programs(t *testing.T) {
-	program := func(parts ...int) installment.Program { return installment.Program{AvailablePartsCount: parts} }
+	program := func(parts ...int) installment.Program {
+		return installment.Program{Type: "payment_installments", AvailablePartsCount: parts}
+	}
 	every := make([]int, 0, 23)
 	for parts := 3; parts <= 25; parts++ {
 		every = append(every, parts)
 	}
 	for _, programs := range [][]installment.Program{
 		{program(3)}, {program(25)}, {program(3, 6, 10)}, {program(every...)}, {program(6, 6)}, {program(10, 3)},
-		{{Type: "payment_installments", AvailablePartsCount: []int{3}}},
 	} {
 		in := minimumsOrder()
 		in.AvailablePrograms = programs
@@ -307,7 +333,7 @@ func TestProducts_countMaximum(t *testing.T) {
 // decides.
 func TestCreateOrder_uncheckedFieldsAreSent(t *testing.T) {
 	in := minimumsOrder()
-	in.ResultCallback = "not a URL"
+	in.ResultCallback = "https://shop.example.com/cb?a=b"
 	in.FinancialCompanyMerchantInfo = &installment.FinancialCompanyMerchantInfo{StoreName: " ", IBANAccount: "UA1"}
 	assertSentUnchanged(t, in, createOrder(t, in))
 }
@@ -402,7 +428,7 @@ func TestCreateOrder_refusalText(t *testing.T) {
 }
 
 // The rules for text and phones agree with a reading by hand, and what they
-// let through is sent once.
+// let through is sent once, if it is UTF-8.
 func FuzzCreateOrderText(f *testing.F) {
 	for _, list := range [][]string{goodPhones, badPhones, blanksAnd(
 		"", "a", " a ", "\u200b", "\xff", strings.Repeat("ї", 50), strings.Repeat("ї", 51), strings.Repeat("ї", 64), strings.Repeat("ї", 65),
@@ -445,6 +471,12 @@ func FuzzCreateOrderText(f *testing.F) {
 			in := minimumsOrder()
 			tc.set(in)
 			_, err := cli.CreateOrder(t.Context(), in)
+			if tc.valid && !utf8.ValidString(s) {
+				require.ErrorContains(t, err, "is not valid UTF-8", tc.field)
+				require.Zero(t, sent)
+
+				continue
+			}
 			if tc.valid {
 				require.NoError(t, err, tc.field)
 				require.Equal(t, 1, sent)

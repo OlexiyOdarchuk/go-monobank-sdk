@@ -25,13 +25,14 @@ import (
 // and so are the timestamps.
 const (
 	accID     = "acc-MARK-1"
-	iban      = "UA00MARK0000000000000000000"
+	iban      = "UA00MARK000000000000000000000"
 	payID     = "pay-MARK-2"
 	regID     = "f00dcafe-4b1d-4bad-8bad-0123456789ab"
 	contactID = "d00dfeed-4b1d-4bad-8bad-0123456789ab"
 	consentID = "consent-MARK-5"
 	authID    = "auth-MARK-6"
 	queryMark = "query-MARK-7"
+	dateMark  = "2031-07-19" // a date, which AccountBalances requires
 )
 
 var (
@@ -66,7 +67,7 @@ func attr(s *recordedSpan, key string) string {
 func assertNoIdentifiers(t *testing.T, s *recordedSpan) {
 	t.Helper()
 	text := spanText(s)
-	for _, m := range []string{"MARK", regID, contactID, "1700000000", "1700086400"} {
+	for _, m := range []string{"MARK", dateMark, regID, contactID, "1700000000", "1700086400"} {
 		assert.NotContains(t, text, m)
 	}
 }
@@ -115,13 +116,13 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 				return errOf(c.Transactions(ctx, accID, from, time.Time{}))
 			})},
 		{"business statement", "/ext/v1/statement/{account}/{from}/{to}", bizCall(func(c *business.Client) error {
-			return errOf(c.Statement(ctx, accID, from, to, "", 0))
+			return errOf(c.Statement(ctx, iban, from, to, "", 0))
 		})},
 		{"business account", "/ext/v1/accounts/{iban}", bizCall(func(c *business.Client) error {
 			return errOf(c.Account(ctx, iban))
 		})},
 		{"business balances", "/ext/v1/accounts/{iban}/balances", bizCall(func(c *business.Client) error {
-			return errOf(c.AccountBalances(ctx, iban, queryMark, queryMark))
+			return errOf(c.AccountBalances(ctx, iban, dateMark, dateMark))
 		})},
 		{"business payment state", "/ext/v1/payment/{id}/state", bizCall(func(c *business.Client) error {
 			return errOf(c.PaymentState(ctx, payID))
@@ -129,11 +130,23 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 		{"business registry status", "/ext/v1/payments/salary/registries/{id}/status", bizCall(func(c *business.Client) error {
 			return errOf(c.SalaryRegistryStatus(ctx, regID))
 		})},
+		{"business registry batch", "/ext/v2/payments/salary/registries", bizCall(func(c *business.Client) error {
+			return errOf(c.SubmitSalaryRegistryBatch(ctx, regID, &business.SubmitSalaryRegistryBatchRequest{
+				RegistryReference: "r", SenderIBAN: iban, SalaryRegistryType: "SALARY", From: "2026-01-01", To: "2026-01-31",
+				Recipients: business.SalaryRecipients{{INN: "1234567890", IBAN: iban, Amount: 1}},
+			}))
+		})},
 		{"business contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
 			return errOf(c.ContactByID(ctx, contactID))
 		})},
 		{"business delete contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
 			return c.DeleteContact(ctx, contactID)
+		})},
+		{"business contact search", "/ext/v1/salary-contacts/search", bizCall(func(c *business.Client) error {
+			return errOf(c.SearchContacts(ctx, "query", 1, 0))
+		})},
+		{"business contact batch", "/ext/v1/salary-contacts/batch", bizCall(func(c *business.Client) error {
+			return c.DeleteContactsBatch(ctx, []string{contactID})
 		})},
 		{"openbanking balances", "/ext/v2/accounts/{account}/balances", obCall(func(c *openbanking.Client) error {
 			return errOf(c.Balances(ctx, accID, ao))
@@ -290,3 +303,18 @@ func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The base URL of a reverse proxy has a path of its own.
+func TestWithTracer_routeBehindABasePath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tr := &recordingTracer{}
+	c := personal.New("tok", monobank.WithBaseURL(srv.URL+"/mono"), monobank.WithHTTPClient(srv.Client()), otelmonobank.WithTracer(tr))
+	_, err := c.Transactions(context.Background(), "lowercaseid", from, to)
+	require.Error(t, err)
+	spans := tr.recorded()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "/mono/personal/statement/{account}/{from}/{to}", attr(spans[0], "http.target"))
+}

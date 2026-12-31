@@ -73,6 +73,41 @@ func TestCreatePayment(t *testing.T) {
 	}
 }
 
+func TestCreatePayment_account(t *testing.T) {
+	const want = `{"externalId":"order-private","account":"kKGVoZuHWzqVoZuH","receiver":{"type":"card","card":"4111111111111111"},
+ "amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	for wire, typ := range map[string]personal.PaymentCardType{
+		"white":  personal.PaymentCardWhite,
+		"fop":    personal.PaymentCardFOP,
+		"future": "future",
+	} {
+		t.Run(wire, func(t *testing.T) {
+			reply := `{"paymentId":"001","status":"awaiting_confirmation","payer":{"type":"` + wire + `"}}`
+			srv := monobanktest.NewServer(t).WithPaymentCreate(paymentWire(t, "create", want, reply))
+			req := paymentRequest()
+			req.Account = "kKGVoZuHWzqVoZuH"
+			req.Receiver = personal.PaymentReceiver{Type: personal.PaymentReceiverCard, Card: "4111111111111111"}
+			got, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, typ, got.Payer.Type)
+		})
+	}
+}
+
+// Without Account the body is byte for byte the one sent before the field
+// existed: no "account" key, not even an empty one.
+func TestCreatePayment_accountUnset(t *testing.T) {
+	const want = `{"externalId":"order-private","receiver":{"type":"phone","phone":"0500000000"},"amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	srv := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.ResponderFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, want, string(data))
+		monobanktest.JSON(`{"paymentId":"001","status":"awaiting_confirmation"}`).RespondHTTP(w, r)
+	}))
+	_, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), paymentRequest())
+	require.NoError(t, err)
+}
+
 func TestPaymentAmounts(t *testing.T) {
 	req := paymentRequest()
 	req.Amount = money.Money{Minor: 100}
@@ -151,7 +186,7 @@ func TestPaymentCallbackJSON(t *testing.T) {
 	}, got)
 	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","ccy":"x","legs":{},"expiresAt":null,"modified":null}`), &got))
 	assert.Equal(t, personal.PaymentStatus{PaymentID: "001"}, got)
-	for _, body := range []string{`{"paymentId":1}`, `{"status":1}`, `[]`} {
+	for _, body := range []string{`{"status":1}`, `[]`} {
 		require.Error(t, json.Unmarshal([]byte(body), &got), body)
 	}
 }
@@ -178,18 +213,24 @@ func TestPaymentErrors(t *testing.T) {
 					assert.ErrorIs(t, err, monobank.ErrForbidden)
 				}
 			}
-			assert.EqualValues(t, 3, calls.Load())
+			// The status call is a read: the client repeats it on a 500.
+			want := int32(3)
+			if status == 500 {
+				want += 2
+			}
+			assert.Equal(t, want, calls.Load())
 			ctx, stop := context.WithCancel(t.Context())
 			stop()
 			_, err := c.CreatePayment(ctx, paymentRequest())
 			assert.ErrorIs(t, err, context.Canceled)
-			assert.EqualValues(t, 3, calls.Load())
+			assert.Equal(t, want, calls.Load())
 		})
 	}
 }
 
 func TestPaymentRedaction(t *testing.T) {
 	req := paymentRequest()
+	req.Account = "private-source-account"
 	req.Receiver.Card = "private-card"
 	req.Receiver.IBAN = "private-account"
 	req.Receiver.Code = "private-code"
@@ -287,19 +328,6 @@ func TestPayment_emptyID(t *testing.T) {
 	require.ErrorIs(t, err, personal.ErrEmptyID)
 }
 
-// A {} answer to status and cancel is a zero PaymentStatus, as the godoc
-// says.
-func TestPayment_emptyObject(t *testing.T) {
-	s := monobanktest.NewServer(t).WithPaymentStatus(monobanktest.JSON(`{}`)).WithPaymentCancel(monobanktest.JSON(`{}`))
-	c := personal.New("test-token", s.Option())
-	got, err := c.PaymentStatus(t.Context(), "001")
-	require.NoError(t, err)
-	assert.Equal(t, personal.PaymentStatus{}, *got)
-	got, err = c.CancelPayment(t.Context(), "001")
-	require.NoError(t, err)
-	assert.Equal(t, personal.PaymentStatus{}, *got)
-}
-
 // Once the bank has created the payment, a field that is not what the
 // spec says must not cost the caller the payment ID.
 func TestCreatePayment_malformedOptionalFields(t *testing.T) {
@@ -336,8 +364,6 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 		"not JSON":         {`<html>`, nil},
 		"not an object":    {`[]`, nil},
 		"cut short":        {`{"paymentId":"0`, nil},
-		"no paymentId":     {`{"status":"awaiting_confirmation"}`, nil},
-		"numeric ID":       {`{"paymentId":1}`, nil},
 		"empty":            {``, monobank.ErrEmptyResponse},
 		"over the limit":   {`{"paymentId":"` + strings.Repeat("0", 200) + `"}`, monobank.ErrResponseTooLarge},
 		"connection broke": {`{"paymentId":`, io.ErrUnexpectedEOF},
@@ -353,6 +379,7 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 			got, err := c.CreatePayment(t.Context(), paymentRequest())
 			assert.Nil(t, got)
 			require.ErrorContains(t, err, unknown)
+			assert.True(t, monobank.MayHaveBeenDone(err))
 			if tc.want != nil {
 				assert.ErrorIs(t, err, tc.want)
 			}
@@ -364,6 +391,7 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 	_, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), unknown)
+	assert.False(t, monobank.MayHaveBeenDone(err))
 }
 
 // The wire strings are copied from the spec's enums.
@@ -425,4 +453,16 @@ func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
 	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", legs)
 	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
 	assert.NotContains(t, buf.String(), "444111")
+}
+
+func TestCreatePaymentRejectsBlankAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("blank account reached the bank") }))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL))
+	defer c.Close()
+	p := paymentRequest()
+	p.Account = " \t\u00a0"
+	out, err := c.CreatePayment(t.Context(), p)
+	require.ErrorIs(t, err, personal.ErrEmptyID)
+	assert.Nil(t, out)
 }

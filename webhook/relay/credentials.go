@@ -16,10 +16,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -115,7 +118,8 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // an HTML page, or another body that is not JSON, comes from what stands
 // in front of the bank's API, such as a block of the relay's address, and
 // says nothing about the token. When the relay may not ask yet, or the
-// bank gives any other answer or none, the request gets 503
+// bank gives any other answer or none, a client-info without a clientId,
+// with a top-level member twice or not in UTF-8 included, the request gets 503
 // BANK_UNAVAILABLE with Retry-After, never 403. After such an answer the
 // relay does not ask about the same token again for as long as the bank's
 // Retry-After says, from 5 s to 5 minutes. After a 403 with a page it asks
@@ -162,7 +166,9 @@ type AccountCheck struct {
 	// the owner's clientId is known, a check first reads it through
 	// Owner's own client, and so waits for that client's limiter.
 	// Request and response hooks in Options see the value checked, in
-	// X-Token: keep them from logging it.
+	// X-Token: keep them from logging it. An invalid User-Agent or
+	// base URL is reported to OnError as a configuration problem.
+	// It neither rejects the token nor starts a bank block pause.
 	Options []monobank.Option
 }
 
@@ -899,7 +905,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 ) {
 	ctx, cancel := context.WithTimeout(noretry.With(context.WithoutCancel(ctx)), bankCheckTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
+	req, err := http.NewRequestWithContext(errcode.Strict(ctx), http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return checkUnavailable, nil, bankCheckInterval, nil
 	}
@@ -915,6 +921,12 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 	var apiErr *monobank.APIError
 	switch {
 	case err == nil:
+	case errors.Is(err, monobank.ErrInvalidUserAgent):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: invalid User-Agent")
+	case errors.Is(err, monobank.ErrInsecureBaseURL):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: insecure base URL")
+	case errors.Is(err, monobank.ErrInvalidURL):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: invalid base URL")
 	case errors.As(err, &apiErr):
 		// Only 401 and 403 say the token is not valid. Any other answer (a
 		// 404 from a wrong base URL, a 400, a redirect, 429, 5xx) tells
@@ -923,7 +935,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 		// nothing to tell it from a refusal, so it is one.
 		s := apiErr.StatusCode
 		wait = min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
-		page := s == http.StatusForbidden && (html || !jsonOrEmpty(apiErr.Body))
+		page := s == http.StatusForbidden && (html || !jsonOrEmpty(jsonfield.WithoutMark(apiErr.Body)))
 		switch {
 		case page:
 			// Before the report, so that a slow OnError lets no check through.
@@ -941,7 +953,14 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 		return checkUnavailable, nil, bankCheckInterval,
 			errors.New("relay: the bank could not be reached to check an account token")
 	}
+	body = jsonfield.WithoutMark(body)
 	root, ok := eventjson.Read(body)
+	if ok && (!utf8.Valid(body) || repeatsMember(root)) {
+		// JSON readers differ in what they make of such a body, so the
+		// relay does not pick one reading of it.
+		return checkUnavailable, nil, bankCheckInterval,
+			errors.New("relay: the bank's client-info answer has a member twice or is not UTF-8")
+	}
 	id, isString := eventjson.Once(root, "clientId").(string)
 	if !ok || !isString {
 		return checkUnavailable, nil, bankCheckInterval,
@@ -952,6 +971,17 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 	}
 
 	return checkRefused, nil, 0, nil
+}
+
+// repeatsMember reports whether v is an object with a member more than once.
+func repeatsMember(v any) bool {
+	o, _ := v.(eventjson.Object)
+	seen := make(map[string]struct{}, len(o))
+	for _, m := range o {
+		seen[m.Key] = struct{}{}
+	}
+
+	return len(seen) != len(o)
 }
 
 // isHTML reports whether h names an HTML body, with any parameters.

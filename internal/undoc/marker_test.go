@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,17 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slo
 	return a
 }}
 
+// markerForms are the markers as they are, escaped for a URL and in hex.
+var markerForms = sync.OnceValue(func() [][4]string {
+	var out [][4]string
+	for _, m := range markers {
+		inHex := hex.EncodeToString([]byte(m))
+		out = append(out, [4]string{m, url.QueryEscape(m), inHex, strings.ToUpper(inHex)})
+	}
+
+	return out
+})
+
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
 	unescaped, err := url.QueryUnescape(text)
@@ -153,19 +165,19 @@ func assertNoMarker(t *testing.T, where, text string) {
 		unescaped = text
 	}
 	// Plain loops: this runs some hundred thousand times.
-	for _, m := range markers {
-		hexMarker := hex.EncodeToString([]byte(m))
-		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) ||
-			strings.Contains(text, hexMarker) || strings.Contains(text, strings.ToUpper(hexMarker)) {
-			t.Errorf("%s holds %q: %s", where, m, text)
+	for _, m := range markerForms() {
+		if strings.Contains(text, m[0]) || strings.Contains(unescaped, m[0]) || strings.Contains(text, m[1]) ||
+			strings.Contains(text, m[2]) || strings.Contains(text, m[3]) {
+			t.Errorf("%s holds %q: %s", where, m[0], text)
 		}
 	}
 	// Each digit run of an amount, even in part, and parts of the others.
 	// Addresses are cut out first: a part may sit in one without a leak.
 	// The full markers above are checked on the raw text, addresses included.
-	noAddresses := pointerAddress.ReplaceAllString(unescaped, "0x")
 	for _, m := range []string{"98765", "45678", "7f3a", "Петр", "Ivan", "kKGV", "UA21"} {
-		if strings.Contains(noAddresses, m) {
+		// The slow replace only for a text that has the part at all: none of
+		// them can come from putting "0x" in the place of an address.
+		if strings.Contains(unescaped, m) && strings.Contains(pointerAddress.ReplaceAllString(unescaped, "0x"), m) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
 	}
@@ -209,6 +221,8 @@ func TestReport_EnumValueRule(t *testing.T) {
 		if m != "" {
 			assert.NotContains(t, rep.IssueURL(), url.QueryEscape(m), m)
 		}
+		number := undoc.NewEnumHitAs(undoc.PathOf("accounts", "[]", "type"), m, undoc.Integer)
+		assert.Equal(t, "?", number.Value(), m)
 	}
 	for _, v := range []string{"newCard", "fop", "eAid", "UAH_2", "card1234", strings.Repeat("a", 32)} {
 		assert.True(t, undoc.EnumValueShown(v), v)

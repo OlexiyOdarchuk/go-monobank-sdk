@@ -13,12 +13,11 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 )
 
-// The transport follows the same rule as the client's retry loop: a
-// POST or PATCH is repeated only with an idempotency key or
-// WithUnsafeRetries, and a marked one never. Other methods keep
-// net/http's behavior.
+// A write is repeated only by the client's own retries, and here it has one
+// attempt. Reads keep net/http's behavior.
 func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 	const body = `{"a":1}`
 	cases := []struct {
@@ -27,6 +26,7 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 		header   string
 		body     string
 		marked   bool
+		read     bool
 		opts     []Option
 		repeated bool
 	}{
@@ -43,25 +43,26 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 			header: "Idempotency-Key", marked: true},
 		{name: "marked POST with WithUnsafeRetries and no body", method: http.MethodPost, marked: true,
 			opts: []Option{WithUnsafeRetries(true)}},
-		{name: "POST with Idempotency-Key and no body", method: http.MethodPost,
-			header: "Idempotency-Key", repeated: true},
-		{name: "POST with WithUnsafeRetries and no body", method: http.MethodPost,
-			opts: []Option{WithUnsafeRetries(true)}, repeated: true},
-		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key",
-			body: body, repeated: true},
-		{name: "PATCH with Idempotency-Key", method: http.MethodPatch, header: "Idempotency-Key",
-			body: body, repeated: true},
-		{name: "POST with X-Idempotency-Key", method: http.MethodPost, header: "X-Idempotency-Key",
-			body: body, repeated: true},
-		{name: "POST with WithUnsafeRetries", method: http.MethodPost, body: body,
-			opts: []Option{WithUnsafeRetries(true)}, repeated: true},
+		{name: "POST with Idempotency-Key and no body", method: http.MethodPost, header: "Idempotency-Key"},
+		{name: "POST with WithUnsafeRetries and no body", method: http.MethodPost, opts: []Option{WithUnsafeRetries(true)}},
+		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key", body: body},
+		{name: "PATCH with Idempotency-Key", method: http.MethodPatch, header: "Idempotency-Key", body: body},
+		{name: "POST with X-Idempotency-Key", method: http.MethodPost, header: "X-Idempotency-Key", body: body},
+		{name: "POST with WithUnsafeRetries", method: http.MethodPost, body: body, opts: []Option{WithUnsafeRetries(true)}},
 		{name: "POST with a key set by a request hook", method: http.MethodPost, body: body,
 			opts: []Option{WithRequestHook(func(r *http.Request) {
 				r.Header.Set("Idempotency-Key", "k1")
-			})}, repeated: true},
+			})}},
+		{name: "DELETE", method: http.MethodDelete},
+		{name: "DELETE with a body", method: http.MethodDelete, body: body},
+		{name: "DELETE with Idempotency-Key", method: http.MethodDelete, header: "Idempotency-Key"},
+		{name: "marked DELETE", method: http.MethodDelete, marked: true},
+		{name: "PUT", method: http.MethodPut, body: body},
+		{name: "PUT without a body", method: http.MethodPut},
+		{name: "PUT with Idempotency-Key", method: http.MethodPut, header: "Idempotency-Key", body: body},
+		{name: "marked GET", method: http.MethodGet, marked: true},
 		{name: "GET", method: http.MethodGet, repeated: true},
-		{name: "DELETE", method: http.MethodDelete, repeated: true},
-		{name: "PUT", method: http.MethodPut, body: body, repeated: true},
+		{name: "read-only POST", method: http.MethodPost, body: body, read: true, repeated: true},
 	}
 	for faultName, fault := range h2test.Faults {
 		faultRepeated := fault != h2test.ResetProtocolError || transportRepeatsProtocolError
@@ -69,7 +70,8 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 			t.Run(faultName+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				srv := h2test.New(t, fault)
-				c := New(append([]Option{WithBaseURL(srv.URL), WithHTTPClient(srv.Client(t))}, tc.opts...)...)
+				// One attempt of the client, so that a repeat is the transport's.
+				c := New(append([]Option{WithBaseURL(srv.URL), WithHTTPClient(srv.Client(t)), WithRetry(1, 0, 0)}, tc.opts...)...)
 				var rd io.Reader = http.NoBody
 				if tc.body != "" {
 					rd = strings.NewReader(tc.body)
@@ -82,6 +84,9 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 				require.NoError(t, err)
 				if tc.header != "" {
 					req.Header.Set(tc.header, "k1")
+				}
+				if tc.read {
+					readpost.Mark(req)
 				}
 
 				err = c.Do(req, nil)
