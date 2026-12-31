@@ -928,7 +928,9 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		}
 		w.WriteHeader(http.StatusOK)
 	default:
-		h.deliver(w, r, d.event, body, arrived)
+		h.delivered(r, body).Values(*d.event).Serve(w, func(w http.ResponseWriter) {
+			h.deliver(w, r, d.event, body, arrived)
+		})
 	}
 }
 

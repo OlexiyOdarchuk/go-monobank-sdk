@@ -60,6 +60,9 @@ type state struct {
 	// crowded is when a report was last built for a behaviour that did not
 	// fit in there.
 	crowded time.Time
+	// looks are when answers were last looked at for new fields. It has at most
+	// one entry for each endpoint and model of the SDK.
+	looks map[lookKey]time.Time
 }
 
 // window counts the deliveries started since start. A window lasts an hour

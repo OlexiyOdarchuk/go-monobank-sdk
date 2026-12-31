@@ -85,6 +85,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	}
 	var out QRCartIdentifierResponse
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, mayBeDone(err)
 	}

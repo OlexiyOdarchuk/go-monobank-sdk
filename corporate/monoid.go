@@ -108,11 +108,14 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
 	var wire monoIDWire
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.clientInfo(ctx, requestID, &wire); err != nil {
 		return nil, err
 	}
 	out := wire.info()
 	if out.empty() {
+		seen.Drop()
+
 		return nil, seen.Named(ErrNoMonoIDData)
 	}
 	return &out, nil

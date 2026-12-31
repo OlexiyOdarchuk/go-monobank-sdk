@@ -113,6 +113,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {
@@ -174,6 +175,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/"+url.PathEscape(id)+"/status", http.NoBody)
 	if err != nil {
@@ -260,6 +262,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {

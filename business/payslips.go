@@ -136,6 +136,7 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	seen, answer, err := c.writePayslips(req)
+	defer seen.Done()
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +213,7 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 	q := url.Values{}
 	q.Set("period", period)
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payslip-imports/status?"+q.Encode(), http.NoBody)
 	if err != nil {
@@ -289,6 +291,7 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	seen, answer, err := c.writePayslips(req)
+	defer seen.Done()
 	if err != nil {
 		return nil, err
 	}

@@ -622,6 +622,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	var info *Info
 	var call notsent.Call
 	var seen undocopt.Answer
+	defer seen.Done()
 	n := 0
 	err := c.retry.Run(ctx, func() (err error) {
 		n++
@@ -823,6 +824,7 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	var info *SendInfo
 	var call notsent.Call
 	var seen undocopt.Answer
+	defer seen.Done()
 	n := 0
 	err = c.retry.Run(ctx, func() (err error) {
 		n++

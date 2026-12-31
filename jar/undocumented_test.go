@@ -74,3 +74,34 @@ func TestUndocumented_Answers(t *testing.T) {
 		})
 	}
 }
+
+// Only a key that nobody has seen is new.
+func TestUndocumented_NewFields(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"extJarId":"a","jarAmount":1,"errCode":null,"Ps":"x","caption":"x","clientType":1,"config":{"x":1},` +
+			`"googleApplePay":true,"isReplenishable":true,"jarType":"x","rate":1}`: 0,
+		`{"extJarId":"a","jarAmount":1,"x":1}`:                    1,
+		`{"jarId":"a","amount":1,"currency":980,"blago":true}`:    0,
+		`{"jarId":"a","amount":1,"currency":980,"x":{"blago":1}}`: 1,
+	} {
+		undoc.ResetForTests()
+		n := 0
+		stop, ok := undoc.Capture(func(r *undoc.Report) {
+			n++
+			assert.Equal(t, undoc.NewField, r.Kind())
+		})
+		require.True(t, ok)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
+		c, err := New(WithAPIBaseURL(srv.URL), WithSendBaseURL(srv.URL))
+		require.NoError(t, err)
+		if strings.Contains(body, "extJarId") {
+			_, err = c.ByShortID(t.Context(), "2vVf3uGx9K")
+		} else {
+			_, err = c.ByLongID(t.Context(), "a")
+		}
+		require.NoError(t, err)
+		assert.Equal(t, want, n, body)
+		stop()
+		srv.Close()
+	}
+}

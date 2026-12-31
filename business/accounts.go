@@ -19,6 +19,7 @@ import (
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ext/v1/accounts", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -53,6 +54,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	}
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban)
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -94,6 +96,7 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban) + "/balances?" + q.Encode()
 
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

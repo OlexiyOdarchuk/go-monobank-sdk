@@ -277,6 +277,7 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 	const what = "the monoKEP request"
 	var out SignatureCreateResponse
 	seen, err := c.create(req, c.authMaker.New(""), what, &out)
+	defer seen.Done()
 	if err != nil {
 		return nil, err
 	}
@@ -311,6 +312,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		RawQuery: url.Values{"requestId": {requestID}}.Encode(),
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.RequestURI(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

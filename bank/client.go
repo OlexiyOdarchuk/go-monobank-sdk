@@ -71,6 +71,7 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 // Docs: https://api.monobank.ua/docs/#operation/getServerKey
 func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/sync", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -87,6 +88,8 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	case strings.TrimSpace(raw.ServerKeyID) == "":
 		return nil, seen.Missing("serverKeyId", err)
 	case err != nil:
+		seen.Drop()
+
 		return nil, seen.Named(err)
 	}
 

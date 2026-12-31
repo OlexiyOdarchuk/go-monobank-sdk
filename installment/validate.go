@@ -322,6 +322,7 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 		Client *ClientInfo `json:"client"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, "/api/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return nil, err
@@ -349,6 +350,7 @@ func (c *Client) ValidateClient(ctx context.Context, phone string) (bool, error)
 		Found *bool `json:"found"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, "/api/v2/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return false, err

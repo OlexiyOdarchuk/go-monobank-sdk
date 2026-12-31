@@ -64,9 +64,11 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 		"broken":     undoctest.Signed(broken, 200, at+`unparsed "payment.reverse" answered-200-to-OnUnparsed 200`),
 		// The amount may come as text, and the version is not read.
 		"text amount": undoctest.Signed(strings.Replace(broken, `"amount":1.00`, `"amount":"1.00"`, 1), 200, at+`unparsed "payment.reverse" answered-200-to-OnUnparsed 200`),
-		"version":     undoctest.Signed(`{"version":"2","payment":{}}`, 200),
-		"no status":   undoctest.Signed(whStatusBody("SECRET", ""), 200),
-		"known":       undoctest.Signed(whStatusBody("SECRET", "DONE"), 200),
+		"new field": undoctest.Signed(strings.Replace(whStatusBody("SECRET", "DONE"), `{"id"`, `{"SECRET":1.5,"id"`, 1), 200,
+			at+`new-field "payment.?" decoded-as-unknown 200`),
+		"version":   undoctest.Signed(`{"version":"2","payment":{}}`, 200),
+		"no status": undoctest.Signed(whStatusBody("SECRET", ""), 200),
+		"known":     undoctest.Signed(whStatusBody("SECRET", "DONE"), 200),
 	}, forgeries)
 	undoctest.Receiver(t, handler(assert.AnError), signed, map[string]undoctest.Delivery{
 		"it fails":     undoctest.Signed(broken, 500, at+`unparsed "payment.reverse" answered-500 500`),

@@ -901,7 +901,8 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
-	ctx = watched(ctx)
+	ctx, done := watched(ctx)
+	defer done()
 
 	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
 		return c.readJSON(ctx, resp.Body, path, out, limit)
@@ -996,8 +997,10 @@ func looksLikeLetter(body []byte) bool {
 // larger [MaxPDFResponseBytes] cap rather than the JSON cap.
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
 	var pdf []byte
+	ctx, done := watched(ctx)
+	defer done()
 	// An error is JSON.
-	err := c.post(watched(ctx), path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
+	err := c.post(ctx, path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
 		body, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
 		if err != nil {
 			return err

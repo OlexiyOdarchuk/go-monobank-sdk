@@ -132,6 +132,7 @@ func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 		out T
 	)
 	a.watch(req)
+	defer a.seen.Done()
 	sendErr := c.do(req, &a, http.StatusOK)
 	if !a.received {
 		return nil, sendErr
@@ -165,6 +166,7 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		out T
 	)
 	a.watch(req)
+	defer a.seen.Done()
 	*req = *req.WithContext(answerheader.Capture(req.Context(), &a.header))
 	sendErr := c.do(req, &a, http.StatusCreated)
 	var refused *monobank.APIError

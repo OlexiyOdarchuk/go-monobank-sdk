@@ -79,13 +79,15 @@ func (*letterAmount) ReadsAs() reflect.Type { return reflect.TypeFor[Money]() }
 // ReadsAs says which type a report gives.
 func (*letterCount) ReadsAs() reflect.Type { return reflect.TypeFor[int]() }
 
-// watched is ctx of a call that keeps its answer for the reports.
-func watched(ctx context.Context) context.Context {
-	if undocopt.From(ctx) == nil {
-		ctx, _ = undocopt.Watch(ctx)
+// watched is ctx of a call that keeps its answer for the reports. done is for
+// the end of the call; it does nothing when the method that called has its own.
+func watched(ctx context.Context) (_ context.Context, done func()) {
+	if undocopt.From(ctx) != nil {
+		return ctx, func() {}
 	}
+	ctx, seen := undocopt.Watch(ctx)
 
-	return ctx
+	return ctx, seen.Done
 }
 
 // answered gives seen the answer resp to the request with body.

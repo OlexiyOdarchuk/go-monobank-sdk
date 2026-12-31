@@ -798,6 +798,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// Once for a call, after its last attempt and every hook of it.
 	if p.report != nil {
 		p.report()
+		if watched == nil {
+			p.seen.Done()
+		}
 	}
 
 	return p.withOutcome(err, r)

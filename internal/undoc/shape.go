@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // maxScan bounds the part of a body the shape writer reads. A longer
@@ -87,7 +88,7 @@ func (r *shapeReader) value(n *node, s *shape, depth int) error {
 			r.cut = true
 			s.types |= delimType(v)
 
-			return r.skip()
+			return skipRest(r.dec)
 		}
 		if v == '{' {
 			s.types |= Object
@@ -110,18 +111,8 @@ func (r *shapeReader) value(n *node, s *shape, depth int) error {
 		_, err := r.dec.Token()
 
 		return err
-	case string:
-		s.types |= String
-	case json.Number:
-		if bytes.ContainsAny([]byte(v), ".eE") {
-			s.types |= Number
-		} else {
-			s.types |= Integer
-		}
-	case bool:
-		s.types |= Bool
 	default:
-		s.types |= Null
+		s.types |= tokenType(tok)
 	}
 
 	return nil
@@ -158,11 +149,11 @@ func (r *shapeReader) object(n *node, s *shape, depth int) error {
 	return err
 }
 
-// skip reads past the rest of an object or array whose opening delimiter
+// skipRest reads past the rest of an object or array whose opening delimiter
 // was read.
-func (r *shapeReader) skip() error {
+func skipRest(dec *json.Decoder) error {
 	for open := 1; open > 0; {
-		tok, err := r.dec.Token()
+		tok, err := dec.Token()
 		if err != nil {
 			return err
 		}
@@ -176,6 +167,27 @@ func (r *shapeReader) skip() error {
 	}
 
 	return nil
+}
+
+// tokenType is the type of the value that tok is or opens, read with
+// UseNumber.
+func tokenType(tok json.Token) JSONType {
+	switch v := tok.(type) {
+	case json.Delim:
+		return delimType(v)
+	case string:
+		return String
+	case json.Number:
+		if strings.ContainsAny(string(v), ".eE") {
+			return Number
+		}
+
+		return Integer
+	case bool:
+		return Bool
+	default:
+		return Null
+	}
 }
 
 func delimType(d json.Delim) JSONType {

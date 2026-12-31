@@ -105,6 +105,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		Message lenient.Text `json:"message"` // says why there is no order_id
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
 		return nil, mayBeDone(err)
 	}
@@ -143,6 +144,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	}
 	var out OrderStateInfo
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
@@ -278,6 +280,7 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 	}
 	var out ReturnResponse
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	err := c.doJSON(noretry.With(ctx), "/api/order/return", &body, &out, http.StatusOK)
 	if err == nil && isBlank(out.Status) {
 		err = incomplete(seen, "status", "no status")
@@ -310,6 +313,7 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 	}
 	var out OrderShortInfo
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
@@ -370,6 +374,7 @@ func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallme
 		BankCanReturnMoneyToCard bool  `json:"bank_can_return_money_to_card"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSON(ctx, "/api/order/check/paid",
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err

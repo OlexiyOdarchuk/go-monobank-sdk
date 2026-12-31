@@ -39,6 +39,8 @@ type Answer struct {
 
 	model reflect.Type
 	body  []byte
+	// good says that the body decoded and that nothing is missing in it.
+	good bool
 }
 
 type key struct{}
@@ -88,6 +90,7 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 	if err != nil && lenient.ErrCode(body) != "" {
 		return
 	}
+	a.good = err == nil && len(body) > 0
 	a.look(func(pkg *Package) {
 		missing, isMissing := errors.AsType[interface {
 			error
@@ -126,6 +129,7 @@ func brokeOff(err error) bool {
 // came without the field at path, unless an errCode in it explains that, and
 // returns [Answer.Named] of err. path is spelled as [undoc.Answer.Missing] says.
 func (a *Answer) Missing(path string, err error) error {
+	a.good = false
 	if lenient.ErrCode(a.body) != "" {
 		return a.Named(err)
 	}
@@ -133,6 +137,21 @@ func (a *Answer) Missing(path string, err error) error {
 
 	return err
 }
+
+// Done looks for keys of the answer that the model does not have. Every call
+// that keeps an Answer defers it: only at its end is it known that the call
+// takes the answer. One that did not decode or lacks a field is not looked at.
+func (a *Answer) Done() {
+	if a == nil || !a.good {
+		return
+	}
+	a.good = false
+	a.look(func(pkg *Package) { a.answer(pkg, undoc.DecodedAsUnknown).NewFields(a.model, a.body) })
+}
+
+// Drop says that the call does not take the answer for a reason that is neither
+// an error of [Answer.Decoded] nor a missing field.
+func (a *Answer) Drop() { a.good = false }
 
 // Named is [errcode.In] for the answer given to [Answer.Decoded].
 func (a *Answer) Named(err error) error { return errcode.In(a.body, err) }

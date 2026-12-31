@@ -195,6 +195,7 @@ func report[T any](a answer, out *T, err error) error {
 		out = new(T)
 	}
 	a.seen.Decoded(out, a.body, err)
+	a.seen.Done()
 
 	return err
 }
