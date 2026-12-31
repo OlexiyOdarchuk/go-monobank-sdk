@@ -118,18 +118,22 @@ func isUUID(s string) bool {
 	return true
 }
 
-// checkResultCallback refuses an address that cannot get a callback. One with
-// http on any host is sent.
-func checkResultCallback(address string) error {
-	insecure := errors.New("http")
-	if err := webhookurl.Check(address, ErrInvalidResultCallback, insecure); err != nil && !errors.Is(err, insecure) {
-		return err
+var errInsecureResultCallback = fmt.Errorf(
+	"%w: it must be https for non-loopback hosts (WithInsecureResultCallback allows http)", ErrInvalidResultCallback)
+
+// checkResultCallback refuses an address that cannot get a callback, and one
+// with http on a host that is not loopback unless allowHTTP is set. That check
+// is the last one of webhookurl.Check, so allowHTTP hides no other fault.
+func checkResultCallback(address string, allowHTTP bool) error {
+	err := webhookurl.Check(address, ErrInvalidResultCallback, errInsecureResultCallback)
+	if allowHTTP && errors.Is(err, errInsecureResultCallback) {
+		return nil
 	}
 
-	return nil
+	return err
 }
 
-func checkQRCart(in *CreateQRCartRequest) error {
+func (c *Client) checkQRCart(in *CreateQRCartRequest) error {
 	switch {
 	case in == nil:
 		return ErrNilRequest
@@ -141,7 +145,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
 	}
-	if err := checkResultCallback(in.ResultCallback); err != nil {
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil {
 		return err
 	}
 
@@ -152,7 +156,7 @@ func checkQRCart(in *CreateQRCartRequest) error {
 // SDK's own rules for values that cannot be right, in the order of its
 // fields. The godoc of [Client.CreateOrder] promises that
 // order.
-func checkOrder(in *CreateOrderRequest) error {
+func (c *Client) checkOrder(in *CreateOrderRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -175,7 +179,7 @@ func checkOrder(in *CreateOrderRequest) error {
 	if err := checkProducts(in.Products); err != nil {
 		return err
 	}
-	if err := checkResultCallback(in.ResultCallback); err != nil { // an empty one is not sent
+	if err := checkResultCallback(in.ResultCallback, c.allowInsecureResultCallback); err != nil { // an empty one is not sent
 		return err
 	}
 	if err := checkAdditionalParams(in.AdditionalParams); err != nil {

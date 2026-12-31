@@ -992,8 +992,8 @@ cli := personal.New(token,
 (для `X-Callback URL`; колбек необовʼязковий — без нього підтвердження
 відстежується опитуванням `CheckAuth`, де очікування — це 401
 «X-Request-Id unauthorized», див. `corporate.IsAuthPending` і
-`corporate.AuthReasonOf`). Кожен з пакетів має власну
-`WithInsecureBaseURL` / `AllowInsecureCallback` для opt-out.
+`corporate.AuthReasonOf`) і для `ResultCallback` в `installment`. Кожен з пакетів має власну
+`WithInsecureBaseURL` / `AllowInsecureCallback` / `WithInsecureResultCallback` для opt-out.
 
 ### Маскування токенів і персональних даних
 

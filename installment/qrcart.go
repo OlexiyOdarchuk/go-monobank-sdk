@@ -69,8 +69,9 @@ type QRCartIdentifierResponse struct {
 //     hexadecimal digits with hyphens, in either case, or is the nil
 //     UUID: [ErrInvalidStoreOrderID];
 //   - a ResultCallback that is empty or only whitespace:
-//     [ErrEmptyResultCallback]. One that is not an absolute URL with a host
-//     and without spaces: [ErrInvalidResultCallback];
+//     [ErrEmptyResultCallback]. One that is not an absolute https URL with a
+//     host and without spaces (http only on localhost or a loopback IP, see
+//     [WithInsecureResultCallback]): [ErrInvalidResultCallback];
 //   - no Products: [ErrEmptyProducts];
 //   - a product whose Name is empty, only whitespace or longer than 500
 //     characters: [ErrInvalidProductName];
@@ -84,7 +85,7 @@ type QRCartIdentifierResponse struct {
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
-	if err := checkQRCart(in); err != nil {
+	if err := c.checkQRCart(in); err != nil {
 		return nil, err
 	}
 	var out createdCart
@@ -112,7 +113,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 // callbacks, and this method throws it away. It refuses the same
 // requests before sending.
 func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) error {
-	if err := checkQRCart(in); err != nil {
+	if err := c.checkQRCart(in); err != nil {
 		return err
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still

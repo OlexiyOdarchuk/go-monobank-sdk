@@ -1017,8 +1017,8 @@ The same guard lives in `installment.New`, `jar.New`, and
 `corporate.Client.Auth` (for the `X-Callback URL`; the callback is
 optional — without it, poll `CheckAuth`, where pending is a 401
 "X-Request-Id unauthorized", see `corporate.IsAuthPending` and
-`corporate.AuthReasonOf`). Each package has
-its own `WithInsecureBaseURL` / `AllowInsecureCallback` for opt-out.
+`corporate.AuthReasonOf`), and for `ResultCallback` in `installment`. Each package has
+its own `WithInsecureBaseURL` / `AllowInsecureCallback` / `WithInsecureResultCallback` for opt-out.
 
 ### Masking tokens and personal data
 

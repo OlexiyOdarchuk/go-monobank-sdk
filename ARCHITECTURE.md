@@ -149,8 +149,8 @@ look like a result. A string of whitespace only counts as missing. The details o
 known field at all, because an order not made through the API may lack `store_order_id`.
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
 bank may have done the work and that the order has to be read before a repeat. A 200 of
-`ReturnOrder` with a status other than `OK` and an answer of `ConfirmOrder` or `RejectOrder` about
-another order are that error too.
+`ReturnOrder` with a status other than `OK` and an answer of `OrderState`, `ConfirmOrder` or
+`RejectOrder` about another order are that error too.
 
 A list whose rows stand alone keeps the readable ones: `openbanking.Accounts` and `Balances`
 (`ErrUnreadableRow`), the operations of `installment.DailyReport` and the returns of `OrderData`
@@ -646,7 +646,8 @@ one.
   YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`store_name`, `iban_account`) are left to the bank. A `result_callback` has the form that
-  `internal/webhookurl` asks of a webhook address (`ErrInvalidResultCallback`), but http is sent. The checks
+  `internal/webhookurl` asks of a webhook address (`ErrInvalidResultCallback`);
+  `WithInsecureResultCallback` lets http through and lifts no other rule. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and

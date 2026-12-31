@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -77,9 +78,17 @@ func TestConfirmReject_anotherOrder(t *testing.T) {
 			_, err = call(c, t.Context(), same)
 			require.NoError(t, err, same)
 		}
-		_, err = c.OrderState(t.Context(), "ab-mine") // it changes nothing
-		require.NoError(t, err)
 	}
+}
+
+func TestOrderState_anotherOrder(t *testing.T) {
+	c := answering(t, http.StatusOK, `{"order_id":"AB-other","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
+	got, err := c.OrderState(t.Context(), "ab-mine")
+	require.EqualError(t, err, "installment: incomplete response: the answer has another order_id")
+	require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+	assert.Nil(t, got)
+	_, err = c.OrderState(t.Context(), "ab-OTHER")
+	require.NoError(t, err)
 }
 
 func TestOrderState_oddFields(t *testing.T) {
@@ -242,7 +251,7 @@ func TestResultCallback_isAnAddress(t *testing.T) {
 	assertRefused(t, installment.ErrInvalidResultCallback, order(" "))
 	assertRefused(t, installment.ErrEmptyResultCallback, cart(" "))
 	for _, good := range []string{
-		"https://shop.example.com/callback", "http://shop.example.com/callback", "http://127.0.0.1:8080/cb?key=1",
+		"https://shop.example.com/callback", "http://127.0.0.1:8080/cb?key=1", "http://localhost/cb", "http://[::1]:8080/cb",
 	} {
 		for _, call := range []func(*installment.Client) error{order(good), cart(good)} {
 			sent, _ := send(t, call)
@@ -253,6 +262,62 @@ func TestResultCallback_isAnAddress(t *testing.T) {
 	sent, _ := send(t, order(""))
 	require.Len(t, sent, 1)
 	assert.NotContains(t, string(sent[0]), "result_callback")
+}
+
+// http is refused, but for a loopback host, unless the option allows it. The
+// option lifts nothing else.
+func TestResultCallback_http(t *testing.T) {
+	calls := func(address string) map[string]func(*installment.Client) error {
+		order, cart := minimumsOrder(), validCart()
+		order.ResultCallback, cart.ResultCallback = address, address
+
+		return map[string]func(*installment.Client) error{
+			"CreateOrder":              func(c *installment.Client) error { return errOf(c.CreateOrder(t.Context(), order)) },
+			"CreateQRCartWithResponse": func(c *installment.Client) error { return errOf(c.CreateQRCartWithResponse(t.Context(), cart)) },
+			"CreateQRCart":             func(c *installment.Client) error { return c.CreateQRCart(t.Context(), cart) },
+		}
+	}
+	const plain = "http://shop.example.com/SECRET"
+	for _, tc := range []struct {
+		address string
+		opts    []installment.Option
+		sent    bool
+	}{
+		{plain, nil, false},
+		{"HTTP://10.0.0.5/SECRET", nil, false},
+		{"http://localhost.example.com/SECRET", nil, false},
+		{plain, []installment.Option{installment.WithInsecureBaseURL(true)}, false},
+		{plain, []installment.Option{installment.WithInsecureResultCallback(false)}, false},
+		{plain, []installment.Option{installment.WithInsecureResultCallback(true), installment.WithInsecureResultCallback(false)}, false},
+		{plain, []installment.Option{installment.WithInsecureResultCallback(true)}, true},
+		{"ftp://shop.example.com/SECRET", []installment.Option{installment.WithInsecureResultCallback(true)}, false},
+		{"http://user@shop.example.com/SECRET", []installment.Option{installment.WithInsecureResultCallback(true)}, false},
+		{"http:///SECRET", []installment.Option{installment.WithInsecureResultCallback(true)}, false},
+		{"http://shop.example.com:0/SECRET", []installment.Option{installment.WithInsecureResultCallback(true)}, false},
+	} {
+		for name, call := range calls(tc.address) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"order_id":"made-1","id":"made-1"}`))
+			}))
+			c, err := installment.New("s", "k", append([]installment.Option{installment.WithBaseURL(srv.URL)}, tc.opts...)...)
+			require.NoError(t, err)
+			err = call(c)
+			srv.Close()
+			if tc.sent {
+				require.NoError(t, err, "%s %s", name, tc.address)
+				assert.EqualValues(t, 1, requests.Load())
+
+				continue
+			}
+			require.ErrorIs(t, err, installment.ErrInvalidResultCallback, "%s %s", name, tc.address)
+			assert.Zero(t, requests.Load(), "%s %s", name, tc.address)
+			assert.NotContains(t, err.Error(), "SECRET")
+			assert.NotContains(t, err.Error(), "example.com")
+		}
+	}
 }
 
 // The id stands before the place where the answer broke off.
