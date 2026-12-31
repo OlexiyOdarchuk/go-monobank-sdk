@@ -98,6 +98,11 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 	assert.Equal(t, undoc.OptHTTPClient, h.delivered(cbRequest(context.Background(), "", ""), nil).Via.Options)
 }
 
-func TestCallbackModels_Described(t *testing.T) {
-	assert.Empty(t, callbackModels().Undescribed(reflect.TypeFor[OrderStateInfo]()))
+func TestUndocumented_Models(t *testing.T) {
+	undoctest.Models(t, reflect.TypeFor[Client]().PkgPath(), undocumented(),
+		reflect.TypeFor[OrderStateInfo](), reflect.TypeFor[OrderShortInfo](), reflect.TypeFor[CreateOrderResponse](),
+		reflect.TypeFor[ReturnResponse](), reflect.TypeFor[CheckInstallmentsResponse](), reflect.TypeFor[QRCartIdentifierResponse](),
+		reflect.TypeFor[ValidateClientResponse](), reflect.TypeFor[ValidateClientSimpleResponse](),
+		asReport(new(DailyReportResponse)).typ(), asLetter(new(OrderData)).typ(),
+	)
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // QRCartIdentifierResponse is the 201 body of POST /api/v1/qr/cart.
@@ -84,12 +84,12 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
-	ctx = errcode.Watch(ctx)
+	ctx, seen := undocopt.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.ID) {
-		return nil, mayBeDone(incomplete(ctx, "no id"))
+		return nil, mayBeDone(incomplete(seen, "id", "no id"))
 	}
 
 	return &out, nil

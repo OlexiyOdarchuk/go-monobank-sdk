@@ -19,7 +19,9 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
@@ -37,6 +39,14 @@ func answerAll(t *testing.T, body string) {
 			Header: http.Header{"Content-Type": {"application/json"}, "X-Secret": {"SECRET"}},
 		}, nil
 	})
+}
+
+// quietDefault drops what a client without a logger logs.
+func quietDefault(t *testing.T) {
+	t.Helper()
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { slog.SetDefault(was) })
 }
 
 // partsOf is the one report that call makes.
@@ -63,9 +73,7 @@ func partsOf(t *testing.T, call func(t *testing.T)) (parts struct {
 // makes. The other transport here counts as the application's.
 func TestClientParts_Options(t *testing.T) {
 	quiet := monobank.WithLogger(slog.New(slog.DiscardHandler))
-	was := slog.Default()
-	slog.SetDefault(slog.New(slog.DiscardHandler))
-	t.Cleanup(func() { slog.SetDefault(was) })
+	quietDefault(t)
 	answerAll(t, `"text"`)
 
 	clients := map[string]func(t *testing.T, o ...monobank.Option) error{
@@ -128,8 +136,48 @@ func TestClientParts_Options(t *testing.T) {
 	}
 }
 
+// The clients with options of their own say them the same way.
+func TestClientParts_OwnOptions(t *testing.T) {
+	quietDefault(t)
+	answerAll(t, `"text"`)
+	inst := func(o ...installment.Option) []string {
+		return partsOf(t, func(t *testing.T) {
+			c, err := installment.New("SECRET", "SECRET", o...)
+			require.NoError(t, err)
+			_, err = c.OrderState(t.Context(), callID)
+			require.Error(t, err)
+		}).Options
+	}
+	jars := func(o ...jar.Option) []string {
+		return partsOf(t, func(t *testing.T) {
+			c, err := jar.New(o...)
+			require.NoError(t, err)
+			_, err = c.ByLongID(t.Context(), callID)
+			require.Error(t, err)
+		}).Options
+	}
+	const other = "https://example.test"
+	for _, tt := range []struct{ got, want []string }{
+		{inst(), []string{"http-client"}},
+		{inst(installment.WithBaseURL(other)), []string{"base-url", "http-client"}},
+		{inst(installment.WithBaseURL(installment.BaseURLProduction)), []string{"base-url", "http-client"}},
+		{inst(installment.WithInsecureBaseURL(true)), []string{"http-client", "insecure-base-url"}},
+		{inst(installment.WithRetry(2, time.Second, time.Minute)), []string{"http-client", "retry"}},
+		{inst(installment.WithUserAgentPrefix("SECRET")), []string{"http-client", "user-agent"}},
+		{jars(), []string{"http-client"}},
+		{jars(jar.WithAPIBaseURL(other)), []string{"base-url", "http-client"}},
+		{jars(jar.WithSendBaseURL("https://send.monobank.ua")), []string{"base-url", "http-client"}},
+		{jars(jar.WithInsecureBaseURL(true)), []string{"http-client", "insecure-base-url"}},
+		{jars(jar.WithRetry(2, time.Second, time.Minute)), []string{"http-client", "retry"}},
+		{jars(jar.WithUserAgentPrefix("SECRET")), []string{"http-client", "user-agent"}},
+	} {
+		assert.Equal(t, tt.want, tt.got)
+	}
+}
+
 // All that a report says of a request and its answer.
 func TestClientParts_RequestAndResponse(t *testing.T) {
+	quietDefault(t)
 	quiet := monobank.WithLogger(slog.New(slog.DiscardHandler))
 	for name, tt := range map[string]struct {
 		body                     string
@@ -166,6 +214,55 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 			where:    "POST /api/merchant/invoice/create",
 			request:  `{"client":"acquiring","query":[],"body":{"amount":"integer"},"attempt":1}`,
 			response: `{"invoiceId":"integer","pageUrl":"string"}`,
+		},
+		"POST of installment": {
+			body: `{"order_id":"SECRET","state":5,"message":"SECRET"}`,
+			call: func(t *testing.T) error {
+				c, err := installment.New("SECRET", "SECRET")
+				require.NoError(t, err)
+				_, err = c.OrderState(t.Context(), callID)
+				return err
+			},
+			where:    "POST /api/order/state",
+			request:  `{"client":"installment","query":[],"body":{"order_id":"string"},"attempt":1}`,
+			response: `{"order_id":"string","state":"integer","message":"string"}`,
+		},
+		// The percent comes as a text too, so the sum is what differs.
+		"a daily report": {
+			body: `{"orders":[{"order_id":"SECRET","commission_percent":"1.5","total_sum":true}]}`,
+			call: func(t *testing.T) error {
+				c, err := installment.New("SECRET", "SECRET")
+				require.NoError(t, err)
+				_, err = c.DailyReport(t.Context(), "2026-01-02")
+				return err
+			},
+			where:    "POST /api/store/report",
+			request:  `{"client":"installment","query":[],"body":{"date":"string"},"attempt":1}`,
+			response: `{"orders":[{"order_id":"string","commission_percent":"string","total_sum":"boolean"}]}`,
+		},
+		"GET of jar": {
+			body: `{"jarId":"SECRET","title":5,"amount":"x","SECRET":1}`,
+			call: func(t *testing.T) error {
+				c, err := jar.New()
+				require.NoError(t, err)
+				_, err = c.ByLongID(t.Context(), "SECRET/1")
+				return err
+			},
+			where:    "GET /bank/jar/{longJarId}",
+			request:  `{"client":"jar","query":[],"body":null,"attempt":1}`,
+			response: `{"jarId":"string","amount":"string","title":"integer","?":"integer"}`,
+		},
+		"POST of jar": {
+			body: `{"extJarId":5,"currency":"zz","jarAmount":1}`,
+			call: func(t *testing.T) error {
+				c, err := jar.New()
+				require.NoError(t, err)
+				_, err = c.ByShortID(t.Context(), "2vVf3uGx9K")
+				return err
+			},
+			where:    "POST /api/handler",
+			request:  `{"client":"jar","query":[],"body":{"c":"string","clientId":"string","Pc":"string"},"attempt":1}`,
+			response: `{"extJarId":"integer","jarAmount":"integer","currency":"string"}`,
 		},
 		"POST of corporate": {
 			body: `{"status":5}`,

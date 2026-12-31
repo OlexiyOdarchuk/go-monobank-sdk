@@ -31,6 +31,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -794,17 +795,22 @@ func (c *Client) post(ctx context.Context, path, accept string, in any, wantStat
 	}
 
 	var call notsent.Call
+	n := 0
 
-	return call.End(policy.Run(ctx, func() error { return c.attempt(ctx, &call, path, accept, body, wantStatus, read) }))
+	return call.End(policy.Run(ctx, func() error {
+		n++
+
+		return c.attempt(ctx, &call, path, accept, body, n, wantStatus, read)
+	}))
 }
 
 // attempt is one request of post. A failure that may pass by itself is a
 // [*retry.Transient].
 func (c *Client) attempt(
-	ctx context.Context, call *notsent.Call, path, accept string, body []byte, wantStatus []int,
+	ctx context.Context, call *notsent.Call, path, accept string, body []byte, n int, wantStatus []int,
 	read func(*http.Response) error,
 ) error {
-	req, err := http.NewRequestWithContext(errcode.Without(ctx), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(undocopt.With(errcode.Without(ctx), nil), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
@@ -826,6 +832,8 @@ func (c *Client) attempt(
 		return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
 	}
 	defer resp.Body.Close()
+	seen := undocopt.From(ctx)
+	c.answered(seen, resp, path, body, n)
 	if slices.Contains(wantStatus, resp.StatusCode) {
 		err := read(resp)
 		if cut, ok := err.(*retry.Transient); ok && ctx.Err() != nil { //nolint:errorlint // made by readBody
@@ -841,6 +849,9 @@ func (c *Client) attempt(
 	switch {
 	case readErr == nil || success:
 		err = decodeAPIError(resp, path, respBody)
+		if readErr == nil && seen != nil {
+			seen.Refused(respBody, false) // none of the statuses that are repeated is reported
+		}
 	default:
 		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 		if unclear(resp.StatusCode) {
@@ -890,6 +901,8 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
+	ctx = watched(ctx)
+
 	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
 		return c.readJSON(ctx, resp.Body, path, out, limit)
 	})
@@ -909,26 +922,31 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 
 		return nil
 	}
-	answer := errcode.From(ctx)
-	if code := answer.Refusal(body); code != "" {
+	if code := errcode.From(ctx).Refusal(body); code != "" {
 		return errCodeError(code)
 	}
-	answer.Keep(body)
-	// null would decode without an error and leave out empty.
-	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
-		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	v := bytes.TrimSpace(body)
+	if len(v) == 0 {
+		return errEmptyBody
 	}
-	if err := decodeJSON(body, out); err != nil {
-		return errcode.In(body, fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err))
+	if string(v) == "null" {
+		err = errEmptyBody
+	} else if err = decodeJSON(body, out); err != nil {
+		err = errcode.In(body, fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err))
+	}
+	if seen := undocopt.From(ctx); seen != nil {
+		seen.Decoded(modelOf(out, err), body, err)
 	}
 
-	return nil
+	return err
 }
+
+var errEmptyBody = fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 
 // incomplete is the error of the answer to the call with ctx, which has what
 // is missing: "no order_id".
-func incomplete(ctx context.Context, missing string) error {
-	return errcode.Named(ctx, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
+func incomplete(seen *undocopt.Answer, path, missing string) error {
+	return seen.Missing(path, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
 }
 
 func errCodeError(code string) error {
@@ -979,7 +997,7 @@ func looksLikeLetter(body []byte) bool {
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
 	var pdf []byte
 	// An error is JSON.
-	err := c.post(ctx, path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
+	err := c.post(watched(ctx), path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
 		body, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
 		if err != nil {
 			return err

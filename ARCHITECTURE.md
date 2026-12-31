@@ -1407,8 +1407,9 @@ say where they are, or whose report was about another field, are built at most o
 
 What an API's package knows of its answers (the registry of its models and how its errors
 look) is an `undocopt.Package`, which `undocopt.Install` gives to its root client: `bank`,
-`personal`, `corporate`, `business`, `acquiring` and `openbanking` do so, and `installment` and
-`jar`, with clients of their own, have none. The root client
+`personal`, `corporate`, `business`, `acquiring` and `openbanking` do so. `installment` and `jar`,
+with clients of their own, fill the `undocopt.Answer` themselves; neither has hooks or a logger, so
+the warn goes to `Config.Logger`. `jar` has no published spec: only a 200 it cannot use counts. The root client
 looks at the last attempt of a call, after the retries and the hooks: `Refused` at an error answer,
 `Decoded` at a body it decoded itself. A package that decodes an answer, or needs a field that did
 not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls `Decoded` or
