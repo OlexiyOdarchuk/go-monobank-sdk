@@ -51,7 +51,6 @@ type Monobank struct {
 	acquiringWebhookSecret *string
 	installmentCallback    *installment.CallbackHandler
 	businessWebhook        *business.WebhookHandler
-	businessWebhookPath    string
 }
 
 // heldSecret returns the path secret, or "" when none is held.
@@ -95,9 +94,7 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //     secret, or the path secret without OnEvent, or the acquiring route
 //     without an acquiring token, or the installment route without the
 //     installment client;
-//   - Config.BusinessWebhook is set in part, or Config.BusinessWebhookPath
-//     is not a plain path, is that of another route of the package, or is
-//     set without Config.BusinessWebhook.OnEvent.
+//   - Config.BusinessWebhook is set in part.
 //
 // With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
 // application starts and logs a warning. So it does with

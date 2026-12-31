@@ -126,8 +126,7 @@ func (Payments) Register(app *laravel.Registrar) error {
 
 - The login and both secrets are the same texts as `Login`, `TokenSecret` and
   `SigningSecret` of `business.Client.SaveWebhook`. `urls.Route(ctx,
-  laravelmonobank.BusinessWebhookRoute)` gives `HookURL`,
-  `laravelmonobank.From(ctx).BusinessWebhookPath()` the path alone, and `TokenURL` is the
+  laravelmonobank.BusinessWebhookRoute)` gives `HookURL`, and `TokenURL` is the
   address of your token route. The bank asks for a token while `SaveWebhook` runs, so start
   the application with both routes first.
 - The token route has to be bare (`app.Bare`), as in the example: in the `web` group CSRF
@@ -138,8 +137,6 @@ func (Payments) Register(app *laravel.Registrar) error {
 - An error of `Tokens` or of the deduper answers the bank 503, one of `OnEvent` or
   `OnUnparsed` 500. Only `OnError` gets the cause; the package does not log it. It has the
   text of your store's error, so check that it holds no token before you log it.
-- `cfg.BusinessWebhookPath` sets another path, for example `/payments/incoming`: segments of
-  ASCII letters, digits, `-` and `_`.
 
 The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
 give its address as an order's `result_callback`

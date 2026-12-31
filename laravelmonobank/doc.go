@@ -71,11 +71,10 @@
 // with urls.Route and the secret.
 //
 // Setting BusinessWebhook.OnEvent mounts POST /webhooks/monobank/business,
-// or Config.BusinessWebhookPath, handled by business.WebhookHandler. It has
-// no path secret: the handler checks the access token the application issued
-// and the signature. [BusinessWebhookRoute] builds the address for
-// business.Client.SaveWebhook with urls.Route, and
-// [Monobank.BusinessWebhookPath] returns the path. The application serves
+// handled by business.WebhookHandler. It has no path secret: the handler
+// checks the access token the application issued and the signature.
+// [BusinessWebhookRoute] builds the address for business.Client.SaveWebhook
+// with urls.Route. The application serves
 // the token endpoint itself, as a bare route, for example with
 // business.NewTokenHandler, and gives its Tokens method to
 // BusinessWebhook.Tokens; the README has the whole setup. An error of the

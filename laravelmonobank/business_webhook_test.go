@@ -138,31 +138,14 @@ func TestTheBusinessRouteHasNoGet(t *testing.T) {
 	businessApp(t, &r).Do(fromTheBank(http.MethodGet, businessPath, "", nil)).AssertStatus(http.StatusMethodNotAllowed)
 }
 
-// The path helper, the route's name and the route agree, for the default
-// path and for the application's own.
-func TestTheBusinessWebhookPathIsWhatTheRouteServes(t *testing.T) {
-	for own, want := range map[string]string{
-		"":                   businessPath,
-		"/payments/incoming": "/payments/incoming",
-		"/Pay_1/in-2":        "/Pay_1/in-2",
-	} {
-		t.Run(want, func(t *testing.T) {
-			var r runs
-			client := businessApp(t, &r, func(cfg *laravelmonobank.Config) { cfg.BusinessWebhookPath = own })
-			ctx := client.Context()
-
-			if got, err := laravelmonobank.From(ctx).BusinessWebhookPath(); err != nil || got != want {
-				t.Errorf("BusinessWebhookPath: got %q, %v, want %q", got, err, want)
-			}
-			if got, err := urls.Route(ctx, laravelmonobank.BusinessWebhookRoute); err != nil || !strings.HasSuffix(got, want) {
-				t.Errorf("urls.Route: got %q, %v, want one ending with %s", got, err, want)
-			}
-			client.Do(businessDelivery(t, want, businessSigningSecret, businessAccessToken)).AssertStatus(http.StatusOK)
-			if own != "" {
-				client.Do(businessDelivery(t, businessPath, businessSigningSecret, businessAccessToken)).
-					AssertStatus(http.StatusNotFound)
-			}
-		})
+func TestTheBusinessRouteNameBuildsItsAddress(t *testing.T) {
+	var r runs
+	got, err := urls.Route(businessApp(t, &r).Context(), laravelmonobank.BusinessWebhookRoute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(got, businessPath) {
+		t.Errorf("address %q, want one ending with %s", got, businessPath)
 	}
 }
 
@@ -200,13 +183,6 @@ func TestTheBusinessClientAloneMountsNoRoute(t *testing.T) {
 	client := newApp(t, map[string]string{"MONOBANK_BUSINESS_TOKEN": "business-token"})
 
 	client.Do(businessDelivery(t, businessPath, businessSigningSecret, businessAccessToken)).AssertStatus(http.StatusNotFound)
-	path, err := laravelmonobank.From(client.Context()).BusinessWebhookPath()
-	if !errors.Is(err, laravelmonobank.ErrNotConfigured) || path != "" {
-		t.Errorf("BusinessWebhookPath: got %q, %v, want ErrNotConfigured", path, err)
-	}
-	if err != nil {
-		assertContains(t, err.Error(), "Config.BusinessWebhook.OnEvent")
-	}
 }
 
 // Without its route the bank's event gets a 404, which is final, so options
@@ -239,28 +215,6 @@ func TestIncompleteBusinessWebhookOptionsStopTheStart(t *testing.T) {
 				"business webhook")
 		})
 	}
-}
-
-func TestAWrongBusinessWebhookPathStopsTheStart(t *testing.T) {
-	const rule = "Config.BusinessWebhookPath must"
-	const taken = "Config.BusinessWebhookPath is the address of another webhook route"
-	for path, want := range map[string]string{
-		"relative": rule, "/": rule, "/x/": rule, "/x//y": rule, "/x/{id}": rule, "/x/../y": rule,
-		"/x y": rule, "/шлях": rule, "/x?y=1": rule, "/x\n": rule, "https://example.com/x": rule,
-		installmentPath: taken, personalPath: taken, acquiringPath: taken,
-	} {
-		got := startError(t, nil, func(cfg *laravelmonobank.Config) {
-			cfg.BusinessWebhook = businessOptions(t, &runs{})
-			cfg.BusinessWebhookPath = path
-		})
-		assertContains(t, got, want)
-		if len(path) > 1 { // the value could be a secret put here by mistake
-			assertNotContains(t, got, path)
-		}
-	}
-
-	assertContains(t, startError(t, nil, func(cfg *laravelmonobank.Config) { cfg.BusinessWebhookPath = "/payments" }),
-		"Config.BusinessWebhookPath is set, but")
 }
 
 func TestARouteOfTheApplicationAtTheBusinessPathStopsTheStart(t *testing.T) {

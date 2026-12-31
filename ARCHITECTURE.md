@@ -864,7 +864,7 @@ and `Release` are as described below for `webhook`: when the bank hangs up after
 function still finishes and is recorded.
 
 `laravelmonobank` mounts this receiver as a bare POST route when its `OnEvent` is set. The
-path is public and can be configured, as the handler checks the token and the signature
+path is public, as the handler checks the token and the signature
 itself. The application serves the token endpoint and supplies `Tokens`; an error of its
 functions goes only to `OnError`, never to Laravel's log.
 

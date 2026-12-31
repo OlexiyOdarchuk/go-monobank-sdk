@@ -166,9 +166,8 @@ func (Payments) Register(app *laravel.Registrar) error {
 
 - Логін і обидва секрети — ті самі тексти, що в `Login`, `TokenSecret` і `SigningSecret`
   виклику `business.Client.SaveWebhook`. `HookURL` дає `urls.Route(ctx,
-  laravelmonobank.BusinessWebhookRoute)`, сам шлях —
-  `laravelmonobank.From(ctx).BusinessWebhookPath()`, а `TokenURL` — адреса вашого маршруту
-  токенів. Банк звертається по токен, поки триває `SaveWebhook`, тож спершу запустіть
+  laravelmonobank.BusinessWebhookRoute)`, а `TokenURL` — адреса вашого маршруту токенів.
+  Банк звертається по токен, поки триває `SaveWebhook`, тож спершу запустіть
   застосунок з обома маршрутами.
 - Маршрут токенів має бути «голим» (`app.Bare`), як у прикладі: у групі `web` CSRF відповів би
   банку 403.
@@ -178,8 +177,6 @@ func (Payments) Register(app *laravel.Registrar) error {
 - Помилка `Tokens` чи дедуплікатора дає банку 503, помилка `OnEvent` чи `OnUnparsed` — 500.
   Причину отримує лише `OnError`, пакет її в журнал не пише. Вона містить текст помилки
   вашого сховища, тож перед записом у журнал перевірте, що в ньому немає токенів.
-- Інший шлях задає `cfg.BusinessWebhookPath`, наприклад `/payments/incoming`: сегменти з
-  латинських літер, цифр, `-` і `_`.
 
 Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
 адресу маршруту передайте в `result_callback` замовлення (її дає

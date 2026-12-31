@@ -95,21 +95,6 @@ func (m *Monobank) AcquiringWebhookPath() (WebhookPath, error) {
 	return WebhookPath{prefix: acquiringWebhookPrefix, secret: &secret}, nil
 }
 
-// BusinessWebhookPath returns the path of the business route,
-// Config.BusinessWebhookPath or /webhooks/monobank/business. It has no
-// secret, so it is a plain string; the application adds the host and gives
-// the address to business.Client.SaveWebhook as HookURL. It returns an
-// error wrapping [ErrNotConfigured] when the route is not mounted:
-// Config.BusinessWebhook.OnEvent is nil.
-func (m *Monobank) BusinessWebhookPath() (string, error) {
-	if m.businessWebhook == nil {
-		return "", fmt.Errorf("%w: there is no business webhook path, because the route is not mounted: "+
-			"set Config.BusinessWebhook.OnEvent", ErrNotConfigured)
-	}
-
-	return m.businessWebhookPath, nil
-}
-
 // webhookNotMounted is the error of a path helper whose route is not
 // mounted. It names the variable and the field that mount the route, and
 // holds no value of either.

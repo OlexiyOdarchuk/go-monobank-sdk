@@ -129,12 +129,6 @@ type Config struct {
 	// a business.TokenHandler, whose Tokens method goes here.
 	BusinessWebhook business.WebhookHandlerOptions
 
-	// BusinessWebhookPath is the path of the business route; empty means
-	// /webhooks/monobank/business. It has to begin with "/" and consist of
-	// segments of ASCII letters, digits, "-" and "_". Logs and
-	// route:list show it as it is, so it is no place for a secret.
-	BusinessWebhookPath string
-
 	// InstallmentCallback configures the handler of Покупка частинами
 	// callbacks (installment.NewCallbackHandler). Setting OnEvent mounts
 	// the route, which has no path secret. When Client is nil, callbacks

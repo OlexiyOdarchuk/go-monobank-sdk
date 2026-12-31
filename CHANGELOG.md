@@ -502,9 +502,8 @@
   застосунок стартує й пише попередження.
 - **`laravelmonobank`: маршрут `POST /webhooks/monobank/business` (#297)** (ім'я
   `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
-  `Config.BusinessWebhook.OnEvent`. Інший шлях задає `Config.BusinessWebhookPath`, чинний
-  повертає `Monobank.BusinessWebhookPath()`. Адресу видачі токенів обслуговує застосунок,
-  приклад у README модуля.
+  `Config.BusinessWebhook.OnEvent`. Адресу видачі токенів обслуговує застосунок, приклад у
+  README модуля.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
