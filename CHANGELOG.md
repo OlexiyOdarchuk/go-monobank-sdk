@@ -505,6 +505,10 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`laravelmonobank`: маршрут `POST /webhooks/monobank/business` (#297)** (ім'я
+  `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
+  `Config.BusinessWebhook.OnEvent`. Адресу видачі токенів обслуговує застосунок, приклад у
+  README модуля.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
