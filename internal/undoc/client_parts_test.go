@@ -3,6 +3,7 @@ package undoc_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -53,6 +54,7 @@ func quietDefault(t *testing.T) {
 func partsOf(t *testing.T, call func(t *testing.T)) (parts struct {
 	Where    string
 	Options  []string
+	Expected struct{ Path string }
 	Request  json.RawMessage
 	Response json.RawMessage
 },
@@ -166,6 +168,7 @@ func TestClientParts_OwnOptions(t *testing.T) {
 		{inst(installment.WithUserAgentPrefix("SECRET")), []string{"http-client", "user-agent"}},
 		{jars(), []string{"http-client"}},
 		{jars(jar.WithAPIBaseURL(other)), []string{"base-url", "http-client"}},
+		{jars(jar.WithAPIBaseURL("https://api.monobank.ua")), []string{"base-url", "http-client"}},
 		{jars(jar.WithSendBaseURL("https://send.monobank.ua")), []string{"base-url", "http-client"}},
 		{jars(jar.WithInsecureBaseURL(true)), []string{"http-client", "insecure-base-url"}},
 		{jars(jar.WithRetry(2, time.Second, time.Minute)), []string{"http-client", "retry"}},
@@ -183,6 +186,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 		body                     string
 		call                     func(t *testing.T) error
 		where, request, response string
+		path                     string // of what differs
 	}{
 		// An id with a slash is one segment of the path.
 		"GET with a query": {
@@ -192,6 +196,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "GET /ext/v1/accounts/{iban}/balances",
+			path:     "[].balance",
 			request:  `{"client":"business","query":["dateFrom","dateTo"],"body":null,"attempt":1}`,
 			response: `[{"date":"string","balance":"boolean","?":"integer"}]`,
 		},
@@ -202,6 +207,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /personal/payment/status",
+			path:     "status",
 			request:  `{"client":"personal","query":[],"body":{"paymentId":"string"},"attempt":1}`,
 			response: `{"paymentId":"string","status":"integer"}`,
 		},
@@ -212,6 +218,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /api/merchant/invoice/create",
+			path:     "invoiceId",
 			request:  `{"client":"acquiring","query":[],"body":{"amount":"integer"},"attempt":1}`,
 			response: `{"invoiceId":"integer","pageUrl":"string"}`,
 		},
@@ -224,6 +231,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /api/order/state",
+			path:     "state",
 			request:  `{"client":"installment","query":[],"body":{"order_id":"string"},"attempt":1}`,
 			response: `{"order_id":"string","state":"integer","message":"string"}`,
 		},
@@ -237,6 +245,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /api/store/report",
+			path:     "orders[].total_sum",
 			request:  `{"client":"installment","query":[],"body":{"date":"string"},"attempt":1}`,
 			response: `{"orders":[{"order_id":"string","commission_percent":"string","total_sum":"boolean"}]}`,
 		},
@@ -249,6 +258,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "GET /bank/jar/{longJarId}",
+			path:     "amount",
 			request:  `{"client":"jar","query":[],"body":null,"attempt":1}`,
 			response: `{"jarId":"string","amount":"string","title":"integer","?":"integer"}`,
 		},
@@ -261,6 +271,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /api/handler",
+			path:     "extJarId",
 			request:  `{"client":"jar","query":[],"body":{"c":"string","clientId":"string","Pc":"string"},"attempt":1}`,
 			response: `{"extJarId":"integer","jarAmount":"integer","currency":"string"}`,
 		},
@@ -273,6 +284,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 				return err
 			},
 			where:    "POST /personal/auth/registration/status",
+			path:     "status",
 			request:  `{"client":"corporate","query":[],"body":{"pubkey":"string"},"attempt":1}`,
 			response: `{"status":"integer"}`,
 		},
@@ -281,6 +293,7 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 			answerAll(t, tt.body)
 			got := partsOf(t, func(t *testing.T) { require.Error(t, tt.call(t)) })
 			assert.Equal(t, tt.where, got.Where)
+			assert.Equal(t, tt.path, got.Expected.Path)
 			assert.Equal(t, tt.request, string(got.Request))
 			assert.Equal(t, `{"status":200,"contentType":"application/json","headers":["Content-Type"],"otherHeaders":1,`+
 				`"rateLimitHeaders":false,"retryAfter":false,"body":`+tt.response+`,"bodyCut":false}`, string(got.Response))
@@ -340,5 +353,79 @@ func TestReason_QuotesTheValue(t *testing.T) {
 	}
 	for _, value := range allowed {
 		assert.Contains(t, reasonOf(value), `, and accounts[].type was "`+value+`", which`)
+	}
+}
+
+// ownClients makes the clients with an HTTP layer of their own over answer, each
+// with a call that only reads.
+func ownClients(t *testing.T, answer doFunc) map[string]func(context.Context) error {
+	t.Helper()
+	h := &http.Client{Transport: answer}
+	inst, err := installment.New("SECRET", "SECRET", installment.WithHTTPClient(h), installment.WithRetry(2, 1, 1))
+	require.NoError(t, err)
+	jars, err := jar.New(jar.WithHTTPClient(h), jar.WithRetry(2, 1, 1))
+	require.NoError(t, err)
+
+	return map[string]func(context.Context) error{
+		"installment": func(ctx context.Context) error { return errOf(inst.OrderState(ctx, callID)) },
+		"jar":         func(ctx context.Context) error { return errOf(jars.ByLongID(ctx, callID)) },
+	}
+}
+
+// A call that is repeated gives one report, of its last attempt.
+func TestClientParts_OwnClientsLastAttempt(t *testing.T) {
+	quietDefault(t)
+	n := 0
+	for name, call := range ownClients(t, func(r *http.Request) (*http.Response, error) {
+		n++
+		status, body := http.StatusServiceUnavailable, `{"a":1}`
+		if n == 2 {
+			status, body = http.StatusOK, `"text"`
+		}
+
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	}) {
+		n = 0
+		got := partsOf(t, func(t *testing.T) { require.Error(t, call(t.Context())) })
+		assert.Contains(t, string(got.Request), `"attempt":2`, name)
+		assert.Contains(t, string(got.Response), `"status":200`, name)
+	}
+}
+
+// Of an answer with another status that breaks off nothing is said.
+func TestClientParts_OwnClientsCutError(t *testing.T) {
+	quietDefault(t)
+	for _, status := range []int{http.StatusTeapot, http.StatusAccepted} {
+		for name, call := range ownClients(t, func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: brokenBody{strings.NewReader(`{"a":1}`)}, Request: r}, nil
+		}) {
+			t.Run(fmt.Sprint(name, " ", status), func(t *testing.T) {
+				reports := capture(t)
+				require.Error(t, call(t.Context()))
+				assert.Empty(t, *reports)
+			})
+		}
+	}
+}
+
+// A call that the transport makes with the context of the request has an answer
+// of its own.
+func TestClientParts_OwnClientsFromTheTransport(t *testing.T) {
+	quietDefault(t)
+	other := monobank.New(monobank.WithHTTPClient(&http.Client{
+		Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, `[]` }),
+	}))
+	for name, call := range ownClients(t, func(r *http.Request) (*http.Response, error) {
+		body := readFunc{strings.NewReader(`"text"`), func() {
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "/bank/currency", http.NoBody)
+			assert.NoError(t, err)
+			var out any
+			assert.NoError(t, other.Do(req, &out, http.StatusOK))
+		}}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: r}, nil
+	}) {
+		got := partsOf(t, func(t *testing.T) { require.Error(t, call(t.Context())) })
+		assert.Contains(t, string(got.Request), `"client":"`+name+`"`)
 	}
 }

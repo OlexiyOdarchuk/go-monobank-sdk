@@ -325,9 +325,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				stop, ok := undoc.Capture(func(r *undoc.Report) { got.reports = append(got.reports, r) })
 				require.True(t, ok)
 				undoc.Configure(&undoc.Settings{Logger: slog.New(a)})
-				if !reporting {
-					undoc.StopForTests()
-				}
+				undoc.StopForTests(!reporting)
 				ctx, cancel := context.WithCancel(t.Context())
 				a.client, a.by, a.left, a.cancel, a.trace, a.warns, results = client, name, maxRequests, cancel, nil, nil, nil
 				var err error
@@ -827,6 +825,8 @@ func FuzzClientCall(f *testing.F) {
 	type client struct {
 		personal  *personal.Client
 		acquiring *acquiring.Client
+		inst      *installment.Client
+		jar       *jar.Client
 	}
 	calls := []func(context.Context, client) (any, error){
 		func(ctx context.Context, c client) (any, error) { return c.personal.ClientInfo(ctx) },
@@ -841,10 +841,14 @@ func FuzzClientCall(f *testing.F) {
 		func(ctx context.Context, c client) (any, error) {
 			return c.acquiring.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 1})
 		},
+		func(ctx context.Context, c client) (any, error) { return c.inst.OrderState(ctx, callID) },
+		func(ctx context.Context, c client) (any, error) { return c.inst.DailyReport(ctx, "2026-01-02") },
+		func(ctx context.Context, c client) (any, error) { return c.jar.ByLongID(ctx, callID) },
 	}
 	for i, body := range []string{
 		clientInfoJSON, paymentJSON, statementJSON,
 		answers["GET /api/merchant/statement"], invoiceJSON, answers["POST /api/merchant/invoice/create"],
+		orderJSON, answers["POST /api/store/report"], answers["GET /bank/jar/{longJarId}"],
 	} {
 		f.Add(uint8(i), uint16(http.StatusOK), enumValue.ReplaceAllString(body, "newKind"))
 		f.Add(uint8(i), uint16(http.StatusTeapot), body)
@@ -864,13 +868,17 @@ func FuzzClientCall(f *testing.F) {
 			if !reporting {
 				undocopt.Of = func(any) *func() *undocopt.Package { return new(func() *undocopt.Package) }
 			}
+			h := &http.Client{Transport: transportFunc(func(*http.Request) (int, string) { return int(status), body })}
 			o := []monobank.Option{
-				monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(slog.DiscardHandler)),
-				monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
-					return int(status), body
-				})}),
+				monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(slog.DiscardHandler)), monobank.WithHTTPClient(h),
 			}
-			c := client{personal.New("t", o...), acquiring.New("t", o...)}
+			undoc.Configure(&undoc.Settings{Logger: slog.New(slog.DiscardHandler)})
+			undoc.StopForTests(!reporting) // the clients with an HTTP layer of their own do not ask undocopt.Of
+			inst, err := installment.New("t", "t", installment.WithHTTPClient(h), installment.WithRetry(1, 0, 0))
+			require.NoError(t, err)
+			jars, err := jar.New(jar.WithHTTPClient(h), jar.WithRetry(1, 0, 0))
+			require.NoError(t, err)
+			c := client{personal.New("t", o...), acquiring.New("t", o...), inst, jars}
 			got, err := calls[int(call)%len(calls)](t.Context(), c)
 
 			return got, fmt.Sprint(err)
