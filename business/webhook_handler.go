@@ -505,9 +505,14 @@ func writeWebhookProblem(w http.ResponseWriter, problem *webhookProblem) {
 
 // receive answers a POST; nil means 200.
 func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webhookProblem {
-	event, unparsed, problem := rc.accept(r, reader)
+	event, unparsed, body, problem := rc.accept(r, reader)
+	if problem != nil {
+		rc.report(problem.err)
+
+		return problem
+	}
+	seen := lookAtWebhook(webhookDelivery(r.Header, body), event, unparsed)
 	switch {
-	case problem != nil:
 	case unparsed != nil:
 		key := unparsed.DedupKey()
 		problem = rc.deliver(r, key, key, "OnUnparsed", func(ctx context.Context) error {
@@ -518,9 +523,13 @@ func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webh
 			return rc.onEvent(ctx, event)
 		})
 	}
-	if problem != nil {
-		rc.report(problem.err)
+	if problem == nil {
+		seen.Answered(http.StatusOK)
+
+		return nil
 	}
+	rc.report(problem.err)
+	seen.Answered(problem.status)
 
 	return problem
 }
@@ -529,38 +538,40 @@ func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webh
 // UnparsedWebhook. The cheap checks come before the body is buffered. The
 // time comes after the signature: its 503 asks the bank to repeat, which
 // only makes sense for a genuine delivery.
-func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (*WebhookEvent, *UnparsedWebhook, *webhookProblem) {
+func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (
+	event *WebhookEvent, unparsed *UnparsedWebhook, body []byte, problem *webhookProblem,
+) {
 	bearer, err := webhookBearer(r.Header)
 	if err != nil {
-		return nil, nil, webhookRefused(err)
+		return nil, nil, nil, webhookRefused(err)
 	}
 	inForce, problem := rc.tokensInForce(r.Context())
 	if problem != nil {
-		return nil, nil, problem
+		return nil, nil, nil, problem
 	}
 	if err = checkWebhookToken(bearer, inForce); err != nil {
-		return nil, nil, webhookRefused(err)
+		return nil, nil, nil, webhookRefused(err)
 	}
 	if text := webhookContentTypeProblem(r.Header); text != "" {
 		rc.report(errors.New("business: unusual webhook delivery, not refused for it: " + text))
 	}
 	headers, err := parseWebhookHeaders(r.Header)
 	if err != nil {
-		return nil, nil, webhookRefused(err)
+		return nil, nil, nil, webhookRefused(err)
 	}
-	body, problem := rc.readWebhookBody(reader)
+	body, problem = rc.readWebhookBody(reader)
 	if problem != nil {
-		return nil, nil, problem
+		return nil, nil, nil, problem
 	}
 	if err = checkWebhookSignature(rc.secrets, headers, body); err != nil {
-		return nil, nil, webhookRefused(err)
+		return nil, nil, nil, webhookRefused(err)
 	}
 	if err = checkWebhookTime(headers.sentAt, time.Now()); err != nil {
-		return nil, nil, webhookRefused(err)
+		return nil, nil, nil, webhookRefused(err)
 	}
-	event, unparsed := parseWebhookEvent(headers, body)
+	event, unparsed = parseWebhookEvent(headers, body)
 
-	return event, unparsed, nil
+	return event, unparsed, body, nil
 }
 
 // tokensInForce asks the application for its tokens. Without any, the answer

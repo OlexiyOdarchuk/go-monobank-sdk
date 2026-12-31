@@ -14,8 +14,9 @@
 // Nothing is sent unless the application asks for it with
 // [Config].Autoreport.
 //
-// No client or handler produces reports yet: this version has the
-// configuration, the [Report] type and the sender.
+// The webhook handlers of webhook, acquiring, corporate
+// (BankRequestHandler), installment and business make reports, and only of a
+// delivery whose signature they verified. No client makes them yet.
 package undocumented
 
 import (
@@ -84,8 +85,10 @@ type Config struct {
 	// Logger receives the warn and any message about the reports where
 	// the code that noticed the behaviour has no logger of its own.
 	// Nil: slog.Default(), read when the warn is logged. The warn is
-	// logged synchronously, on the goroutine of the SDK call that saw the
-	// behaviour, once per report. If the logger panics, the SDK stops
+	// logged once per report: for a webhook on a goroutine of its own, so
+	// that a slow logger does not hold up the answer to the bank, and
+	// otherwise synchronously, on the goroutine of the SDK call that saw the
+	// behaviour. If the logger panics, the SDK stops
 	// looking for undocumented behaviour for the rest of the process;
 	// nothing else changes, and the call returns as it would have.
 	Logger *slog.Logger
