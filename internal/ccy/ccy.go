@@ -20,6 +20,28 @@ func Valid(c currency.Code) bool {
 	return ok
 }
 
+// Outside reports whether raw, a JSON value, is an integer that is neither 0
+// nor a code. Where an answer is of use without a currency, the call reads it
+// as none.
+func Outside(raw json.RawMessage) bool {
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil {
+		return errors.Is(err, strconv.ErrRange)
+	}
+
+	return n < 0 || n > 999
+}
+
+// OutsideOrText is [Outside] that also takes the integer as text.
+func OutsideOrText(raw json.RawMessage) bool {
+	var s string
+	if len(raw) != 0 && raw[0] == '"' && json.Unmarshal(raw, &s) == nil {
+		raw = json.RawMessage(s)
+	}
+
+	return Outside(raw)
+}
+
 // errNotACode does not quote what came.
 var errNotACode = errors.New("not a currency code from 1 to 999")
 

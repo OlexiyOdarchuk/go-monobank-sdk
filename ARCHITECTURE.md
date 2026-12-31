@@ -538,13 +538,26 @@ one.
   tagged it.
 - A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
   rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
-  the SDK does not know is read. In an answer 0 is no currency, as if none had come, and another number is a
-  value that cannot be read: an error of the call in `jar.ByLongID`; a row left out and reported in
-  `bank.Client.Rates`, `business.Accounts`, the statements of `personal` and `corporate` and the
-  lists of `acquiring`; code 0 in the accounts and jars of `ClientInfo`, `personal.PaymentStatus`,
-  `jar.ByShortID`, the statement of `business`, the T2P status and the answers to a payment, which stay
-  useful without it. A webhook event with such a number goes to `OnUnparsed`. The filter of the relay
-  follows its own protocol, 0 to 999.
+  the SDK does not know is read. In an answer 0 is no currency, as if none had come. What another number
+  is depends on the field (#707); a value of another JSON type follows the rules of its field.
+
+  | The code is of | 0 or missing | below 0 or above 999 |
+  |---|---|---|
+  | an account or jar of `ClientInfo` (`personal`, `corporate`, managed clients) | 0 | 0, reported |
+  | `personal.PaymentStatus`, `CancelPayment` | 0 | 0, reported |
+  | `jar.ByShortID`, which sends it as text | 0 | 0, reported |
+  | `acquiring.QRDetails`, an entry of `CancelList` in the state of an invoice | 0 | 0, reported |
+  | `PaymentDirect`, `WalletPayment`, `SyncPayment`, `T2PPaymentStatus` | 0 | 0, reported (`T2PPaymentStatus.Currency` keeps the text) |
+  | a row of the `business` statement | 0 in `Amount` | 0 in `Amount`; `CurrencyCode` keeps the text, so nothing is reported |
+  | a row of the statement of `personal` and `corporate`, a rate | 0 | the row is left out, reported |
+  | a row of the lists of `acquiring`, `business.Accounts` | the row is left out | the row is left out, reported |
+  | `InvoiceStatus`, `SubscriptionStatus`, `jar.ByLongID`, `business.Account` | an error | an error, reported |
+  | a webhook event | `OnUnparsed`, but 0 in `CancelList` | `OnUnparsed` |
+
+  The calls read the optional ones so (`lenient.Into`, `withoutOddCurrency` in `acquiring`); the
+  `UnmarshalJSON` of the models refuses them, because webhooks decode with it. `undocopt.Answer.Currencies`
+  puts into the report what a call read as 0 without `lenient.Into`. The filter of the relay follows its
+  own protocol, 0 to 999.
 - `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
   an estimate, not a rate of the bank, as its godoc says; it is rounded once.
 - A 200 without what the call was made for is an error wrapping

@@ -296,6 +296,7 @@ func report[T any](a answer, out *T, err error) {
 		out = new(T)
 	}
 	a.seen.Decoded(out, a.body, err)
+	a.seen.Currencies(ccy.Outside, fieldCurrency, fieldCancelList+"[]."+fieldCurrency)
 	a.seen.Done()
 }
 
@@ -621,9 +622,40 @@ func checkCurrency(raw json.RawMessage) error {
 	return nil
 }
 
+// withoutOddCurrency removes a ccy that is a number outside 1 to 999, where the
+// answer may come without one: it names no currency. The types themselves
+// refuse it, as webhooks decode them. [report] tells of it.
+func (o object) withoutOddCurrency() {
+	if ccy.Outside(o.field(fieldCurrency)) {
+		o.drop(fieldCurrency)
+	}
+}
+
+// withoutOddRefundCurrency is [object.withoutOddCurrency] for the entries of
+// cancelList.
+func (o object) withoutOddRefundCurrency() {
+	var entries []json.RawMessage
+	if json.Unmarshal(o.field(fieldCancelList), &entries) != nil {
+		return
+	}
+	odd := false
+	for i, raw := range entries {
+		var entry object
+		if json.Unmarshal(raw, &entry) == nil && ccy.Outside(entry.field(fieldCurrency)) {
+			entry.withoutOddCurrency()
+			entries[i], _ = json.Marshal(entry)
+			odd = true
+		}
+	}
+	if odd {
+		o.drop(fieldCancelList)
+		o[fieldCancelList], _ = json.Marshal(entries)
+	}
+}
+
 // optionalCurrency returns an error for a ccy that is there and is no
 // currency code. One that is null, blank or 0 is no currency, as if none had
-// come.
+// come; see [object.withoutOddCurrency] for a number out of the range.
 func (o object) optionalCurrency() error {
 	var c wireCurrency
 	raw := o.field(fieldCurrency)
@@ -700,6 +732,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 
 		return nil, mayBeDone(id, err)
 	}
+	o.withoutOddRefundCurrency()
 	got, bad := decode[T](o)
 	*out = got
 	if err == nil {
@@ -872,8 +905,9 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 
 // readCancelOp needs the status. The spec does not require the amount and
 // the currency of an entry; when they are there, they have to be readable. A
-// currency that is blank or 0 is none.
+// currency that is blank, 0 or a number outside 1 to 999 is none.
 func readCancelOp(o object) (CancelOp, error) {
+	o.withoutOddCurrency()
 	out, bad := decode[CancelOp](o)
 	if err := o.need(bad, fieldStatus); err != nil {
 		return out, err

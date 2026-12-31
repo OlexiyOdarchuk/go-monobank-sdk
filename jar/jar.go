@@ -380,7 +380,7 @@ type SendInfo struct {
 	// Currency is the ISO 4217 numeric code (980 = UAH) of JarAmount and
 	// JarGoal. The endpoint sends it as text ("980"); a number and an
 	// alpha-3 name are read too. It is 0 when the answer has no currency
-	// or one that cannot be read.
+	// or one that cannot be read, a number outside 1 to 999 included.
 	Currency int `json:"currency"`
 	// HasJarAmount reports that the answer had jarAmount, so that a
 	// missing balance is not taken for an empty jar. It is set when an
@@ -931,6 +931,7 @@ func (c *Client) byShortID(
 	if out.LongJarID == "" && requireJarField(respBody, "extJarId", "longJarId") == nil { // one came, and it is blank
 		return nil, seen.Missing("extJarId", fmt.Errorf("jar: response has no extJarId: %w", parseAPIError(http.StatusOK, respBody)))
 	}
+	seen.Currencies(ccy.OutsideOrText, "currency") // it sends the code as text
 
 	return &out, nil
 }

@@ -219,7 +219,8 @@ type Account struct {
 // UnmarshalJSON decodes Account, records whether balance and
 // creditLimit were present, and sets Code on the money-typed fields
 // from the adjacent Currency. A currencyCode that is neither 0, which is no
-// currency, nor 1 to 999 is an error.
+// currency, nor 1 to 999 is an error here. In the client info such a code reads
+// as 0, so that one account does not cost the rest.
 func (a *Account) UnmarshalJSON(data []byte) error {
 	type raw Account
 	var r struct {

@@ -47,6 +47,7 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 	}
 
 	return fetch(c, req, askedFor{field: "qrId", id: qrID}, func(o object) (*QRDetails, error) {
+		o.withoutOddCurrency()
 		out, bad := decode[QRDetails](o)
 		if err := o.need(bad, "shortQrId"); err != nil {
 			return nil, err
