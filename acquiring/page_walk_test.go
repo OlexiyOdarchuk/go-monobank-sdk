@@ -2,6 +2,7 @@ package acquiring_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,17 +83,16 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		ids    string
 		err    string // a part of the last error, "" for none
 	}{
-		"from 1":            {0, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 2), "b")}, "ab", ""},
-		"from the third":    {3, []string{pageBody(paging(3, 4), "a"), pageBody(paging(4, 4), "b")}, "ab", ""},
-		"the first again":   {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(1, 2), "a")}, "a", other},
-		"0 for the third":   {3, []string{pageBody(paging(0, 5), "a")}, "", other},
-		"1 for the third":   {3, []string{pageBody(paging(1, 5), "a")}, "", other},
-		"4 for the third":   {3, []string{pageBody(paging(4, 5), "a")}, "", other},
-		"the last is wrong": {3, []string{pageBody(paging(1, 2), "a")}, "", other},
-		"an empty page":     {1, []string{pageBody(paging(7, 9))}, "", other},
-		"negative":          {1, []string{pageBody(paging(-1, 2), "a")}, "", other},
-		"not given":         {1, []string{pageBody(`{"totalPages":2}`, "a"), pageBody(`{"totalPages":2}`, "b")}, "ab", ""},
-		"null":              {1, []string{pageBody(`{"currentPage":null,"totalPages":1}`, "a")}, "a", ""},
+		"from 1":          {0, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 2), "b")}, "ab", ""},
+		"from the third":  {3, []string{pageBody(paging(3, 4), "a"), pageBody(paging(4, 4), "b")}, "ab", ""},
+		"the first again": {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(1, 2), "a")}, "a", other},
+		"0 for the third": {3, []string{pageBody(paging(0, 5), "a")}, "", other},
+		"1 for the third": {3, []string{pageBody(paging(1, 5), "a")}, "", other},
+		"4 for the third": {3, []string{pageBody(paging(4, 5), "a")}, "", other},
+		"an empty page":   {1, []string{pageBody(paging(7, 9))}, "", other},
+		"negative":        {1, []string{pageBody(paging(-1, 2), "a")}, "", other},
+		"not given":       {1, []string{pageBody(`{"totalPages":2}`, "a"), pageBody(`{"totalPages":2}`, "b")}, "ab", ""},
+		"null":            {1, []string{pageBody(`{"currentPage":null,"totalPages":1}`, "a")}, "a", ""},
 		// The pagination cannot be read then, its totalPages included.
 		"not a number": {1, []string{pageBody(`{"currentPage":"x","totalPages":1}`, "a")}, "a", "totalPages"},
 
@@ -106,6 +106,19 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		// What the bank counts from is settled by the first number it gives.
 		"0 for the second": {1, []string{pageBody(`{"totalPages":3}`, "a"), pageBody(paging(1, 3), "b"), pageBody(paging(2, 3), "c")}, "abc", ""},
 		"0 is a number":    {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(0, 2), "b")}, "a", other},
+
+		// Past the end the bank may answer with the last page and its number.
+		"the list shrinks":          {1, []string{pageBody(paging(1, 3), "a", "b"), pageBody(paging(1, 1), "a", "c")}, "abc", ""},
+		"the list shrinks later":    {1, []string{pageBody(paging(1, 4), "a"), pageBody(paging(2, 4), "b"), pageBody(paging(2, 2), "b")}, "ab", ""},
+		"the list shrinks, from 0":  {1, []string{pageBody(paging(0, 4), "a"), pageBody(paging(1, 4), "b"), pageBody(paging(1, 2), "c")}, "abc", ""},
+		"started past the end":      {5, []string{pageBody(paging(3, 3), "a")}, "a", ""},
+		"started past, from 0":      {5, []string{pageBody(paging(2, 3), "a")}, "a", ""},
+		"past, not the last":        {5, []string{pageBody(paging(1, 3), "a")}, "", other},
+		"past, more than there are": {5, []string{pageBody(paging(9, 3), "a")}, "", other},
+		"past, settled from 1":      {1, []string{pageBody(paging(1, 4), "a"), pageBody(paging(2, 4), "b"), pageBody(paging(1, 2), "c")}, "ab", other},
+		"past, settled from 0":      {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 5), "b"), pageBody(paging(2, 5), "c"), pageBody(paging(2, 2), "d")}, "abc", other},
+		"the last, but not past":    {1, []string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 3), "b"), pageBody(paging(2, 3), "b")}, "ab", other},
+		"past by an earlier count":  {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 3), "b"), pageBody(`{"currentPage":2}`, "b")}, "ab", other},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, walk := range []func(*testing.T, int, ...string) walked{walkSubscriptions, walkPayments} {
@@ -154,6 +167,136 @@ func TestSubscriptionsAll_samePageInARow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A totalPages of 0 is the end if there are no rows, and nothing beside rows.
+func TestSubscriptionsAll_noPages(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bodies []string
+		ids    string
+		err    string
+	}{
+		"no rows at all":           {[]string{pageBody(paging(1, 0))}, "", ""},
+		"the list is emptied":      {[]string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 0))}, "a", ""},
+		"emptied, the first given": {[]string{pageBody(paging(1, 3), "a"), pageBody(paging(1, 0))}, "a", ""},
+		"emptied, no number":       {[]string{pageBody(`{"totalPages":3}`, "a"), pageBody(`{"totalPages":0}`)}, "a", ""},
+		"beside rows":              {[]string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 0), "b"), pageBody(paging(3, 3), "c")}, "abc", ""},
+		"beside rows, none known":  {[]string{pageBody(paging(1, 0), "a")}, "a", "totalPages"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, walk := range []func(*testing.T, int, ...string) walked{walkSubscriptions, walkPayments} {
+				got := walk(t, 1, tc.bodies...)
+				assert.Equal(t, tc.ids, got.ids)
+				assert.Equal(t, len(tc.bodies), got.asked)
+				if tc.err == "" {
+					require.NoError(t, got.err)
+
+					continue
+				}
+				require.ErrorContains(t, got.err, tc.err)
+			}
+		})
+	}
+
+	// A row that cannot be read is a row.
+	cli, asked := countedPages(t, `{"list":[{}],"pagination":{"totalPages":2}}`, `{"list":[{}],"pagination":{"totalPages":0}}`)
+	errs := 0
+	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+		require.ErrorContains(t, err, "list[0]")
+		errs++
+	}
+	assert.Equal(t, 2, errs)
+	assert.Equal(t, 2, *asked)
+}
+
+// Pages with nothing but rows already given yield nothing, so the caller
+// cannot stop the walk: it has to end by itself.
+func TestSubscriptionsAll_pagesWithoutANewRow(t *testing.T) {
+	const total = `{"totalPages":100}`
+	a, b, empty := pageBody(total, "a"), pageBody(total, "b"), pageBody(total)
+	ab := []string{a, b, a, b, a, b, a, b, a, b} // two new ones, then 8 pages of none
+	numbered := func(pages, total int) []string {
+		bodies := make([]string, pages)
+		for i := range bodies {
+			bodies[i] = pageBody(paging(i+1, total), "a")
+		}
+
+		return bodies
+	}
+	for name, tc := range map[string]struct {
+		bodies []string
+		ids    string
+		fails  bool
+	}{
+		"ten":                       {slices.Concat(ab, []string{a, b}), "ab", true},
+		"a new row after nine":      {slices.Concat(ab, []string{a, pageBody(total, "a", "c")}, ab), "abc", true},
+		"an empty one counts":       {slices.Concat(ab, []string{empty, a}), "ab", true},
+		"the pages asked for":       {numbered(11, 100), "a", true},
+		"the tenth is the last one": {numbered(11, 11), "a", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, walk := range []func(*testing.T, int, ...string) walked{walkSubscriptions, walkPayments} {
+				got := walk(t, 1, tc.bodies...)
+				assert.Equal(t, tc.ids, got.ids)
+				assert.Equal(t, len(tc.bodies), got.asked)
+				if !tc.fails {
+					require.NoError(t, got.err)
+
+					continue
+				}
+				require.ErrorContains(t, got.err, "10 pages in a row without a new row")
+				require.ErrorIs(t, got.err, monobank.ErrEmptyResponse)
+			}
+		})
+	}
+}
+
+// The error for a row that cannot be read reaches the caller, who can stop.
+func TestSubscriptionListAll_badRowsAreNotSilent(t *testing.T) {
+	bodies := make([]string, 13)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf(`{"list":[{"subscriptionId":"a","status":"active","amount":2},{}],"pagination":{"currentPage":%d,"totalPages":13}}`, i+1)
+	}
+	cli, asked := countedPages(t, bodies...)
+	errs := 0
+	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+		if err != nil {
+			require.ErrorContains(t, err, "list[1]")
+			errs++
+		}
+	}
+	assert.Equal(t, 13, errs)
+	assert.Equal(t, 13, *asked)
+}
+
+// A page that says it is the one asked for is not the same page again,
+// however alike its rows are.
+func TestSubscriptionPaymentsAll_alikeChargesWithoutADate(t *testing.T) {
+	const row = `{"status":"failed","amount":2,"ccy":980}`
+	walk := func(paginations ...string) (rows int, err error) {
+		bodies := make([]string, len(paginations))
+		for i, p := range paginations {
+			bodies[i] = `{"payments":[` + row + `,` + row + `],"pagination":` + p + `}`
+		}
+		cli, asked := countedPages(t, bodies...)
+		for _, e := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0)}) {
+			if err = e; e == nil {
+				rows++
+			}
+		}
+		assert.Equal(t, len(bodies), *asked)
+
+		return rows, err
+	}
+	rows, err := walk(paging(1, 5), paging(2, 5), paging(3, 5), paging(4, 5), paging(5, 5))
+	require.NoError(t, err)
+	assert.Equal(t, 10, rows)
+
+	// Without the number nothing tells them apart; in a row means in a row.
+	const silent = `{"totalPages":9}`
+	rows, err = walk(silent, silent, paging(3, 9), silent, silent, silent)
+	require.ErrorContains(t, err, "same page 3 times in a row")
+	assert.Equal(t, 10, rows)
 }
 
 // The readable rows of two pages can be alike while the others are not.

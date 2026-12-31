@@ -393,12 +393,12 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 	return out, err
 }
 
-func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, *int, error) {
+func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, pageNumber, error) {
 	if opts.DateFrom.IsZero() {
-		return nil, nil, fmt.Errorf("SubscriptionList: DateFrom is required")
+		return nil, pageNumber{}, fmt.Errorf("SubscriptionList: DateFrom is required")
 	}
 	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	q := url.Values{}
 	// The docs ask for RFC 3339 and their example carries an offset
@@ -421,15 +421,15 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/subscription/list?"+q.Encode(), http.NoBody)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create request: %w", err)
+		return nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
 	o, err := c.fetch(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	rows, err := o.list(fieldList, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	read, err := readRows(fieldList, fieldSubscriptionID, rows, readSubscriptionListItem)
 	// The rows are in read, and the rest of the page is not money.
@@ -437,7 +437,7 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 	out, _ := decode[SubscriptionsListResponse](o)
 	out.List = read
 
-	return &out, o.currentPage(), err
+	return &out, o.pageNumber(), err
 }
 
 // SubscriptionPayments returns a page of charges for a specific
@@ -463,15 +463,15 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	return out, err
 }
 
-func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, *int, error) {
+func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, pageNumber, error) {
 	if blankID(opts.SubscriptionID) {
-		return nil, nil, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
+		return nil, pageNumber{}, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
 	}
 	if opts.DateFrom.IsZero() {
-		return nil, nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")
+		return nil, pageNumber{}, fmt.Errorf("SubscriptionPayments: DateFrom is required")
 	}
 	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", opts.SubscriptionID)
@@ -489,15 +489,15 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/subscription/payments?"+q.Encode(), http.NoBody)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create request: %w", err)
+		return nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
 	o, err := c.fetch(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	rows, err := o.list("payments", true)
 	if err != nil {
-		return nil, nil, err
+		return nil, pageNumber{}, err
 	}
 	read, err := readRows("payments", fieldSubscriptionID, rows, readSubscriptionPayment)
 	// The rows are in read, and the rest of the page is not money.
@@ -505,7 +505,7 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	out, _ := decode[SubscriptionPaymentsResponse](o)
 	out.Payments = read
 
-	return &out, o.currentPage(), err
+	return &out, o.pageNumber(), err
 }
 
 // SubscriptionListAll lazily iterates every page of
@@ -526,24 +526,30 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 // error that matches [monobank.ErrEmptyResponse].
 //
 // The walk also ends with such an error when the bank does not give the page
-// asked for: its CurrentPage is another one, or the same page comes three
-// times in a row while TotalPages says there are more. The rows of that
-// answer are not given. An answer without a currentPage is accepted, and a
-// bank that counts from 0 is recognised by the first one it gives. A
-// subscription that an earlier page has given, because the list moved
-// between two requests, is not given again.
+// asked for: its CurrentPage is another one, or, in answers without it, the
+// same page comes three times in a row while TotalPages says there are more.
+// The rows of that answer are not given. A bank that counts from 0 is
+// recognised by the first CurrentPage it gives. A page past the end, asked for
+// because the list shrank or by opts.Page, may be answered with the last page:
+// that ends the walk without an error, and so does a page without rows and with
+// a TotalPages of 0.
+//
+// A subscription that an earlier page has given, because the list moved
+// between two requests, is not given again. Ten pages in a row without a new
+// one, while TotalPages says there are more, end the walk with an error as
+// above.
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
 		id := func(s SubscriptionListItem) string { return s.SubscriptionID }
 		walkPages(ctx, opts.Page, id, yield, func(page int) (*rowsPage[SubscriptionListItem], error) {
 			cur := opts
 			cur.Page = page
-			resp, current, err := c.subscriptionList(ctx, cur)
+			resp, place, err := c.subscriptionList(ctx, cur)
 			if resp == nil {
 				return nil, err
 			}
 
-			return &rowsPage[SubscriptionListItem]{resp.List, resp.Pagination.TotalPages, current}, err
+			return &rowsPage[SubscriptionListItem]{resp.List, place}, err
 		})
 	}
 }
@@ -555,19 +561,20 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 // A charge that an earlier page has given, because a new one moved it to the
 // next page while the walk runs, is not given again. The API gives a charge
 // no id, so it is told by the moment of ChargedAt with the status, the amount
-// and the currency; one whose status changed in between comes again with the
-// new status. A charge without a readable ChargedAt is always given.
+// and the currency. Two charges alike in all of these on different pages are
+// given once. One whose status changed in between comes again with the new
+// status. A charge without a readable ChargedAt is never taken for another one.
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
 		walkPages(ctx, opts.Page, chargeKey, yield, func(page int) (*rowsPage[SubscriptionPayment], error) {
 			cur := opts
 			cur.Page = page
-			resp, current, err := c.subscriptionPayments(ctx, cur)
+			resp, place, err := c.subscriptionPayments(ctx, cur)
 			if resp == nil {
 				return nil, err
 			}
 
-			return &rowsPage[SubscriptionPayment]{resp.Payments, resp.Pagination.TotalPages, current}, err
+			return &rowsPage[SubscriptionPayment]{resp.Payments, place}, err
 		})
 	}
 }
