@@ -2,8 +2,10 @@ package business
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -250,4 +252,65 @@ func TestRegistry_idBesideAFieldOfAnotherType(t *testing.T) {
 		SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &batch)
 	require.ErrorContains(t, err, `field "registryReference" is not text`)
 	assert.Equal(t, &SalaryRegistryBatchAccepted{ID: "id-1", State: RegistryAdded}, out)
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+type failingLimiter struct{ err error }
+
+func (l failingLimiter) Wait(context.Context) error { return l.err }
+
+type brokenReader struct{ err error }
+
+func (r brokenReader) Read([]byte) (int, error) { return 0, r.err }
+
+func (brokenReader) Close() error { return nil }
+
+// An error of the application's own transport or limiter may match
+// ErrEmptyResponse, for example when it asks the bank for something itself. It is
+// no empty answer to the write.
+func TestWriteWithoutAResult_foreignErrEmptyResponse(t *testing.T) {
+	foreign := fmt.Errorf("mine: %w", monobank.ErrEmptyResponse)
+	for name, opts := range map[string][]monobank.Option{
+		"doer": {monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) { return nil, foreign }))},
+		"limiter": {monobank.WithRateLimiter(failingLimiter{foreign}),
+			monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) { panic("sent") }))},
+		"body": {monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: brokenReader{foreign}, Request: r}, nil
+		}))},
+	} {
+		for _, call := range doneCalls {
+			_, err := call.do(t.Context(), New("tok", append(opts, monobank.WithRetry(0, 1, 1))...))
+			require.ErrorIs(t, err, monobank.ErrEmptyResponse, "%s: %s", name, call.name)
+		}
+	}
+}
+
+// The id came before the answer broke off, or before text that is no JSON.
+func TestRegistry_idBeforeTheBreak(t *testing.T) {
+	for _, call := range idCalls()[1:] {
+		for body, want := range map[string]string{
+			`{"id":"id-1","state":`: "id-1", `{"id":"id-1"} MARK`: "id-1", `{"state":"MARK","id":"id-1"`: "id-1",
+			`{"id":"id-`: "", `{"id":" ","state":`: "", `{"state":`: "", `<html>MARK`: "",
+		} {
+			for _, cut := range []error{nil, io.ErrUnexpectedEOF} {
+				c := New("tok", monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+					var in io.Reader = strings.NewReader(body)
+					if cut != nil {
+						in = io.MultiReader(in, brokenReader{cut})
+					}
+
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(in), Request: r}, nil
+				})))
+				id, got, err := call.do(t, c)
+				require.Error(t, err, "%s: %s", call.name, body)
+				assert.Equal(t, 1, countOf(err.Error(), "may have been done"), err.Error())
+				assert.NotContains(t, err.Error(), "MARK")
+				assert.Equal(t, want != "", got, "%s: %s", call.name, body)
+				assert.Equal(t, want, id, "%s: %s", call.name, body)
+			}
+		}
+	}
 }

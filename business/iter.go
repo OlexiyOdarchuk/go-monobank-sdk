@@ -30,7 +30,8 @@ import (
 //
 // Do not delete contacts inside the loop: the ones after them move up, and the
 // next page skips as many as were deleted. Collect the ids first and delete
-// after the loop, for example with [Client.DeleteContactsBatch].
+// after the loop, for example with [Client.DeleteContactsBatch]. Contacts that
+// someone else deletes during the walk make it skip others in the same way.
 //
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }

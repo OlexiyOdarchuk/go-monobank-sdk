@@ -1251,11 +1251,17 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
 		// 0 and an empty chunked body thus end up here alike.
 		const doing = "decode response"
+		_, unneeded := v.(*errcode.Unneeded)
+		// A result that keeps what came of an answer that is no JSON as a whole.
+		part, _ := v.(interface{ ReadPart(body []byte) })
 		var value json.RawMessage
 		var in io.Reader = body
 		if write {
 			// What came before a break counts only if it is whole.
 			b, err := io.ReadAll(body)
+			if part != nil && !json.Valid(b) {
+				part.ReadPart(b)
+			}
 			if err != nil && !jsonfield.Whole(b) {
 				return &answerError{doing: doing, cause: redactError(err, req.URL), cut: body.cut()}
 			}
@@ -1264,6 +1270,10 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		dec := json.NewDecoder(in)
 		if err := dec.Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
+				if unneeded {
+					return nil
+				}
+
 				return &answerError{doing: doing, cause: ErrEmptyResponse}
 			}
 			again := body.cut()
@@ -1283,7 +1293,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
-			if _, raw := v.(*json.RawMessage); !raw {
+			if _, raw := v.(*json.RawMessage); !raw && !unneeded {
 				p.decoded(v, value, errNullAnswer)
 
 				return &answerError{doing: doing, cause: errNullAnswer}

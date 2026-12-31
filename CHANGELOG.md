@@ -634,6 +634,30 @@
   `monobank.ErrEmptyResponse`, після десяти сторінок поспіль без нового контакту, коли банк обіцяє
   ще, і після порожньої сторінки з `hasMore: true` (#663).** Не видаляйте контакти всередині циклу:
   спершу зберіть їхні ID.
+- **Увага: `acquiring` не вважає успіхом відповідь, яка нічого не доводить (#664).**
+  - `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `QRResetAmount`, `DeleteCard`,
+    `MonoPayKeyDelete` і `POSTransactionCancel`: 200 з тілом, яке не є цілим JSON (HTML-сторінка
+    проксі, текст, зайві дані після JSON), дає помилку, у якій сказано, що операцію могло бути
+    виконано. Порожнє тіло лишається успіхом.
+  - `T2PPaymentStatus` і `POSTransactionCancelStatus`: `status` чи `amount`, які є, але не
+    читаються, дають помилку; раніше поле лишалося порожнім, а сума нульовою. Відсутнє поле, як і
+    раніше, порожнє.
+  - `SubscriptionListAll` і `SubscriptionPaymentsAll`: рядки на сторінці з номером, який просили,
+    але з `totalPages`, меншим за нього, закінчують обхід помилкою, що відповідає
+    `monobank.ErrEmptyResponse`. Раніше обхід мовчки закінчувався, а решта сторінок губилася.
+    Порожня сторінка й остання сторінка у відповідь на номер за кінцем лишаються кінцем списку.
+- **Увага: `acquiring.WebhookHandler` віддає подію, де запис `cancelList` дорівнює `null` або не має
+  статусу, в `OnUnparsed` (#664)**, а без цієї функції відповідає 400. Причина —
+  `cancelList[].status: missing`. Раніше `OnEvent` отримував повернення з порожнім статусом.
+- **Увага: дата в році 1 в `acquiring` означає, що дати немає (#664).** `VerifyWebhookFresh`
+  повертає `ErrWebhookNoTimestamp`, а методи дат (`EndDateTime` та інші) — помилку. Обробник із
+  `MaxAge` віддає таку подію в `OnEvent`; раніше він відповідав 200 як на застарілу.
+- **Увага: `acquiring.Client.CreateInvoice` і `SubscriptionCreate` відхиляють відʼємні `Currency` і
+  `Validity` (#664)** помилкою `ErrInvalidRequest` і нічого не надсилають.
+- `acquiring.Client.MonoPayKeyImport` повертає разом із помилкою `keyId`, який надійшов до обриву
+  відповіді (#664). Godoc `acquiring` пояснює, чому підписки не можна змінювати всередині циклу
+  `SubscriptionListAll`, і попереджає, що рахунок в EUR чи USD може повернутися в гривнях: про це
+  повідомляли в чаті розробників monobank, у специфікаціях цього немає.
 
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає
@@ -979,7 +1003,7 @@
   `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `POSTransactionCancel`,
   `QRResetAmount`, `DeleteCard` і `MonoPayKeyDelete` повертають таку помилку за `errCode` у тілі
   200 і за обірваного тіла, навіть якщо не прийшло нічого: там міг бути `errCode`. Порожнє тіло,
-  204 чи інше ціле тіло означає успіх.
+  204 чи ціле JSON-значення без `errCode` означає успіх (#664).
 - **Увага: `Statement`, `SubscriptionList` і `SubscriptionPayments` в `acquiring` повертають
   прочитані рядки разом із помилкою (#602)**, якщо в іншому рядку немає ID, статусу, суми чи
   валюти, або не читаються `profitAmount`, `agentFee` чи `splitReceiverList`. Так само `Wallet` з
@@ -2667,10 +2691,13 @@
 
 - **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
-  має не той тип. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
+  має не той тип або відповідь обірвалася після ID. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
   дають: число лишається текстом, решта типів — порожньо.
+- `openbanking.Client.RequestTestCertificate` не вважає успіхом помилку власного транспорту чи
+  лімітера застосунку, яка відповідає `monobank.ErrEmptyResponse` (#663).
 - `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
-  сторінками, розрізаними на його секунді (#663).
+  сторінками, розрізаними на його секунді: із сумою і статусом, які мав спершу. Операцію, про яку
+  не можна сказати напевно, що це та сама, обхід віддає ще раз, а не губить (#663).
 - Помилки, журнал і трейси `SubmitSalaryRegistryBatch` називають шлях
   `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663). Так само свої шляхи мають
   `SearchContacts` (`/ext/v1/salary-contacts/search`) і `DeleteContactsBatch` (`…/batch`), а не

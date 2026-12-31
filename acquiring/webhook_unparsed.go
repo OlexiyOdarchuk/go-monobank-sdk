@@ -25,7 +25,9 @@ var ErrWebhookUnparsed = errors.New("monobank sent an acquiring event this SDK c
 // UnparsedWebhook is a signed event that [WebhookHandler] cannot give to
 // OnEvent: [ParseWebhook] refuses it, or it has no invoiceId, status, amount
 // or ccy, which the spec lists as always present; a blank ccy or 0 is none. So
-// is an event with a number that is no currency code, also in cancelList.
+// is an event with a number that is no currency code, also in cancelList, and
+// one with an entry of cancelList that is null or has no status, which the spec
+// requires too.
 // The handler gives it to [WebhookHandlerOptions.OnUnparsed]. Store Body and
 // alert someone, then send the report from [UnparsedWebhook.Message].
 //
@@ -202,6 +204,9 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 		return nil, "ccy" + notACurrency
 	}
 	for _, op := range inv.CancelList {
+		if strings.TrimSpace(string(op.Status)) == "" { // a null entry has none either
+			return nil, "cancelList[].status: missing"
+		}
 		if op.Currency != 0 && !isCurrency(op.Currency) {
 			return nil, "cancelList[].ccy" + notACurrency
 		}

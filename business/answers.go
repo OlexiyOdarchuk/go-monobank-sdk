@@ -120,6 +120,10 @@ type registryCreatedAnswer struct {
 	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryCreated
 }
 
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *registryCreatedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
 func (a registryCreatedAnswer) result() *SalaryRegistryCreated {
 	out := a.SalaryRegistryCreated
 	out.CreateTimestamp = string(a.CreateTimestamp)
@@ -131,6 +135,10 @@ type batchAcceptedAnswer struct {
 	SalaryRegistryBatchAccepted
 	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryBatchAccepted
 }
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *batchAcceptedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
 
 func (a batchAcceptedAnswer) result() *SalaryRegistryBatchAccepted {
 	out := a.SalaryRegistryBatchAccepted
@@ -443,11 +451,6 @@ func (c *Client) do(req *http.Request, v any, statuses ...int) error {
 	if v != nil {
 		return c.c.Do(req, v, statuses...)
 	}
-	// Into a RawMessage only a body without any value is ErrEmptyResponse.
-	err := c.c.Do(req, new(json.RawMessage), statuses...)
-	if errors.Is(err, monobank.ErrEmptyResponse) {
-		return nil
-	}
 
-	return err
+	return c.c.Do(req, new(errcode.Unneeded), statuses...)
 }

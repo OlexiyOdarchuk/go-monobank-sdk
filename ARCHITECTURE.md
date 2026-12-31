@@ -239,13 +239,15 @@ there is. An error status that the caller expects is the caller's to read.
 A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
 whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
 error that says that the operation may have been done (decision of 2026-12-31, agreed with
-monobank-rs). `PayslipPDF` gives only a body that starts with `%PDF-`.
+monobank-rs). It is read into an `errcode.Unneeded`, by whose type the client knows an empty body to
+be enough: an error that only matches `ErrEmptyResponse` may come from the application's transport. `PayslipPDF` gives only a body that starts with `%PDF-`.
 
 A write that finds the id of what it made beside such a field returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
 in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
 `business.CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when a field beside the id
-does not decode; their timestamps, and that of the status, are read leniently and never an error.
+does not decode, or when the answer broke off after the id (`ReadPart`, which the root client calls);
+their timestamps, and that of the status, are read leniently and never an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -409,9 +411,11 @@ wait between their own requests, because the bank allows one statement call a mi
 
 `business.StatementAll` pages the corp-api statement, which has no offset either, from the
 oldest operation to the newest. Each page continues from the second of the last row, and
-the rows of that second already given are skipped by a count of each (id, amount and the
-reverse flag, or the whole row when it has no id). What is left of them is then matched without the
-amount, because a hold can close with another one between two pages. The spec does not say whether the bounds
+the rows of that second already given are skipped by a count of each, as a whole. A hold can close
+between two pages, with another amount too, so what is left of them is then matched by the fields
+that stay (id, time, reverse flag, receipt, external reference, counterparty), only if the page has
+the whole second and exactly as many such rows. When that is not so, a row comes twice rather than
+not at all (decision of 2026-12-31). The spec does not say whether the bounds
 it is sent are included, so the walk asks for a second more on each side (not for one in the
 future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
 that is not oldest first, or a row outside the period, ends the walk with
@@ -429,7 +433,9 @@ contact while more are promised, as in `acquiring`, and an empty page with `hasM
 `totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`
 than the one asked for is `monobank.ErrEmptyResponse` (the first one given settles whether the
 bank counts from 0), unless it is the last page in answer to one past the end: that ends the
-walk, as a page without rows and with `totalPages` 0 does. The same error ends it when more
+walk, as a page without rows and with a `totalPages` below the page asked for does. Rows with such
+a `totalPages` and the `currentPage` asked for contradict each other, and that is the same error,
+also in the first answer of a walk. The same error ends it when more
 pages are promised but, in answers without `currentPage`, the same page came three times in a
 row, or ten pages in a row had no new row. A row that an earlier page has given is not given
 again: a subscription by its id, a charge, which has none, by the moment of `chargedAt` with the
@@ -506,8 +512,10 @@ one.
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
   is an `APIError` from the root client, but for the `errCode` of the four answers that have it as
-  data. A write without a body in the spec fails only on one of these in it or on a body that broke
-  off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
+  data. A write without a body in the spec needs nothing: an empty body or any whole JSON value
+  without one of these is a success, and anything else (an HTML page, a body that broke off, which
+  could have held one) is an error that says the same (decision of 2026-12-31, shared with
+  monobank-rs). A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
   `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
@@ -786,8 +794,8 @@ spec does not say whether that request is signed; without a valid `X-Sign` it is
 like any other. The deduper has the hash of both bodies as the key.
 
 The acquiring handler does the same with an invoice state it cannot read or that lacks
-`invoiceId`, `status`, `amount` or `ccy`: it goes to `OnUnparsed`, and without that function
-the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
+`invoiceId`, `status`, `amount` or `ccy`, or has a refund without a `status`: it goes to
+`OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
 have the event.
 
 In every handler what a signature covers is acted on only after it verified: until then no

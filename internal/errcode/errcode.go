@@ -64,6 +64,15 @@ func IsMarked(ctx context.Context) bool { return Of(ctx) != 0 }
 // Without takes the mark away, for a request that a hook makes with ctx.
 func Without(ctx context.Context) context.Context { return with(ctx, 0) }
 
+// Unneeded is what an answer is read into of which the call needs nothing: an
+// empty body is no error then, and any one JSON value will do. The client goes
+// by the type, so an error that something else gave the call is never taken for
+// an empty body.
+type Unneeded struct{}
+
+// UnmarshalJSON takes any value.
+func (*Unneeded) UnmarshalJSON([]byte) error { return nil }
+
 // Refused reports whether body, the answer to a call with the mark m that is
 // read into v, is an error for one of the fields. A field that the caller can
 // read in v is one only without data beside it, see [lenient.Refusal]. success

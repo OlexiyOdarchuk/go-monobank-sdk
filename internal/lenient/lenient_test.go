@@ -185,6 +185,7 @@ func TestFailure_String(t *testing.T) {
 		`{"errorCode":" ","errorDescription":" c\nd "}`:          `errorDescription c\nd`,
 		`{"errorCode":["s3cret"],"errorDescription":7}`:          "errorDescription 7",
 		`{"errCode":["s3cret"],"errorCode":null}`:                "errCode",
+		`{"errCode":true,"errorCode":true}`:                      "errorCode",
 	} {
 		if got := ReadFailure([]byte(body)).String(); got != want {
 			t.Errorf("%s: got %q, want %q", body, got, want)

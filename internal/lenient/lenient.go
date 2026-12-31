@@ -71,7 +71,7 @@ func (f *Field) UnmarshalJSON(data []byte) error {
 	switch {
 	case strings.TrimSpace(string(t)) != "":
 		*f = Field{Text: string(t), Set: true}
-	case len(data) > 0 && data[0] != '"':
+	case len(data) > 0:
 		f.Set = !emptyValue(json.NewDecoder(bytes.NewReader(data)), data, 0, true)
 	}
 

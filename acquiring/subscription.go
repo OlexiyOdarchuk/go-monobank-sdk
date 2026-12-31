@@ -257,7 +257,8 @@ type SubscriptionPaymentsOptions struct {
 // Interval (for example "1m") against the tokenized card on its own.
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
-// Amount returns [ErrInvalidAmount] and nothing is sent.
+// Amount returns [ErrInvalidAmount], a negative Currency or Validity
+// [ErrInvalidRequest], and nothing is sent.
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response, a missing list entry does not rule out an
@@ -270,6 +271,9 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 		return nil, ErrNilRequest
 	}
 	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
+		return nil, err
+	}
+	if err := checkCurrencyAndValidity("SubscriptionCreateRequest", in.Currency, in.Validity); err != nil {
 		return nil, err
 	}
 	if err := checkInterval(in.Interval); err != nil {
@@ -521,10 +525,22 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 // [Client.SubscriptionList]. Useful for a full pass without
 // managing Page by hand.
 //
-//	opts := acquiring.SubscriptionListOptions{DateFrom: from, Limit: 50}
+// Do not change subscriptions inside the loop. The bank gives the list by page
+// number, so one that leaves the list, such as a cancelled one with Status
+// [SubscriptionActive], moves the rest up: some of them are never seen, and
+// nothing reports it. Collect them first, then change them:
+//
+//	opts := acquiring.SubscriptionListOptions{Status: acquiring.SubscriptionActive, DateFrom: from, Limit: 50}
+//	var ids []string
 //	for s, err := range cli.SubscriptionListAll(ctx, opts) {
 //	    if err != nil { return err }
-//	    process(s)
+//	    ids = append(ids, s.SubscriptionID)
+//	}
+//	for _, id := range ids {
+//	    err := cli.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{
+//	        SubscriptionID: id, Action: acquiring.SubscriptionCancel,
+//	    })
+//	    if err != nil { return err }
 //	}
 //
 // An error for rows that cannot be read comes after the readable rows of
@@ -541,7 +557,10 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 // recognised by the first CurrentPage it gives. A page past the end, asked for
 // because the list shrank or by opts.Page, may be answered with the last page:
 // that ends the walk without an error, and so does a page without rows and with
-// a TotalPages of 0.
+// a TotalPages below the page asked for. Rows with such a TotalPages and with the
+// number of the page asked for contradict each other, also in the first answer
+// of a walk that opts.Page starts past the end: that is an error as above, since
+// there may be more, and the rows are not given.
 //
 // A subscription that an earlier page has given, because the list moved
 // between two requests, is not given again. Ten pages in a row without a new

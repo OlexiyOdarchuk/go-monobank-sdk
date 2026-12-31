@@ -191,6 +191,9 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	return &out, nil
 }
 
+// errEmptyBody is the error of an answer that was read and has no value.
+var errEmptyBody = fmt.Errorf("decode response: %w", monobank.ErrEmptyResponse)
+
 // decode reads the JSON of the answer into out and checks the required
 // fields. readErr is the error of reading the body; it does not matter when
 // what came is complete. After an error out has the fields that could be
@@ -202,7 +205,7 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 		case readErr != nil:
 			return readErr
 		case errors.Is(err, io.EOF):
-			err = monobank.ErrEmptyResponse
+			return errEmptyBody
 		default:
 			a.seen.Decoded(out, nil, err)
 		}

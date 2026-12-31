@@ -361,7 +361,15 @@ func (r *Reconciliation) Clean() bool {
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
 // with a different currency, amount, status or refunded total
-// (Mismatches). Currency is compared only when both the local Amount
+// (Mismatches).
+//
+// An invoice in EUR or USD: monobank is reported to settle it in hryvnias, so
+// its row may be in UAH. That was said in monobank's developer chat (noted
+// 2026-12-17), and the specs do not say it. Such a row is a "currency"
+// mismatch with a local record in the currency you asked for, and its amounts
+// are not compared. Look at it by hand.
+//
+// Currency is compared only when both the local Amount
 // and the row carry a currency code, and Status only when the local record
 // sets one. Refunds are always compared (see [LocalPayment]): without
 // Refunded any refund is a mismatch. The statement's refund entries carry no
@@ -508,15 +516,12 @@ func older(row, other *StatementInvoice) bool {
 // rowDate returns the date of row, false if it has none.
 func rowDate(row *StatementInvoice) (time.Time, bool) { return readDate(row.Date) }
 
-// readDate reads a date of the statement, false if it cannot be read. Some
-// servers write year 1 for "no date".
+// readDate reads a date of the statement, false if it cannot be read or is
+// none, see [noDate].
 func readDate(text string) (time.Time, bool) {
 	t, err := parseTimestamp("Date", text)
-	if err != nil || t.Year() <= 1 {
-		return time.Time{}, false
-	}
 
-	return t, true
+	return t, err == nil
 }
 
 // withMoments returns a copy of row whose dates are equal as texts if they are

@@ -112,6 +112,32 @@ func Whole(data []byte) bool {
 	return len(data) > 0 && strings.IndexByte(`{["`, data[0]) >= 0 && json.Valid(data)
 }
 
+// TextBefore returns the string name of the JSON object that data starts with,
+// "" if there is none before the first place that cannot be read: the end of a
+// broken answer, or text after the object. The last one counts, in any letter
+// case, as encoding/json reads it.
+func TextBefore(data []byte, name string) (text string) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return text
+		}
+		var value any
+		if dec.Decode(&value) != nil {
+			return text
+		}
+		if key, _ := key.(string); strings.EqualFold(key, name) {
+			text, _ = value.(string)
+		}
+	}
+
+	return text
+}
+
 // namesField reports whether the type that decodes itself says in its error
 // where the fault is, by a method NamesField, and so without a value.
 func namesField(err error) bool {

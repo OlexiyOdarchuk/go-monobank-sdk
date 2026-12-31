@@ -417,7 +417,9 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			assert.Equal(t, "", id, name)
 		}
 		id, _ = ask(`{"errCode":"Q7",`+with("made-1"), true)
-		if !strings.HasPrefix(name, "acquiring.") || name == "acquiring.MonoPayKeyImport" {
+		if strings.HasPrefix(name, "acquiring.") || strings.Contains(name, "SalaryRegistry") {
+			assert.Equal(t, "made-1", id, "%s: the id came before the break", name)
+		} else {
 			assert.Equal(t, "", id, name)
 		}
 	}
