@@ -185,6 +185,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrEmptyID is returned when an identifier the request cannot do
@@ -238,10 +239,12 @@ type Client struct {
 //	out, err := cli.MerchantDetails(ctx)
 func New(token string, opts ...monobank.Option) *Client {
 	base := []monobank.Option{
-		monobank.WithBaseURL(BaseURL),
+		func(c *monobank.Client) { undocopt.SetBaseURL(c, BaseURL) },
 		monobank.WithAuth(heldToken{token: &token}),
 	}
 	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
+
+	undocopt.Install(&cli.c, undocumented)
 
 	set := *acquiringopt.Of(&cli.c)
 	if set.Mode != "" && Mode(set.Mode) != ModeProduction {

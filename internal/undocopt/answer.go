@@ -59,6 +59,9 @@ func With(ctx context.Context, a *Answer) context.Context {
 
 // From returns the Answer of [Watch], or nil.
 func From(ctx context.Context) *Answer {
+	if ctx == nil {
+		return nil
+	}
 	a, _ := ctx.Value(key{}).(*Answer)
 
 	return a
@@ -83,7 +86,14 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 			error
 			MissingField() string
 		}](err)
+		field, _ := errors.AsType[undoc.FieldError](err)
+		at, lost := "", false
+		if field != nil {
+			at, lost = field.FieldAt()
+		}
 		switch {
+		case lost:
+			a.answer(pkg, undoc.ReturnedDecodeError).Missing(at)
 		case isMissing:
 			a.answer(pkg, undoc.ReturnedDecodeError).Missing(missing.MissingField())
 		case err != nil:

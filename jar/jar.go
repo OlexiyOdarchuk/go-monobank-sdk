@@ -90,6 +90,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -382,34 +383,38 @@ type SendInfo struct {
 	LongJarID string `json:"-"`
 }
 
+type rawSendInfo SendInfo
+
+// sendAnswer is what [SendInfo.UnmarshalJSON] reads.
+type sendAnswer struct {
+	rawSendInfo
+	LongJarID   string           `json:"longJarId"`
+	ExtJarID    string           `json:"extJarId"`
+	JarAmount   *int64           `json:"jarAmount"`
+	Currency    sentCurrency     `json:"currency"`
+	Name        optional[string] `json:"name"`
+	Description optional[string] `json:"description"`
+	Avatar      optional[string] `json:"avatar"`
+	JarGoal     optional[int64]  `json:"jarGoal"`
+	JarStatus   optional[string] `json:"jarStatus"`
+	IsTrusted   optional[bool]   `json:"isTrusted"`
+	OwnerName   optional[string] `json:"ownerName"`
+}
+
 // UnmarshalJSON extracts longJarId/extJarId — different versions
 // use different field names — reads the currency as text or as a number,
 // notes whether jarAmount is there, and leaves a field that the caller can
 // do without empty when its JSON type is another one.
 func (s *SendInfo) UnmarshalJSON(data []byte) error {
-	type raw SendInfo
-	aux := struct {
-		raw
-		LongJarID   string           `json:"longJarId"`
-		ExtJarID    string           `json:"extJarId"`
-		JarAmount   *int64           `json:"jarAmount"`
-		Currency    json.RawMessage  `json:"currency"`
-		Name        optional[string] `json:"name"`
-		Description optional[string] `json:"description"`
-		Avatar      optional[string] `json:"avatar"`
-		JarGoal     optional[int64]  `json:"jarGoal"`
-		JarStatus   optional[string] `json:"jarStatus"`
-		IsTrusted   optional[bool]   `json:"isTrusted"`
-		OwnerName   optional[string] `json:"ownerName"`
-	}{}
+	var aux sendAnswer
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	*s = SendInfo(aux.raw)
+	*s = SendInfo(aux.rawSendInfo)
 	if aux.JarAmount != nil {
 		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
 	}
-	s.Currency = readCurrency(aux.Currency)
+	s.Currency = int(aux.Currency)
 	s.Name, s.Description, s.Avatar = aux.Name.V, aux.Description.V, aux.Avatar.V
 	s.JarGoal, s.JarStatus = aux.JarGoal.V, aux.JarStatus.V
 	s.IsTrusted, s.OwnerName = aux.IsTrusted.V, aux.OwnerName.V
@@ -422,18 +427,21 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// readCurrency reads a currency sent as a JSON string or number, and
+// sentCurrency reads a currency sent as a JSON string or number, and
 // gives 0 for anything that names none: the endpoint is undocumented, and
 // the rest of the answer is still of use.
-func readCurrency(raw json.RawMessage) int {
+type sentCurrency int
+
+func (c *sentCurrency) UnmarshalJSON(raw []byte) error {
 	text := string(raw)
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		text = s
 	}
 	code, _ := currency.Parse(text)
+	*c = sentCurrency(code)
 
-	return int(code)
+	return nil
 }
 
 // Option is a functional option for the [New] constructor.
@@ -469,13 +477,13 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // pointing at non-loopback hosts with [ErrInsecureBaseURL]. Opt out
 // via [WithInsecureBaseURL] for a debugging proxy.
 func WithAPIBaseURL(u string) Option {
-	return func(c *Client) { c.apiBase = u }
+	return func(c *Client) { c.apiBase = u; c.baseURLSet = true }
 }
 
 // WithSendBaseURL overrides the base URL for send.monobank.ua. Same
 // scheme guard as [WithAPIBaseURL].
 func WithSendBaseURL(u string) Option {
-	return func(c *Client) { c.sendBase = u }
+	return func(c *Client) { c.sendBase = u; c.baseURLSet = true }
 }
 
 // WithInsecureBaseURL allows http:// URLs on non-loopback hosts for
@@ -515,6 +523,7 @@ type Client struct {
 	connections          func() bool // whether h reports its connections, see [notsent.Reports]
 	apiBase              string
 	sendBase             string
+	baseURLSet           bool // by the application, for the reports
 	allowInsecureBaseURL bool
 	retry                retry.Policy
 	// userAgent is the header of every request. userAgentErr is why the
@@ -612,8 +621,11 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	}
 	var info *Info
 	var call notsent.Call
+	var seen undocopt.Answer
+	n := 0
 	err := c.retry.Run(ctx, func() (err error) {
-		info, err = c.byLongID(ctx, &call, longJarID)
+		n++
+		info, err = c.byLongID(ctx, &call, &seen, n, longJarID)
 
 		return err
 	})
@@ -627,8 +639,10 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 // byLongID is one attempt of [Client.ByLongID]. It returns a
 // [*retry.Transient] for the failures worth another attempt, and the
 // bank's answer as it is for the rest.
-func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID string) (*Info, error) {
-	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
+func (c *Client) byLongID(
+	ctx context.Context, call *notsent.Call, seen *undocopt.Answer, attempt int, longJarID string,
+) (*Info, error) {
+	u := c.apiBase + longIDPath(longJarID)
 	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
@@ -663,15 +677,17 @@ func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID str
 	if err := errCodeIn200(body); err != nil {
 		return nil, err
 	}
+	c.answered(seen, resp, http.MethodGet, longIDPath(longJarID), nil, attempt)
 	out, err := decodeInfo(body)
+	seen.Decoded(new(infoAnswer), body, err)
 	if err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
-		return nil, err
+		return nil, seen.Missing("jarId", err)
 	}
 	if missing := missingInfoField(out, body); missing != "" {
-		return nil, fmt.Errorf("jar: response has no %s: %w", missing, decodeAPIError(http.StatusOK, body))
+		return nil, seen.Missing(missing, fmt.Errorf("jar: response has no %s: %w", missing, decodeAPIError(http.StatusOK, body)))
 	}
 	return &out, nil
 }
@@ -694,24 +710,28 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type rawInfo Info
+
+// infoAnswer is what [decodeInfo] reads.
+type infoAnswer struct {
+	rawInfo
+	Title       optional[string] `json:"title"`
+	OwnerName   optional[string] `json:"ownerName"`
+	OwnerIcon   optional[string] `json:"ownerIcon"`
+	Goal        optional[int64]  `json:"goal"`
+	Description optional[string] `json:"description"`
+	Closed      optional[bool]   `json:"closed"`
+}
+
 // decodeInfo reads the answer of [Client.ByLongID]. It is not a method of
 // Info: one would also decode a caller's struct that embeds Info, and leave
 // the other fields of that struct empty.
 func decodeInfo(body []byte) (Info, error) {
-	type raw Info
-	var aux struct {
-		raw
-		Title       optional[string] `json:"title"`
-		OwnerName   optional[string] `json:"ownerName"`
-		OwnerIcon   optional[string] `json:"ownerIcon"`
-		Goal        optional[int64]  `json:"goal"`
-		Description optional[string] `json:"description"`
-		Closed      optional[bool]   `json:"closed"`
-	}
+	var aux infoAnswer
 	if err := jsonfield.Unmarshal(body, &aux); err != nil {
 		return Info{}, err
 	}
-	out := Info(aux.raw)
+	out := Info(aux.rawInfo)
 	out.Title, out.OwnerName, out.OwnerIcon = aux.Title.V, aux.OwnerName.V, aux.OwnerIcon.V
 	out.Goal, out.Description = aux.Goal.V, aux.Description.V
 	out.Closed, out.HasClosed = aux.Closed.V, aux.Closed.OK
@@ -802,8 +822,11 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	}
 	var info *SendInfo
 	var call notsent.Call
+	var seen undocopt.Answer
+	n := 0
 	err = c.retry.Run(ctx, func() (err error) {
-		info, err = c.byShortID(ctx, &call, body)
+		n++
+		info, err = c.byShortID(ctx, &call, &seen, n, body)
 
 		return err
 	})
@@ -818,9 +841,11 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 // and its body reader anew: a reader that an earlier attempt consumed
 // would send an empty body. It returns a [*retry.Transient] for the failures
 // worth another attempt, and the bank's answer as it is for the rest.
-func (c *Client) byShortID(ctx context.Context, call *notsent.Call, body []byte) (*SendInfo, error) {
-	u := c.sendBase + "/api/handler"
-	safeURL := redact.URL(c.sendBase) + "/api/handler"
+func (c *Client) byShortID(
+	ctx context.Context, call *notsent.Call, seen *undocopt.Answer, attempt int, body []byte,
+) (*SendInfo, error) {
+	u := c.sendBase + shortIDPath
+	safeURL := redact.URL(c.sendBase) + shortIDPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL))
@@ -854,11 +879,14 @@ func (c *Client) byShortID(ctx context.Context, call *notsent.Call, body []byte)
 		return nil, err
 	}
 	var out SendInfo
-	if err := jsonfield.Unmarshal(respBody, &out); err != nil {
+	c.answered(seen, resp, http.MethodPost, shortIDPath, body, attempt)
+	err = jsonfield.Unmarshal(respBody, &out)
+	seen.Decoded(new(sendAnswer), respBody, err)
+	if err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {
-		return nil, err
+		return nil, seen.Missing("extJarId", err)
 	}
 	return &out, nil
 }

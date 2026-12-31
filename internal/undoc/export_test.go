@@ -31,6 +31,9 @@ const (
 // VersionOf is the version a report gives for a module.
 var VersionOf = versionOf
 
+// StopForTests ends all looking for undocumented behaviour, or lets it go on.
+func StopForTests(stop bool) { stopped.Store(stop) }
+
 // PathOf is a path of the given segments.
 func PathOf(segs ...string) Path { return Path{segs} }
 

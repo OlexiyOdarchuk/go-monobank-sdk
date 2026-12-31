@@ -1407,7 +1407,7 @@ to `undoc.Publish`. `Values` walks the decoded answer along a plan of its type t
 once and leads only to registered enums, so an answer without enums costs one lookup. It
 reports at most four unknown values at once, not counting those it passes over, looks at the
 first 256 different ones, as monobank-rs does, and does not
-report an empty string, which is also what an absent field decodes to.
+report a blank string: an empty one is also what an absent field decodes to.
 
 Building a report reads the whole body, so a repeated behaviour is passed over before that. The
 process remembers, under a hash of the endpoint, action, options and field or value, which
@@ -1420,19 +1420,24 @@ not while the hour is full or both slots are busy. A decoding error is remembere
 it names, and only if the report was about the same field. Reports for errors that do not
 say where they are, or whose report was about another field, are built at most once a minute.
 
-What an API's package knows of its answers (the registry of its models and how its errors
-look) is an `undocopt.Package`, which `undocopt.Install` gives to its root client: `bank`,
-`personal`, `corporate`, `business` and `openbanking` do so, `acquiring` has one but does not
-install it yet, and `installment` and `jar`, with clients of their own, have none. The root client
-looks at the last attempt of a call, after the retries and the hooks: `Refused` at an error answer,
-`Decoded` at a body it decoded itself. A package that decodes an answer, or needs a field that did
-not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls `Decoded` or
-`Missing` on it. A missing field gives one warn for each endpoint and field; the payload has no
-form for it, so it is neither sent nor given to `OnReport`. A body that broke off or was not read to
-its end is passed over. An answer with an `errCode` is an error before it is decoded, so nothing is
-reported of its fields; a client whose answers can have the code as data has to pass them over
-itself. Nothing of this changes the result of a call, its error, its retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in `internal/undoc` compares
-them for every method. A test in the package checks that every enum and
+What an API's package knows of its answers (the registry of its models and how its errors look) is
+an `undocopt.Package`, which `undocopt.Install` gives to its root client: `bank`, `personal`,
+`corporate`, `business`, `acquiring` and `openbanking` do so. `installment` and `jar`, with
+clients of their own, fill the `undocopt.Answer` themselves; neither has hooks or a logger, so the
+warn goes to `Config.Logger`. `jar` has no published spec: only a 200 it cannot use counts. The
+root client looks at the last attempt of a call, after the retries and the hooks: `Refused` at an
+error answer, `Decoded` at a body it decoded itself. A package that decodes an answer, or needs a
+field that did not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls
+`Decoded` or `Missing` on it. `acquiring` reads every body itself, field by field, and gives
+`Decoded` the result: its error is an `undoc.FieldError`, which names the field the call could not
+use, so the report is about that one and not about an optional field that is odd too. A missing
+field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
+sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
+answer with an `errCode` is an error before it is decoded, so nothing is reported of its fields.
+Four calls of `acquiring` have the code as data beside the state; when such an answer cannot be
+used, the package passes it over itself. No report changes the result of a call, its error, its
+retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
+`internal/undoc` compares them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
 
 A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
@@ -1446,18 +1451,20 @@ when it comes again. There is no report when the application's function panics. 
 that does not decode is `unparsed`; one with a missing or empty field goes to `OnUnparsed` as
 before and is not reported. The unsigned monoKEP callback and `webhook/relay` report nothing.
 
-`held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
-`go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
-client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
-the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
-no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
-enum, only its length and character class, and for a sensitive enum
-(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those. The fields
-`gender` and `documentType` are always shown as a string, whatever came.
-The server only stores a report: a job opens or updates the public issues once an hour, at most
-five new ones a day, and an issue counts days, not reports. Any answer but a 2xx, such as the
-503 of a full queue, is one Debug record and no repeat.
-`monobanktest.CaptureReports` gives a test the reports without the limits and without sending.
+`held` in `sender.go` has every condition that keeps a report from being sent: a test binary, `go
+run`, a debug build, an SDK version that is not a release, a base URL that the application set
+(also the same one) or a changed HTTP client, a webhook receiver whose keys do not come from the
+SDK's own client, a webhook of `business` or a callback of `installment` (the application gives
+the secret that they are checked with), a part outside the shared vocabulary. The request goes
+through an HTTP client of the package's own, which shares nothing with the application's or the
+SDK's clients: no hooks, no cookies, no redirects, no kept connection. A payload never holds an
+unknown value of an enum, only its length and character class, and for a sensitive enum
+(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those. The fields `gender`
+and `documentType` are always shown as a string, whatever came. The server only stores a report: a
+job opens or updates the public issues once an hour, at most five new ones a day, and an issue
+counts days, not reports. Any answer but a 2xx, such as the 503 of a full queue, is one Debug
+record and no repeat. `monobanktest.CaptureReports` gives a test the reports without the limits
+and without sending.
 
 A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
 the path of the request. `scripts/check-undocumented.py` writes the table from the pinned

@@ -67,10 +67,8 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []SplitReceiver
-	err = c.readList(req, &out, fieldList, false)
 
-	return out, err
+	return readList(c, req, fieldList, false, func(rows []SplitReceiver) *SplitReceiverListResponse { return &SplitReceiverListResponse{List: rows} })
 }
 
 // SplitReceiverByID returns one split receiver by its id. The docs

@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc/undoctest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
@@ -81,8 +80,7 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 		assert.Empty(t, reports)
 	}
 
-	d := undoc.Via{KeysFromBank: true}
-	assert.Equal(t, d, webhookDelivery(http.Header{}, nil).Via)
+	assert.Zero(t, webhookDelivery(http.Header{}, nil).Via, "the secrets come from the application")
 }
 
 func TestWebhookModels_Described(t *testing.T) {

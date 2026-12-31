@@ -30,6 +30,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -364,7 +365,7 @@ type Option func(*Client)
 // — if anyone captures a (body, signature) pair over plain http they
 // can forge subsequent callbacks. Loopback (localhost / 127.0.0.1 /
 // ::1) is permitted for tests via httptest.
-func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
+func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL, c.baseURLSet = u, true } }
 
 // WithInsecureBaseURL deliberately allows an http:// URL on a
 // non-loopback host. Useful for a recorded MITM proxy or staging
@@ -472,6 +473,7 @@ type Client struct {
 	// connections says whether h reports its connections, see [notsent.Reports].
 	connections func() bool
 	baseURL     string
+	baseURLSet  bool // by the application, for the reports
 	storeID     string
 	// secret is behind a pointer to a string because fmt prints such
 	// a pointer as an address for every verb, also where the Client
@@ -792,17 +794,22 @@ func (c *Client) post(ctx context.Context, path, accept string, in any, wantStat
 	}
 
 	var call notsent.Call
+	n := 0
 
-	return call.End(policy.Run(ctx, func() error { return c.attempt(ctx, &call, path, accept, body, wantStatus, read) }))
+	return call.End(policy.Run(ctx, func() error {
+		n++
+
+		return c.attempt(ctx, &call, path, accept, body, n, wantStatus, read)
+	}))
 }
 
 // attempt is one request of post. A failure that may pass by itself is a
 // [*retry.Transient].
 func (c *Client) attempt(
-	ctx context.Context, call *notsent.Call, path, accept string, body []byte, wantStatus []int,
+	ctx context.Context, call *notsent.Call, path, accept string, body []byte, n int, wantStatus []int,
 	read func(*http.Response) error,
 ) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(undocopt.With(ctx, nil), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
@@ -824,6 +831,8 @@ func (c *Client) attempt(
 		return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
 	}
 	defer resp.Body.Close()
+	seen := undocopt.From(ctx)
+	c.answered(seen, resp, path, body, n)
 	if slices.Contains(wantStatus, resp.StatusCode) {
 		err := read(resp)
 		if cut, ok := err.(*retry.Transient); ok && ctx.Err() != nil { //nolint:errorlint // made by readBody
@@ -839,6 +848,9 @@ func (c *Client) attempt(
 	switch {
 	case readErr == nil || success:
 		err = decodeAPIError(resp, path, respBody)
+		if readErr == nil && seen != nil {
+			seen.Refused(respBody, false) // none of the statuses that are repeated is reported
+		}
 	default:
 		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 		if unclear(resp.StatusCode) {
@@ -888,14 +900,16 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
+	ctx = watched(ctx)
+
 	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
-		return c.readJSON(resp.Body, path, out, limit)
+		return c.readJSON(ctx, resp.Body, path, out, limit)
 	})
 }
 
 // readJSON decodes the body of a response to path into out, or discards it
 // when out is nil.
-func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
+func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any, limit int64) error {
 	body, err := c.readResponse(r, path, limit)
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err
@@ -910,15 +924,28 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 	if out == nil {
 		return nil
 	}
-	// null would decode without an error and leave out empty.
-	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
-		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	v := bytes.TrimSpace(body)
+	if len(v) == 0 {
+		return errEmptyBody
 	}
-	if err := decodeJSON(body, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
+	if string(v) == "null" { // it would decode without an error and leave out empty
+		err = errEmptyBody
+	} else if err = decodeJSON(body, out); err != nil {
+		err = fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
+	}
+	if seen := undocopt.From(ctx); seen != nil {
+		seen.Decoded(modelOf(out, err), body, err)
 	}
 
-	return nil
+	return err
+}
+
+var errEmptyBody = fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+
+// incomplete is the error of an answer that lacks the field at path, in words:
+// "no order_id". seen gives the warn.
+func incomplete(seen *undocopt.Answer, path, missing string) error {
+	return seen.Missing(path, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
 }
 
 // refusal is the error of an answer with an errCode, whatever stands beside it,
@@ -993,7 +1020,7 @@ func looksLikeLetter(body []byte) bool {
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
 	var pdf []byte
 	// An error is JSON.
-	err := c.post(ctx, path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
+	err := c.post(watched(ctx), path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
 		body, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
 		if err != nil {
 			return err

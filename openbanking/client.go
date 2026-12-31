@@ -244,7 +244,7 @@ type Client struct {
 // only to control how X-Request-ID is generated.
 func New(opts ...monobank.Option) *Client {
 	base := []monobank.Option{
-		monobank.WithBaseURL(BaseURLProduction),
+		func(c *monobank.Client) { undocopt.SetBaseURL(c, BaseURLProduction) },
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 

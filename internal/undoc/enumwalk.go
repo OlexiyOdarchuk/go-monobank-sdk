@@ -92,7 +92,7 @@ func (p *enumPlan) walk(v reflect.Value, path []string, f func(enum reflect.Type
 	switch {
 	case p.enum != nil:
 		s := v.String()
-		if _, ok := p.known[s]; ok || s == "" {
+		if _, ok := p.known[s]; ok || strings.TrimSpace(s) == "" {
 			return true
 		}
 

@@ -45,10 +45,8 @@ func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []Employee
-	err = c.readList(req, &out, fieldList, false)
 
-	return out, err
+	return readList(c, req, fieldList, false, func(rows []Employee) *EmployeeList { return &EmployeeList{List: rows} })
 }
 
 // PubKey returns the merchant public key (a base64-encoded PEM x.509
@@ -81,10 +79,8 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []Submerchant
-	err = c.readList(req, &out, fieldList, false)
 
-	return out, err
+	return readList(c, req, fieldList, false, func(rows []Submerchant) *SubmerchantList { return &SubmerchantList{List: rows} })
 }
 
 // ErrInvalidPeriod is returned by [Client.Statement], before any
@@ -144,14 +140,16 @@ func (c *Client) Statement(ctx context.Context, from, to time.Time, code string)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := o.list(fieldList, false)
-	if err != nil {
-		return nil, err
-	}
+	var out StatementResponse
+	_, err = fetch(c, req, func(o object) (*StatementResponse, error) {
+		rows, err := o.list(fieldList, false)
+		if err != nil {
+			return nil, err
+		}
+		out.List, err = readRows(fieldList, fieldInvoiceID, rows, readStatementRow)
 
-	return readRows(fieldList, fieldInvoiceID, rows, readStatementRow)
+		return &out, err
+	})
+
+	return out.List, err
 }

@@ -20,7 +20,7 @@ import (
 type Package struct {
 	// Client is the name of the package's client in a report.
 	Client undoc.Client
-	// BaseURL is the one its client has by itself.
+	// BaseURL is the one its client has by itself. Only the root client reads it.
 	BaseURL string
 	// Models describes its types.
 	Models *undoc.Registry
@@ -40,6 +40,11 @@ var Of func(client any) *func() *Package
 // needs it, so a program that makes a client and no call does not pay for
 // the models. A client without a Package makes no reports.
 func Install(client any, p func() *Package) { *Of(client) = p }
+
+// SetBaseURL gives client, a *monobank.Client, the base URL of its package's
+// API, which is not one that the application chose. Package monobank sets it
+// when it is initialized.
+var SetBaseURL func(client any, uri string)
 
 // Changed gives which of the base URL and the HTTP client of client, a
 // *monobank.Client, are not those it would have by itself; baseURL is that of
