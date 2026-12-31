@@ -189,11 +189,11 @@ the handlers that are still busy. The order is (`mono` is what `laravelmonobank.
 `events` your relay, if you have one, with a context of its own):
 
 ```go
-// ctx: 45 s, as above
 relayErr := events.Shutdown(relayCtx)
-err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
-// only now: OnEvent may have used the database
-_ = app.Close()
+ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+defer cancel()
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
+	app.Close()) // closes the database, so last
 ```
 
 The application stops its relay. Laravel's server has no hook before it stops, so call

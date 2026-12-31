@@ -240,11 +240,11 @@ SERVER_SHUTDOWN_TIMEOUT=45
 ваш relay, якщо він є, з окремим контекстом):
 
 ```go
-// ctx: 45 с, як вище
 relayErr := events.Shutdown(relayCtx)
-err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
-// лише тепер: OnEvent міг користуватися базою
-_ = app.Close()
+ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+defer cancel()
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
+	app.Close()) // закриває базу, тож останнім
 ```
 
 Relay зупиняє застосунок. Під сервером Laravel гачка перед зупинкою сервера немає, тож

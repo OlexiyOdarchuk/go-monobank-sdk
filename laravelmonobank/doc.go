@@ -137,8 +137,10 @@
 // if it has one, then the server, then calls [Monobank.WaitForHandlers], and
 // closes the application last:
 //
-//	err := errors.Join(events.Shutdown(relayCtx), srv.Shutdown(ctx), mono.WaitForHandlers(ctx))
-//	_ = app.Close()
+//	relayErr := events.Shutdown(relayCtx)
+//	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+//	defer cancel()
+//	err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx), app.Close())
 //
 // Laravel's own server has no hook before it stops. There the application
 // calls Relay.Shutdown in a laravel.Tick with RunOnShutdown and an Every of
