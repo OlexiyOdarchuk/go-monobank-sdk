@@ -1,0 +1,144 @@
+package monobank_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+)
+
+// The deletes whose 404 on a repeat the SDK reads are repeated also after a
+// request that got no answer (#587, decision of 2026-12-31): that attempt may
+// have been carried out.
+func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
+	const (
+		id   = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+		lost = 0  // the server got the request and dropped the connection
+		hang = -1 // it answers later than the attempt may last
+		cut  = -2 // it answered with the expected status and dropped the connection
+	)
+	type method struct {
+		call     func(context.Context, ...monobank.Option) error
+		status   int
+		batch    bool // a 404 of the repeat does not say which are gone
+		openBank bool // it reads the state after a refusal of the repeat
+	}
+	for name, m := range map[string]method{
+		"DeleteContact": {status: 200, call: func(ctx context.Context, o ...monobank.Option) error {
+			return business.New("tok", o...).DeleteContact(ctx, id)
+		}},
+		"DeleteContactsBatch": {status: 200, batch: true, call: func(ctx context.Context, o ...monobank.Option) error {
+			return business.New("tok", o...).DeleteContactsBatch(ctx, []string{id})
+		}},
+		"DeletePayslips": {status: 204, call: func(ctx context.Context, o ...monobank.Option) error {
+			return business.New("tok", o...).DeletePayslips(ctx, &business.DeletePayslipsRequest{Period: "2026-01", Identifications: []string{"1"}})
+		}},
+		"DeleteImport": {status: 204, call: func(ctx context.Context, o ...monobank.Option) error {
+			return business.New("tok", o...).DeleteImport(ctx, "2026-01")
+		}},
+		"RevokeConsent": {status: 204, openBank: true, call: func(ctx context.Context, o ...monobank.Option) error {
+			return openbanking.New(o...).RevokeConsent(ctx, id)
+		}},
+		"CancelPayment": {status: 204, openBank: true, call: func(ctx context.Context, o ...monobank.Option) error {
+			return openbanking.New(o...).CancelPayment(ctx, openbanking.CreditTransfers, id)
+		}},
+	} {
+		for why, tc := range map[string]struct {
+			answers []int
+			deletes int
+			done    bool
+			unknown bool
+		}{
+			"lost, then done":             {[]int{lost, m.status}, 2, true, false},
+			"timeout, then done":          {[]int{hang, m.status}, 2, true, false},
+			"lost, then 404":              {[]int{lost, 404}, 2, !m.batch, m.batch},
+			"lost, 429, then 404":         {[]int{lost, 429, 404}, 3, !m.batch, m.batch},
+			"lost, then another 4xx":      {[]int{lost, 403}, 2, false, true},
+			"always lost":                 {[]int{lost}, 3, false, false},
+			"404 at once":                 {[]int{404}, 1, false, false},
+			"an answer that breaks off":   {[]int{cut}, 1, m.status == 204, false}, // a 204 has no body
+			"such a one after a lost one": {[]int{lost, cut}, 2, m.status == 204, false},
+		} {
+			t.Run(name+"/"+why, func(t *testing.T) {
+				var deletes atomic.Int32 // a handler can outlive its dropped connection
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if r.Method != http.MethodDelete { // the state, which nobody knows
+						status := http.StatusNotFound
+						if slices.Contains(tc.answers, 403) {
+							status = http.StatusForbidden
+						}
+						w.WriteHeader(status)
+
+						return
+					}
+					switch a := tc.answers[min(int(deletes.Add(1)), len(tc.answers))-1]; a {
+					case lost:
+						panic(http.ErrAbortHandler)
+					case hang:
+						<-r.Context().Done()
+					case cut:
+						w.WriteHeader(m.status)
+						if m.status == http.StatusOK {
+							_, _ = io.WriteString(w, "{")
+						}
+						_ = http.NewResponseController(w).Flush()
+						panic(http.ErrAbortHandler)
+					default:
+						w.WriteHeader(a)
+					}
+				}))
+				h := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
+				if tc.answers[0] == hang {
+					h.Timeout = 200 * time.Millisecond
+				}
+				err := m.call(t.Context(), monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(h), monobank.WithRetry(3, 1, 1))
+				h.CloseIdleConnections()
+				srv.Close()
+				assert.EqualValues(t, tc.deletes, deletes.Load())
+				assert.False(t, monobank.NotSent(err))
+				if tc.done {
+					require.NoError(t, err)
+
+					return
+				}
+				require.Error(t, err)
+				unknown := business.ErrOutcomeUnknown
+				if m.openBank {
+					unknown = openbanking.ErrOutcomeUnknown
+				}
+				if tc.unknown {
+					assert.ErrorIs(t, err, unknown)
+				} else {
+					assert.NotErrorIs(t, err, unknown)
+				}
+			})
+		}
+	}
+}
+
+// A DELETE of the caller's own is not: what a 404 on its repeat means is not
+// known.
+func TestDelete_ofTheCallerIsNotRepeatedAfterALostAnswer(t *testing.T) {
+	sent := 0
+	c := monobank.New(monobank.WithRetry(3, 1, 1), monobank.WithHTTPDoer(doFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+
+		return nil, io.ErrUnexpectedEOF
+	})))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, "/x", http.NoBody)
+	require.NoError(t, err)
+	require.ErrorIs(t, c.Do(req, nil), io.ErrUnexpectedEOF)
+	assert.Equal(t, 1, sent)
+}

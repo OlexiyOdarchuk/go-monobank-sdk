@@ -293,3 +293,56 @@ func TestDelete_hookWithACallOfItsOwn(t *testing.T) {
 		})
 	}
 }
+
+// repeatBank answers the first DELETE with 502, or first if it is not zero,
+// and the repeat with status and body.
+func repeatBank(t *testing.T, first, status int, body string) *Client {
+	t.Helper()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(first)
+
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+
+	return New("t", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+}
+
+// The rules of 2026-12-30 for a 4xx on a repeated delete.
+func TestDelete_repeatRefused(t *testing.T) {
+	batch := deleteCall{"DeleteContactsBatch", http.StatusOK, func(ctx context.Context, c *Client) error {
+		return c.DeleteContactsBatch(ctx, []string{testContactID})
+	}}
+	for _, tc := range append([]deleteCall{batch}, singleDeletes...) {
+		for _, r := range []struct {
+			first, status int
+			body          string
+			done, unknown bool
+		}{
+			{502, 404, `{}`, tc.name != batch.name, tc.name == batch.name},
+			{502, 404, ``, tc.name != batch.name, tc.name == batch.name},
+			{502, 404, `<html>`, false, true},
+			{502, 400, `{}`, false, true},
+			{502, 409, `{}`, false, true},
+			{429, 404, `{}`, false, false},
+			{429, 404, `<html>`, false, false},
+			{429, 400, `{}`, false, false},
+		} {
+			err := tc.call(t.Context(), repeatBank(t, r.first, r.status, r.body))
+			if r.done {
+				assert.NoError(t, err, "%s %v", tc.name, r)
+
+				continue
+			}
+			var api *monobank.APIError
+			require.ErrorAs(t, err, &api, "%s %v", tc.name, r)
+			assert.Equal(t, r.status, api.StatusCode)
+			assert.Equal(t, r.unknown, errors.Is(err, ErrOutcomeUnknown), "%s %v: %v", tc.name, r, err)
+		}
+	}
+}

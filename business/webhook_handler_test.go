@@ -835,8 +835,8 @@ func (s whCheckHook) Claim(ctx context.Context, key string) (ClaimState, error) 
 	return s.whClaims.Claim(ctx, key)
 }
 
-// The deduper's check runs on the context of the function, not on the
-// request's: the request ending meanwhile does not stop it.
+// The deduper's check has 2 s of its own, whatever EventTimeout is. The
+// request ending meanwhile does not stop it.
 func TestWebhookHandler_CheckContext(t *testing.T) {
 	for name, set := range map[string]func(*WebhookHandlerOptions, whCheckHook){
 		"Has":   func(o *WebhookHandlerOptions, s whCheckHook) { o.DedupContext = s },
@@ -851,7 +851,7 @@ func TestWebhookHandler_CheckContext(t *testing.T) {
 					set(o, whCheckHook{newWhStore(), newWhClaims(), func(store context.Context) error {
 						deadline, ok := store.Deadline()
 						assert.True(t, ok)
-						assert.Equal(t, 40*time.Second, time.Until(deadline))
+						assert.Equal(t, 2*time.Second, time.Until(deadline))
 						assert.Equal(t, "value", store.Value(whContextKey{}))
 						cancel()
 						synctest.Wait()

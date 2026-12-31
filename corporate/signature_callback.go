@@ -12,6 +12,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 )
 
 // DefaultSignatureCallbackMaxBodyBytes is the cap on the body of a monoKEP
@@ -53,8 +54,9 @@ type SignatureCallbackOptions struct {
 	// when the request does, so a write in progress still finishes when the
 	// sender stops waiting. The timeout only ends the context: an
 	// OnRequestID that ignores ctx runs on. The handler answers after
-	// OnRequestID returns, and http.Server.Shutdown waits for it, so give
-	// Shutdown's context more than EventTimeout.
+	// OnRequestID returns. When the program stops, call http.Server.Shutdown
+	// and then [SignatureCallbackHandler.WaitForHandlers], with a context that
+	// lasts longer than EventTimeout.
 	EventTimeout time.Duration
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
@@ -115,6 +117,8 @@ type SignatureCallbackOptions struct {
 type SignatureCallbackHandler struct {
 	opts    SignatureCallbackOptions
 	maxBody int64
+	// running counts the callbacks OnRequestID runs for, for WaitForHandlers.
+	running inprogress.Counter
 }
 
 // NewSignatureCallbackHandler validates opts and returns a handler. A nil
@@ -142,6 +146,22 @@ func NewSignatureCallbackHandler(opts SignatureCallbackOptions) (*SignatureCallb
 	}
 
 	return &SignatureCallbackHandler{opts: opts, maxBody: maxBody}, nil
+}
+
+// WaitForHandlers waits until OnRequestID has returned, or panicked, for every
+// callback it runs for, or until ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the sender has closed, and the program would end while
+// OnRequestID runs. Give both a context that lasts longer than EventTimeout.
+//
+// A callback has no signature, so it counts from the call of OnRequestID on;
+// a request the handler refuses never counts. WaitForHandlers stops nothing: a
+// callback that arrives meanwhile is processed and waited for as well.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many callbacks
+// are still being processed.
+func (h *SignatureCallbackHandler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "corporate")
 }
 
 // ServeHTTP implements http.Handler.
@@ -187,6 +207,7 @@ func (h *SignatureCallbackHandler) serve(w http.ResponseWriter, r *http.Request,
 	if timeout <= 0 {
 		timeout = defaultSignatureCallbackEventTimeout
 	}
+	defer h.running.Begin()()
 	// Not cancelled with the request: the sender hanging up must not stop
 	// OnRequestID halfway through a write.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)

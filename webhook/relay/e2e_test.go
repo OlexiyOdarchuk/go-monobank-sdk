@@ -276,8 +276,7 @@ func (*stuckRecord) Add(context.Context, string) error { return nil }
 
 // lockWaitHandler is a handler over r with NoDedup and the given EventTimeout.
 // With the record of r held by a delivery, a second delivery of the same event
-// through it waits inside Forward until its own EventTimeout ends. Two
-// handlers over one relay give the two deliveries different timeouts.
+// through it waits inside Forward.
 func lockWaitHandler(t *testing.T, r *Relay, eventTimeout time.Duration, onError func(error)) *webhook.Handler {
 	t.Helper()
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
@@ -293,86 +292,102 @@ func lockWaitHandler(t *testing.T, r *Relay, eventTimeout time.Duration, onError
 	return h
 }
 
-// When the context of a delivery ends while Forward waits for a concurrent
-// delivery of the same event, the bank gets 503, a temporary failure, with
-// the text and headers the 500 had. A store that ignores the context lets
-// the first delivery finish with 200, and the event is queued once; one that
-// honours it fails the first one too, later, with its own context.
+// When 3 s have passed since a delivery arrived and a concurrent one of the
+// same event is still in the record's store, the bank gets 503, a temporary
+// failure, with the text and headers a 500 has. EventTimeout, 1 s here, ends
+// neither wait. The store ignores its context, so the first delivery finishes
+// with 200 once the store answers, and the event is queued once.
 //
 // The test runs on the fake clock of a bubble, and nothing in it waits for the
-// scheduler. The first delivery has the longer EventTimeout, so the second
-// one's wait is the first to end, at a time the clock fixes. The first stays
-// inside the store until its own context ends (a store that honours it) or
-// until the test releases it, which for a store that ignores the context is
-// done only after that context has ended.
-func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) {
-	const (
-		firstTimeout  = 2 * time.Second
-		secondTimeout = time.Second
-	)
-	for _, tc := range []struct {
-		name         string
-		honorContext bool
-		first        int
-		queued       int
-		firstEnds    time.Duration // when the first delivery is answered
-	}{
-		{"a store that ignores the context", false, http.StatusOK, 1, secondTimeout + firstTimeout},
-		{"a store that honours the context", true, http.StatusServiceUnavailable, 0, firstTimeout},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				l := &attemptLog{answer: answerWith(ok200)}
-				record := newStuckRecord(tc.honorContext)
-				r := newRelay(t, Options{Record: record}, l)
-				t.Cleanup(func() { shutdownNow(t, r) })
-				var reportedFirst, reportedSecond errs
-				first := lockWaitHandler(t, r, firstTimeout, reportedFirst.add)
-				second := lockWaitHandler(t, r, secondTimeout, reportedSecond.add)
-				body := stmt("acc", "tx1", -1)
-				start := time.Now()
+// scheduler.
+func TestWaitForTheSameEventIsAnsweredWith503(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		record := newStuckRecord(false)
+		r := newRelay(t, Options{Record: record}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var reported errs
+		h := lockWaitHandler(t, r, time.Second, reported.add)
+		body := stmt("acc", "tx1", -1)
 
-				firstReq, secondReq := fromBank(t, body), fromBank(t, body)
-				firstResp, secondResp := httptest.NewRecorder(), httptest.NewRecorder()
-				firstAnswered := make(chan time.Duration)
-				go func() {
-					first.ServeHTTP(firstResp, firstReq)
-					firstAnswered <- time.Since(start)
-				}()
-				<-record.entered
-				second.ServeHTTP(secondResp, secondReq)
-				secondAnswered := time.Since(start)
+		firstReq, secondReq := fromBank(t, body), fromBank(t, body)
+		first := make(chan int)
+		go func() { first <- serveBank(h, firstReq) }()
+		<-record.entered
+		start := time.Now()
+		second := httptest.NewRecorder()
+		h.ServeHTTP(second, secondReq)
 
-				assert.Equal(t, secondTimeout, secondAnswered, "the wait ended with the second delivery's context")
-				assert.Equal(t, http.StatusServiceUnavailable, secondResp.Code)
-				assert.Equal(t, "relay failed\n", secondResp.Body.String())
-				assert.Equal(t, http.Header{
-					"Content-Type":           {"text/plain; charset=utf-8"},
-					"X-Content-Type-Options": {"nosniff"},
-				}, secondResp.Header())
-				assert.Contains(t, reportedSecond.text(),
-					"relay: wait for a concurrent delivery of the same event: context deadline exceeded")
-				assert.Zero(t, l.count(), "nothing is queued while the first delivery is in the store")
+		assert.Equal(t, 3*time.Second, time.Since(start))
+		assert.Equal(t, http.StatusServiceUnavailable, second.Code)
+		assert.Equal(t, "relay failed\n", second.Body.String())
+		assert.Equal(t, http.Header{
+			"Content-Type":           {"text/plain; charset=utf-8"},
+			"X-Content-Type-Options": {"nosniff"},
+		}, second.Header())
+		assert.Contains(t, reported.text(),
+			"relay: wait for a concurrent delivery of the same event: it was still being processed 3 s after this one arrived")
+		assert.Zero(t, l.count(), "nothing is queued while the first delivery is in the store")
 
-				if !tc.honorContext {
-					// The first delivery's own context ends while it is in the
-					// store, which ignores it; only then is it released, so it
-					// must still finish with 200 and queue the event.
-					time.Sleep(firstTimeout)
-					close(record.release)
-				}
-				assert.Equal(t, tc.firstEnds, <-firstAnswered)
-				assert.Equal(t, tc.first, firstResp.Code)
-				synctest.Wait()
-				assert.Equal(t, tc.queued, l.count())
-				if tc.honorContext {
-					assert.Contains(t, reportedFirst.text(), "relay: record check: context deadline exceeded")
-				} else {
-					assert.Empty(t, reportedFirst.text())
-				}
-			})
-		})
-	}
+		close(record.release)
+		assert.Equal(t, http.StatusOK, <-first)
+		synctest.Wait()
+		assert.Equal(t, 1, l.count())
+	})
+}
+
+// A record's store that does not answer within 2 s: both deliveries get 503,
+// the second after it waited for the first, and nothing is queued.
+func TestRecordThatHangsIsAnsweredWith503(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		record := newStuckRecord(true)
+		r := newRelay(t, Options{Record: record}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var reported errs
+		h := lockWaitHandler(t, r, time.Second, reported.add)
+		body := stmt("acc", "tx1", -1)
+
+		firstReq, secondReq := fromBank(t, body), fromBank(t, body)
+		start := time.Now()
+		type answer struct {
+			status int
+			after  time.Duration
+		}
+		first := make(chan answer, 1)
+		go func() { first <- answer{serveBank(h, firstReq), time.Since(start)} }()
+		<-record.entered
+		assert.Equal(t, http.StatusServiceUnavailable, serveBank(h, secondReq))
+		assert.Equal(t, 4*time.Second, time.Since(start))
+		assert.Equal(t, answer{http.StatusServiceUnavailable, 2 * time.Second}, <-first)
+		assert.Contains(t, reported.text(), "relay: record check: context deadline exceeded")
+		assert.Zero(t, l.count())
+	})
+}
+
+// The bank hanging up while the record's store is asked does not stop the
+// event: it is queued and processed.
+func TestBankHangingUpDuringTheRecordCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		record := newStuckRecord(true)
+		r := newRelay(t, Options{Record: record}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var reported errs
+		h := lockWaitHandler(t, r, time.Second, reported.add)
+		ctx, hangUp := context.WithCancel(t.Context())
+		req := fromBank(t, stmt("acc", "tx1", -1)).WithContext(ctx)
+		answered := make(chan int, 1)
+		go func() { answered <- serveBank(h, req) }()
+		<-record.entered
+		hangUp()
+		synctest.Wait()
+		close(record.release)
+		assert.Equal(t, http.StatusOK, <-answered)
+		synctest.Wait()
+		assert.Equal(t, 1, l.count())
+		assert.Empty(t, reported.text())
+	})
 }
 
 // A panic in the handler's OnError, called for the failed wait, does not reach

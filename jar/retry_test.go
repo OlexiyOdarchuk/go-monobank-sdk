@@ -658,18 +658,30 @@ func TestRetry_brokenBodyOfTransientStatus(t *testing.T) {
 	}
 }
 
-// A 200 whose body breaks off has no jar to return: it is a failed read,
-// and it is not retried, as before.
+// A 200 whose body breaks off has no jar to return: it is a failed read, and
+// is repeated as one without an answer.
 func TestRetry_brokenBodyOf200IsAFailedRead(t *testing.T) {
+	broken := bankStep{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}
+	for name, look := range map[string]func(context.Context, *jar.Client) error{
+		"ByLongID":  func(ctx context.Context, c *jar.Client) error { _, err := lookUp(ctx, c); return err },
+		"ByShortID": func(ctx context.Context, c *jar.Client) error { _, err := c.ByShortID(ctx, "abc123"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{broken, broken, broken, {status: 200}}}
+				err := look(t.Context(), clientOver(t, s))
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				require.ErrorContains(t, err, "jar: read response body")
+				assert.Equal(t, 3, s.count())
+			})
+		})
+	}
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}, {status: 200}}}
-
+		s := &scriptedBank{steps: []bankStep{broken, {status: 200}}}
 		info, err := lookUp(t.Context(), clientOver(t, s))
-
-		assert.Nil(t, info)
-		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-		require.ErrorContains(t, err, "jar: read response body")
-		assert.Equal(t, 1, s.count())
+		require.NoError(t, err)
+		assert.NotNil(t, info)
+		assert.Equal(t, 2, s.count())
 	})
 }
 

@@ -188,11 +188,12 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 	var body answerBody
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
-		if body.received {
+		switch {
+		case !body.received:
+			return nil, err
+		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
 			return nil, payslipOutcomeError{err}
 		}
-
-		return nil, err
 	}
 
 	return body.Bytes(), nil
@@ -358,3 +359,8 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 
 	return item, r.Amount != nil, nil
 }
+
+// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
+// with a success and without the id of what it made.
+var errNoIDOfWrite = fmt.Errorf(
+	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))

@@ -12,12 +12,15 @@ const maxLineCharacters = 512
 // Line returns the first 512 characters of s, escaped by [Escape], with
 // an ellipsis if there were more. The characters are counted before the
 // escaping, so the cut never falls inside an escape.
-func Line(s string) string {
+func Line(s string) string { return Escape(Short(s)) }
+
+// Short is [Line] without the escaping, for JSON, which has its own.
+func Short(s string) string {
 	if cut := First(s, maxLineCharacters); len(cut) < len(s) {
-		return Escape(cut) + "…"
+		return cut + "…"
 	}
 
-	return Escape(s)
+	return s
 }
 
 // Escape returns s as valid UTF-8 on one line, with every character that

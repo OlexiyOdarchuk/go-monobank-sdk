@@ -103,6 +103,16 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 	return b.Buffer.ReadFrom(r)
 }
 
+// Truncate is what [monobank.Client.Do] calls before it repeats a read whose
+// answer broke off: the next attempt starts anew.
+func (b *answerBody) Truncate(n int) {
+	b.Buffer.Truncate(n)
+	b.arrived = false
+}
+
+// WholeAnswer tells it that no other answer is needed.
+func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(b.Bytes()) }
+
 // send sends req. err is for a request without a 200 or one of the statuses
 // in also, as the client returns it. cut says why the body did not come
 // whole; body is then what did come.
@@ -119,13 +129,13 @@ func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err err
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
 // same. id is the id of the operation, "" if the request has none. Whatever
 // the body is, the write is done, unless there is an errCode in it, or there
-// may have been one in the part that was cut off.
+// may have been one in the part that was cut off: see [jsonfield.Whole].
 func (c *Client) sendWrite(req *http.Request, id string) error {
 	body, cut, err := c.send(req, http.StatusNoContent)
 	if err != nil {
 		return err
 	}
-	if json.Valid(body) {
+	if jsonfield.Whole(body) {
 		cut = nil
 	}
 	o, _ := parseAnswer(body, cut)

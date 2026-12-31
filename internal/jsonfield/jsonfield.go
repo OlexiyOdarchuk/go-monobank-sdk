@@ -103,6 +103,15 @@ func NotJSON(err error) error {
 	return err
 }
 
+// Whole reports whether data, of which the end was cut off, is a whole object,
+// list or string. A number could have lost digits, and true, false and null
+// are not what the bank answers a request that changes something with.
+func Whole(data []byte) bool {
+	data = bytes.TrimSpace(data)
+
+	return len(data) > 0 && strings.IndexByte(`{["`, data[0]) >= 0 && json.Valid(data)
+}
+
 // namesField reports whether the type that decodes itself says in its error
 // where the fault is, by a method NamesField, and so without a value.
 func namesField(err error) bool {

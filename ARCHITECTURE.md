@@ -29,12 +29,15 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/baseurl       checks the base URL given to a client                -
 internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
+internal/dedupclaim    asks a deduper for an event, within 2 s               -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
+internal/inprogress    counts verified deliveries, for WaitForHandlers       -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
+internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
@@ -185,7 +188,9 @@ the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate op
 that. After a failure of the network it is not known whether the server got the request, so
 only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
 `Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
-monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
+monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. The deletes that
+go through `internal/repeated` are, if no answer began (`internal/lostanswer`; decision of
+2026-12-31): the SDK knows what a 404 on their repeat means. An attempt that
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
 `NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
@@ -199,8 +204,22 @@ standard transport, because another one may not report its connections: an `*htt
 whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
 caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
 `RegisterProtocol` cannot be seen from outside.
-Such an attempt does not count as sent (`notsent.Tracker.Sent`) where `business` and `openbanking` read a 4xx on a
-repeated `DELETE`. An answer that breaks off is an error without a retry. A `Retry-After` within the cap is
+Such an attempt, like one answered with 429 or another refusal, does not count as carried out
+where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
+the rules (decision of 2026-12-30): after an attempt that may have been carried out, which for
+these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
+`DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
+
+An answer that breaks off is a failure of the network too, so the same calls are repeated, but
+for the deletes.
+For a call that changes something, an unusable answer with an expected status (broken off, over
+the limit, not the JSON expected) is an error that says that the operation may have been done.
+The root client adds it once, also for a call without a response body; a package that
+words it itself passes an `io.Writer`, and then the client adds nothing. A success status that
+was not expected (202) is no refusal, so its `APIError` says the same; a method that returns only
+an error and expects 200 takes a 204 for done (decision of 2026-12-31). A whole JSON object, list
+or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an attempt with an
+`Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
 not begun either. That error, and the one of a context that ends or a rate limiter that
@@ -459,7 +478,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   and `jar.APIError` do the same with their code and text, and `installment.APIError` with
   its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
+  have their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the
+  root one is. The codes of `acquiring` and `jar` have the same limit of
   512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's
@@ -743,7 +763,7 @@ the relay nor the caller's functions; the personal spec describes a `GET` check 
 and monobank support (December 2026) said no test request is sent when the personal
 address is set. A body of one space or `{}` is not empty and is verified as any
 other. Concurrent requests share one fetch, which is not tied to the request that
-started it. A request waits for it at most 3 s, inside monobank's 5 s budget for the whole
+started it. A request waits for it until 3 s after its arrival, inside monobank's 5 s budget for the whole
 response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
 fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and
 its key serves the next delivery. A provider that never returns is abandoned at that
@@ -775,7 +795,8 @@ status are not given to the caller, who ignores ids not received from
 `Client.SignatureCreate` and reads the state with `Client.SignatureStatus`. An id with a
 control character or over 1 KiB is refused with 400. `OnRequestID` runs like `OnRequest`
 above, bounded by `EventTimeout` (30 s) and not by the request, but repeats and parallel
-callbacks of one id are not merged. A callback may never arrive, so the caller also polls
+callbacks of one id are not merged. For `WaitForHandlers` a callback counts while
+`OnRequestID` runs, as it has no signature to check first. A callback may never arrive, so the caller also polls
 the state while the request is valid (72 h).
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
@@ -875,12 +896,32 @@ values but not its cancellation, bounded by `EventTimeout` (30 s by default, und
 after which monobank delivers a personal event again). monobank hangs up after 5 s; without
 this a database write in the function would stop halfway and the event would not be
 recorded. The corporate webhook retries right away, so its first retry can arrive while the
-first `OnRequest` still runs; the retry waits for it and finds the event recorded. In
-`webhook`, `acquiring` and `corporate` the same context covers the deduper's check, so once a delivery
-holds its key, a hang-up cannot leave it claimed but neither completed nor released;
-`Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
-duplicate still runs on the request's context. The handler answers only after the function
-returns, so `http.Server.Shutdown` waits for it.
+first `OnRequest` still runs; the retry waits for it and finds the event recorded. Nothing
+from the deduper's check on ends with the request, so once a delivery holds its key, a
+hang-up cannot leave it claimed but neither completed nor released.
+
+The function's context is made just before the function runs, so what comes earlier takes
+nothing from `EventTimeout`. The earlier steps have limits of their own. Waiting for a
+concurrent duplicate runs on the request's context, and until 3 s after the delivery arrived
+(`keylock.Left`): then the answer is 503, `OnError` hears of it, and the bank repeats the
+delivery. The 3 s are one budget of a delivery: the wait for the bank's key (`keycache`) and
+those of the relay end by then too. Every call of the deduper's store, and of the relay's
+`Options.Record`, gets 2 s on a detached context; a check (`Has`, `Claim`) that fails or takes
+longer is answered 503. So a delivery gets to the function within 3 s + 2 s, the bank's 5 s,
+except that a body may take `BodyTimeout`, longer than the 3 s, and a relay's `Record` can add
+2 s for its check and 2 s for its record. The limits only end a context: a store that ignores it
+is waited for. A `Claim` that failed may have taken the key. `internal/dedupclaim` releases it
+when `Claim` gave its token with the error, in 2 s more, so that 503 can come after 7 s; without
+one it could be another replica's, so it is left to the store's lease. A free key is taken
+however late it is. The direct calls of monobank-rs have the same limit.
+
+The handler answers only after the function returns. `http.Server.Shutdown` waits for that
+over HTTP/1, but over HTTP/2 not once the sender has closed the connection. So each receiver
+counts its deliveries (`internal/inprogress`), and `WaitForHandlers(ctx)` waits until none is
+left or `ctx` ends. A delivery counts from the moment its signature is verified until the
+function has returned or panicked and the result is recorded; a request whose signature does
+not verify never counts. It stops nothing, and a delivery that arrives meanwhile is waited for
+too. The goroutine that builds a report of undocumented behaviour is not counted.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
@@ -897,8 +938,8 @@ process (`internal/keylock`), and in `acquiring` all states of one invoice are, 
 `NoDedup` too: the docs tell the shop to compare `modifiedDate` with what it stored, a read
 and a write that two states must not do at once. That orders nothing and does not reach other
 processes, so the comparison stays the shop's. A repeat that arrives while the first is still in the
-caller's function waits and then finds the event recorded. If its request ends while it
-waits, it is answered 503, so monobank delivers it again. This does not cover several
+caller's function waits and then finds the event recorded. 3 s after it arrived, or when its
+request ends, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
@@ -964,8 +1005,9 @@ outside the module implements it; unsealing later breaks nobody, sealing later w
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
 relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
 function; an error from it releases the claim and is answered 500 (503 while stopping, and
-503 when the relay's record store cannot be asked or when the delivery's context ends while
-`Forward` waits for a concurrent delivery of the same event: temporary failures), so the
+503 when the relay's record store cannot be asked or when
+`Forward` waits for a concurrent delivery of the same event until 3 s after this one arrived:
+temporary failures), so the
 bank delivers the event again. `Forward` marks those two errors with `relayseal.Temporary`,
 which the handler finds with `errors.As`; the type is internal, so the public API did not
 grow for it, and the store's error and the context error stay reachable through
@@ -1274,8 +1316,9 @@ The SDK starts goroutines in four packages, at eight `go` statements.
   the answer to be written; `http.Server.Shutdown` does.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
-work. Give each a context with a timeout, and a container a grace period longer than the
-sum of the two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+work, and `WaitForHandlers` of the handler after it. Give the relay one context with a
+timeout and the other two another, and a container a grace period longer than the sum of the
+two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
 relay sets its stop flag under a lock that `Forward` holds for reading from its stop
 check through its last enqueue; a full queue is reported to `OnError` after that lock is
 released, so `Shutdown` does not wait for the callback. A delivery is either queued
@@ -1312,7 +1355,8 @@ relay itself, does not hold up other events or checks. The per-event record lock
 exception, by design: a full queue and a failed `Record.Add` are reported under it, a target's
 late `Match` runs under it, and only a repeat of the same event waits for it (a
 `webhook.Handler` also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
-That wait ends with the context of the delivery, and the handler answers it 503.
+That wait ends 3 s after the delivery arrived, or with its context, and the handler answers
+it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`

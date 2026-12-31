@@ -73,6 +73,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -169,6 +170,12 @@ const MaxResponseBytes = 1 << 20
 // by design, so a link or jar id the bank repeats there reaches the error
 // text. Only errors from the transport are scrubbed, of the request URL
 // and, in [Client.ByLongID], the jar id.
+//
+// fmt with every verb and slog print the text of Error, and encoding/json
+// writes the fields without Body, with each text cut as in Error. A type
+// that embeds *APIError gets its Format, LogValue and MarshalJSON too, so it
+// prints as the APIError alone: give it methods of its own, or keep the error
+// in a named field and return it from Unwrap.
 type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. It is empty when the body has none
@@ -212,6 +219,21 @@ func (e *APIError) Error() string {
 	}
 
 	return msg
+}
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// MarshalJSON writes the fields without Body, with each text cut as in Error.
+func (e APIError) MarshalJSON() ([]byte, error) {
+	type fields APIError // without this method
+	e.ErrCode, e.ErrText = banktext.Short(e.ErrCode), banktext.Short(e.ErrText)
+	e.ErrorDescription = banktext.Short(e.ErrorDescription)
+
+	return json.Marshal(fields(e))
 }
 
 // scrubURL returns err's chain without the request URL, the jar id or
@@ -563,11 +585,10 @@ func isInsecureBaseURL(u string) bool {
 // [ErrEmptyJarID] without sending a request.
 //
 // A 429, a 5xx answer and a failure of the network (a refused connection, a
-// timeout) are retried by default, up to 3 attempts in total (see
+// timeout, an answer that breaks off) are retried by default, up to 3 attempts in total (see
 // [WithRetry] for the numbers, and to turn that off). What comes back after
-// the last attempt is the error of that attempt. A 404, any other status, a
-// 200 that reports an error and an answer that breaks off are returned at
-// once.
+// the last attempt is the error of that attempt. A 404, any other status and
+// a 200 that reports an error are returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without jarId, amount or currency (null
@@ -611,7 +632,7 @@ func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID str
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
-		return nil, networkFailure(ctx, scrubURL(err, u, safeURL, longJarID))
+		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -620,7 +641,7 @@ func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID str
 	// 5xx is still retried and still reaches the caller as the bank's
 	// answer, as in the shared client.
 	if err != nil && resp.StatusCode == http.StatusOK {
-		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL, longJarID))
+		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL, longJarID))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
@@ -744,8 +765,7 @@ type shortIDRequest struct {
 // turn that off). A 429 can cost up to two more requests to this host, which
 // has stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
 // after the last attempt is the error of that attempt. A 404, any other
-// status, a 200 that reports an error and an answer that breaks off are
-// returned at once.
+// status and a 200 that reports an error are returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without any of extJarId, longJarId,
@@ -802,14 +822,14 @@ func (c *Client) byShortID(ctx context.Context, call *notsent.Call, body []byte)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
-		return nil, networkFailure(ctx, scrubURL(err, u, safeURL))
+		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
 	// As in byLongID: only a 200 needs its body whole, and for any other
 	// status a body that breaks off must not hide the status.
 	if err != nil && resp.StatusCode == http.StatusOK {
-		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL))
+		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
