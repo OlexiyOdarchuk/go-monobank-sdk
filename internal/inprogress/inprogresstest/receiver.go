@@ -56,6 +56,10 @@ type Receiver struct {
 	// waits 2 s for its key, or for the tokens, when it comes over 30 s after
 	// the first one.
 	SlowKey func(t *testing.T, hooks Hooks) (Handler, *http.Request)
+	// HangingKey, when set, makes a handler whose key provider answers the
+	// first given calls and then hangs until its context ends, and a request
+	// like Signed that needs one call more.
+	HangingKey func(t *testing.T, hooks Hooks, given int) (Handler, *http.Request)
 	// WithTokens makes a handler like New, with [TokenStore] of tokens as its
 	// DedupToken.
 	WithTokens func(t *testing.T, hooks Hooks, tokens *Tokens) Handler
@@ -156,6 +160,10 @@ func (r Receiver) Check(t *testing.T) {
 	t.Run("limit after a slow body", r.slowBody)
 	if r.SlowKey != nil {
 		t.Run("limit after a slow key", r.slowKey)
+	}
+	if r.HangingKey != nil {
+		t.Run("a key that hangs, first load", func(t *testing.T) { r.keyHangs(t, 0) })
+		t.Run("a key that hangs, refresh", func(t *testing.T) { r.keyHangs(t, 1) })
 	}
 	t.Run("request ends first", r.requestEnds)
 	t.Run("a store that hangs", r.storeHangs)
@@ -304,6 +312,40 @@ func (r Receiver) slowBody(t *testing.T) {
 		slow.Body = slowBody{slow.Body}
 		r.blocking(t).budget(t, r.Signed(t), slow)
 	})
+}
+
+// The wait for the key counts from the arrival, so the body takes from it.
+func (r Receiver) keyHangs(t *testing.T, given int) {
+	synctest.Test(t, func(t *testing.T) {
+		var errs []error
+		h, req := r.HangingKey(t, Hooks{
+			OnEvent: func(context.Context) error { return nil },
+			OnError: func(err error) { errs = append(errs, err) },
+			Store:   new(Store),
+		}, given)
+		if given > 0 { // the first key; another may be asked for 30 s later
+			want(t, "the first", <-serve(h, r.Signed(t)), http.StatusOK)
+			time.Sleep(31 * time.Second)
+		}
+		req.Body = slowBody{req.Body}
+		start := time.Now()
+		want(t, "status", <-serve(h, req), http.StatusServiceUnavailable)
+		want(t, "answered after", time.Since(start), limit)
+		if len(errs) == 0 || !errors.Is(errs[0], context.DeadlineExceeded) {
+			t.Errorf("OnError got %v, want the error of the ended time", errs)
+		}
+		time.Sleep(time.Minute) // the call for the key ends
+	})
+}
+
+// Hang waits until ctx ends when call is over given.
+func Hang(ctx context.Context, call, given int) error {
+	if call <= given {
+		return nil
+	}
+	<-ctx.Done()
+
+	return ctx.Err()
 }
 
 type slowBody struct{ io.ReadCloser }

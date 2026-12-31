@@ -70,7 +70,36 @@ func TestBankRequestHandler_Waits(t *testing.T) {
 
 			return h, r
 		},
+		HangingKey: func(t *testing.T, hooks inprogresstest.Hooks, given int) (inprogresstest.Handler, *http.Request) {
+			h, err := NewBankRequestHandler(BankRequestOptions{
+				Keys:         &hangingKeys{fakeKeys{keys: []*bank.ServerKey{signer.key}}, given},
+				OnRequest:    func(ctx context.Context, _ []byte) error { return hooks.OnEvent(ctx) },
+				OnError:      hooks.OnError,
+				DedupContext: hooks.Store,
+			})
+			require.NoError(t, err)
+			r := request(stranger.sign([]byte(body)))(t)
+			r.Header.Set("X-Key-Id", "2")
+
+			return h, r
+		},
 	}.Check(t)
+}
+
+// hangingKeys gives the key the given number of times, and then hangs.
+type hangingKeys struct {
+	fakeKeys
+
+	given int
+}
+
+func (k *hangingKeys) ServerKey(ctx context.Context) (*bank.ServerKey, error) {
+	key, err := k.fakeKeys.ServerKey(ctx)
+	if herr := inprogresstest.Hang(ctx, k.count(), k.given); herr != nil {
+		return nil, herr
+	}
+
+	return key, err
 }
 
 // slowKeys gives every key but the first after 2 s.

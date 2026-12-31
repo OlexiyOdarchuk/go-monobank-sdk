@@ -41,6 +41,9 @@ type Deduper interface {
 // answers when a call fails. The order of the calls and the keys are the
 // same as for Deduper.
 //
+// Each call gets 2 s; return ctx.Err() when they run out: the handler cannot
+// stop a call that ignores its context.
+//
 // Report a failure by returning an error, not by panicking: the handler
 // does not recover from a panic in Has or Add, and a key whose Add
 // panicked can be handled again by a repeated delivery.
@@ -73,27 +76,25 @@ const (
 // [WebhookHandlerOptions.DedupClaim], which also says how the handler
 // answers when a call fails. Keys are the same as for [Deduper].
 //
-// Claim must be atomic for everyone sharing the store: of several
-// concurrent Claims of an absent key exactly one returns ClaimAcquired (for
-// example Redis SET key value NX PX lease, or SQL INSERT … ON CONFLICT DO
-// NOTHING). A claim that is neither completed nor released should expire
-// after a lease, so an instance that stopped inside OnEvent does not hold
-// the key forever. The lease has to be longer than
-// [WebhookHandlerOptions.EventTimeout] plus 4 s (34 s with the default),
-// since Claim itself may take 2 s, OnEvent then runs that long and Complete
-// gets 2 s,
-// and shorter than the retry interval (4 minutes per bank support,
-// 2026-12-24). With the default EventTimeout, 60 s is a good value. Complete
-// marks the key done, for good if the store allows it; Release drops the
-// claim, so the next delivery runs OnEvent.
+// Claim must be atomic for everyone sharing the store: of several concurrent
+// Claims of an absent key exactly one returns ClaimAcquired (for example Redis
+// SET key value NX PX lease, or SQL INSERT … ON CONFLICT DO NOTHING). A claim
+// that is neither completed nor released should expire after a lease, so an
+// instance that stopped inside OnEvent does not hold the key forever. The
+// lease has to be longer than [WebhookHandlerOptions.EventTimeout] plus 4 s
+// (34 s with the default), since Claim itself may take 2 s, OnEvent then runs
+// that long and Complete gets 2 s, and shorter than the retry interval (4
+// minutes per bank support, 2026-12-24). With the default EventTimeout, 60 s
+// is a good value. Complete marks the key done, for good if the store allows
+// it; Release drops the claim, so the next delivery runs OnEvent.
 //
-// Claim gets 2 s of its own, on a context that the request ending does not
-// cancel. When they run out it should return ctx.Err(), and the delivery is
-// answered 503. The handler calls Complete or
+// Each call gets 2 s; return ctx.Err() when they run out: the handler cannot
+// stop a call that ignores its context. The context does not end with the
+// request. A Claim that fails is answered 503. The handler calls Complete or
 // Release only for a key it acquired, once, on a context that the request
-// ending does not cancel, bounded by 2 s. Within one handler a key is held
-// by one request at a time, and a claim that expired and was acquired by
-// someone else cannot be told from it here: see [TokenDeduper].
+// ending does not cancel, bounded by 2 s. Within one handler a key is held by
+// one request at a time, and a claim that expired and was acquired by someone
+// else cannot be told from it here: see [TokenDeduper].
 //
 // A Claim that returns an error may still have taken the key in the store
 // (for example when the reply was lost or came after the 2 s). The handler
@@ -130,12 +131,20 @@ type ClaimDeduper interface {
 // The handler treats that error as any other of Complete or Release: the event
 // is handled, the answer stays 200, and OnError gets the error.
 //
-// A Claim that fails may still have taken the key in the store, for example when
-// its 2 s ran out before the reply came. Return the token with the error then,
-// if the token was made before the store was asked: the handler answers 503 and
-// calls Release with that token, which frees the key if it was taken. The error
-// of this Release is not reported. Without a token the key stays held until the
-// lease ends.
+// A Claim that fails may still have taken the key in the store, for example
+// when its 2 s ran out before the reply came. Return the token with the error
+// then, if the token was made before the store was asked: the handler answers
+// 503 and calls Release with that token, which frees the key if it was taken.
+// The error of this Release is not reported. The Release gets 2 s too and the
+// 503 comes after it, up to 7 s after the delivery arrived. A claim that the
+// store takes only after the Release stays until the lease ends, as does one
+// without a token.
+//
+// The token has to be the one this call made, never one read from the store:
+// with that one the handler would release another claim.
+//
+// Each call gets 2 s; return ctx.Err() when they run out: the handler cannot
+// stop a call that ignores its context.
 type TokenDeduper interface {
 	// Claim acquires key, or reports that it is done or held by someone
 	// else. The token counts with ClaimAcquired and

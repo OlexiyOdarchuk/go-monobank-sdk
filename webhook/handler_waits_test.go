@@ -58,6 +58,18 @@ func TestHandler_Waits(t *testing.T) {
 
 			return h, signedPOST(body, signWith(t, otherPrivKey(), body), "2")
 		},
+		// The new key's owner signs, so the old key does not do.
+		HangingKey: func(t *testing.T, hooks inprogresstest.Hooks, given int) (inprogresstest.Handler, *http.Request) {
+			h, err := NewHandler(context.Background(), Options{
+				Keys:         &hangingKeys{given: given},
+				OnEvent:      func(ctx context.Context, _ *Response) error { return hooks.OnEvent(ctx) },
+				OnError:      hooks.OnError,
+				DedupContext: hooks.Store,
+			})
+			require.NoError(t, err)
+
+			return h, signedPOST(body, signWith(t, strangerKey(), body), "2")
+		},
 	}.Check(t)
 }
 
@@ -71,6 +83,18 @@ func (k *rotatingKeys) ServerKey(context.Context) (*bank.ServerKey, error) {
 	}
 
 	return &bank.ServerKey{ID: strconv.Itoa(k.calls), PubKey: &otherPrivKey().PublicKey}, nil
+}
+
+// hangingKeys gives key 1 the given number of times, and then hangs.
+type hangingKeys struct{ calls, given int }
+
+func (k *hangingKeys) ServerKey(ctx context.Context) (*bank.ServerKey, error) {
+	k.calls++
+	if err := inprogresstest.Hang(ctx, k.calls, k.given); err != nil {
+		return nil, err
+	}
+
+	return &bank.ServerKey{ID: "1", PubKey: &otherPrivKey().PublicKey}, nil
 }
 
 // OnUnknownType cannot ask for another delivery, so it runs although the

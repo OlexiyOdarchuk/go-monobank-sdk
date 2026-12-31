@@ -117,11 +117,11 @@ type CallbackHandlerOptions struct {
 
 	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// OnEvent's context keeps the request's values but does not end when the request does, so a database write in
-	// OnEvent still finishes, and is recorded by the deduper, when the
-	// bank stops waiting or the connection drops. [ClaimDeduper] says how
-	// long its lease has to be. The timeout only ends the context: an
-	// OnEvent that ignores ctx runs on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does, so a database write in OnEvent still finishes, and is
+	// recorded by the deduper, when the bank stops waiting or the connection
+	// drops. [ClaimDeduper] says how long its lease has to be. The timeout
+	// only ends the context: an OnEvent that ignores ctx runs on.
 	//
 	// The time before OnEvent is not part of it: up to 3 s after the
 	// callback arrived for the wait for another callback of its order, then
@@ -470,8 +470,9 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 // key failed, it still acks (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two callbacks from both running it.
 //
-// From the deduper's check on nothing ends with the request: once a callback holds the key, a dropped connection
-// cannot leave it claimed but neither completed nor released.
+// From the deduper's check on nothing ends with the request: once a callback
+// holds the key, a dropped connection cannot leave it claimed but neither
+// completed nor released.
 func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, info *OrderStateInfo) {
 	unlock, err := h.inflight.LockWithin(r.Context(), info.OrderID, keylock.Left(arrived))
 	if err != nil {

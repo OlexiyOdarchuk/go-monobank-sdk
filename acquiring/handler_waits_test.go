@@ -74,5 +74,24 @@ func TestWebhookHandler_Waits(t *testing.T) {
 
 			return h, request(stranger.Sign(t, body))(t)
 		},
+		HangingKey: func(t *testing.T, hooks inprogresstest.Hooks, given int) (inprogresstest.Handler, *http.Request) {
+			calls := 0
+			h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{
+				Keys: funcPubKeyProvider(func(ctx context.Context) (*ServerKey, error) {
+					calls++
+					if err := inprogresstest.Hang(ctx, calls, given); err != nil {
+						return nil, err
+					}
+
+					return keyOf(signer), nil
+				}),
+				OnEvent:      func(ctx context.Context, _ *InvoiceStatusResponse) error { return hooks.OnEvent(ctx) },
+				OnError:      hooks.OnError,
+				DedupContext: hooks.Store,
+			})
+			require.NoError(t, err)
+
+			return h, request(stranger.Sign(t, body))(t)
+		},
 	}.Check(t)
 }

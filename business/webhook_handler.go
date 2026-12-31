@@ -167,10 +167,10 @@ type WebhookHandlerOptions struct {
 	// (see [Deduper]), and make OnEvent safe to run twice.
 	//
 	// Deliveries of one payment are serialized within this handler: a repeat
-	// waits for the first to finish and then finds it recorded. One that
-	// still waits 3 s after it arrived, or whose request ends meanwhile, is answered 503. With several instances,
-	// two of them can still process the same event at once; DedupClaim
-	// prevents that.
+	// waits for the first to finish and then finds it recorded. One that still
+	// waits 3 s after it arrived, or whose request ends meanwhile, is answered
+	// 503. With several instances, two of them can still process the same
+	// event at once; DedupClaim prevents that.
 	Dedup Deduper
 
 	// DedupContext is the alternative to Dedup for stores whose calls take a
@@ -652,10 +652,10 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 // verified event, with the deduper around it. Events that share lockKey run
 // one at a time; key is the event's own.
 //
-// Waiting for the lock ends 3 s after the delivery arrived, or with the request's context, so a
-// delivery the bank gave up on stops waiting. From the deduper's check on
-// nothing ends with the request: once a delivery holds the key, the
-// bank hanging up cannot leave it claimed but neither completed nor
+// Waiting for the lock ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery the bank gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// key, the bank hanging up cannot leave it claimed but neither completed nor
 // released.
 func (rc *webhookReceiver) deliver(
 	r *http.Request, arrived time.Time, lockKey, key, name string, run func(ctx context.Context) error,

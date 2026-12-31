@@ -1297,24 +1297,25 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
-- ServerKey fetches are shared by concurrent requests and throttled:
-  the next one starts no sooner than 30 s after a successful one and 5 s
-  after a failed one. A delivery waits for it until 3 s after it arrived and then gets 503,
-  while the fetch goes on (up to 45 s), so the next delivery has the key.
-  The client's limiter (`WithRateLimiter`) does not hold these fetches back;
-  a direct `ServerKey` or `PubKey` call waits for it.
-- Unless deduplication is off, concurrent deliveries of the same
-  transaction run one after another within the process, so `OnEvent`
-  does not run twice. The second waits until 3 s after it arrived (the wait
-  for the key included) and then gets 503. For several replicas use `DedupClaim`
-  (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
-  which the store knows its own lease): an atomic `Claim` in the shared store, then
-  `Complete` or `Release`; a delivery held by another replica gets 503.
-  The store's lease must be longer than `EventTimeout` plus 4 s (plus 9 s with a
-  relay) and shorter than 60 s. Each call of the store gets 2 s: when `Has` or
-  `Claim` takes longer, the answer is 503. An `OnEvent` error releases the key and answers 500;
-  a panic releases it too and then goes on as a panic of the handler
-  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
+- ServerKey fetches are shared by concurrent requests and throttled: the next
+  one starts no sooner than 30 s after a successful one and 5 s after a failed
+  one. A delivery waits for it until 3 s after it arrived and then gets 503,
+  while the fetch goes on (up to 45 s), so the next delivery has the key. The
+  client's limiter (`WithRateLimiter`) does not hold these fetches back; a
+  direct `ServerKey` or `PubKey` call waits for it.
+- Unless deduplication is off, concurrent deliveries of the same transaction
+  run one after another within the process, so `OnEvent` does not run twice.
+  The second waits until 3 s after it arrived (the wait for the key included)
+  and then gets 503. For several replicas use `DedupClaim` (`ClaimDeduper`) or
+  `DedupToken` (`TokenDeduper`, the same with a token by which the store knows
+  its own lease): an atomic `Claim` in the shared store, then `Complete` or
+  `Release`; a delivery held by another replica gets 503. The store's lease
+  must be longer than `EventTimeout` plus 4 s (plus 9 s with a relay) and
+  shorter than 60 s. Each call of the store gets 2 s: when `Has` or `Claim`
+  takes longer, the answer is 503. An `OnEvent` error releases the key and
+  answers 500; a panic releases it too and then goes on as a panic of the
+  handler (`net/http` aborts the response: the connection on HTTP/1.x, the
+  stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
@@ -1354,7 +1355,8 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   is not part of it: up to 3 s after the delivery arrived for the waits and 2 s
   for the deduper's check, with a relay up to 4 s more for its `Record`. The
   handler answers after `OnEvent`. When stopping, call `http.Server.Shutdown`,
-  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every webhook and callback handler has `WaitForHandlers`.
+  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every
+  webhook and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right

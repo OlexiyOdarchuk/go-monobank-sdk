@@ -67,14 +67,14 @@ type Options struct {
 	// once in all time, recently; expect another change and keep
 	// checking.
 	//
-	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 30 s after a
-	// successful call and 5 s after a failed one. A request waits for a
-	// call at most 3 s, or until its own context ends, and is then
-	// answered 503; the call goes on, for up to 45 s, and its key serves
-	// the next delivery. These calls do not wait for a slot of the
-	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
-	// their retries included; a direct call of the client does.
+	// Fetches are coalesced (one call for a burst of concurrent requests) and
+	// throttled: the next refresh may start 30 s after a successful call and
+	// 5 s after a failed one. A request waits for a call until 3 s after it
+	// arrived, or until its own context ends, and is then answered 503; the
+	// call goes on, for up to 45 s, and its key serves the next delivery.
+	// These calls do not wait for a slot of the client's rate limiter
+	// (monobank.WithRateLimiter) and do not take one, their retries included;
+	// a direct call of the client does.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -149,13 +149,14 @@ type Options struct {
 
 	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// OnEvent's context keeps the request's values but does not end when the request does: Mono hangs up after 5 s,
-	// and a slow database write in OnEvent still finishes and is
-	// recorded by the deduper, so the redelivery 60 s later is
-	// acknowledged without running OnEvent again. Keep EventTimeout
-	// below those 60 s; [ClaimDeduper] says how long its lease has to be.
-	// The timeout only ends the context: an OnEvent that ignores ctx runs
-	// on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does: Mono hangs up after 5 s, and a slow database write in
+	// OnEvent still finishes and is recorded by the deduper, so the redelivery
+	// 60 s later is acknowledged without running OnEvent again. Keep
+	// EventTimeout below those 60 s. With DedupClaim or DedupToken the lease
+	// of a claim has to fit under them too ([ClaimDeduper]), so keep
+	// EventTimeout under 56 s, and under 51 s with Relay. The timeout only
+	// ends the context: an OnEvent that ignores ctx runs on.
 	//
 	// The time before OnEvent is not part of it: up to 3 s after the
 	// delivery arrived for the wait for the bank's key and for a concurrent
@@ -448,12 +449,12 @@ type Options struct {
 //     being relayed 3 s after this one arrived). A body the bank signed
 //     that Parse refuses is relayed too.
 //
-// The key is loaded lazily: [NewHandler] does no network I/O, and the
-// first POST that needs the key fetches it (one fetch for concurrent
-// first requests, each waiting at most 3 s, retried no sooner than 5 s
-// after a failure). Calling [Handler.Warm] at startup is recommended: it fails
-// early when the bank is unreachable, and it keeps the key fetch out of
-// the first delivery's 5 s.
+// The key is loaded lazily: [NewHandler] does no network I/O, and the first
+// POST that needs the key fetches it (one fetch for concurrent first requests,
+// each waiting until 3 s after it arrived, retried no sooner than 5 s after a
+// failure). Calling [Handler.Warm] at startup is recommended: it fails early
+// when the bank is unreachable, and it keeps the key fetch out of the first
+// delivery's 5 s.
 //
 // When X-Key-Id differs from the cached key's id and the signature does
 // not verify, the answer is 401 only after the key was fetched after the
@@ -983,10 +984,11 @@ func (h *Handler) otherAccountUnparsed(body []byte) bool {
 // duplicate runs it; if only recording the id failed, the duplicate
 // still acks without running it (see unrecorded).
 //
-// Waiting for the id ends 3 s after the delivery arrived, or with the request's context, so a
-// delivery the bank gave up on stops waiting. From the deduper's check on
-// nothing ends with the request: once a delivery holds the id, the bank hanging up
-// cannot leave it claimed but neither completed nor released.
+// Waiting for the id ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery the bank gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// id, the bank hanging up cannot leave it claimed but neither completed nor
+// released.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
 	h.process(w, r, event.Data.Transaction.ID, "OnEvent", func(ctx context.Context) error {
 		return h.opts.OnEvent(ctx, event)

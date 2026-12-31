@@ -60,14 +60,14 @@ type WebhookHandlerOptions struct {
 	// parse the current key, and again (throttled) whenever a signature
 	// fails to verify — the documented way to pick up a rotated key.
 	//
-	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 30 s after a
-	// successful call and 5 s after a failed one. A request waits for a
-	// call at most 3 s, or until its own context ends, and is then
-	// answered 503; the call goes on, for up to 45 s, and its key serves
-	// the next delivery. These calls do not wait for a slot of the
-	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
-	// their retries included; a direct call of the client does.
+	// Fetches are coalesced (one call for a burst of concurrent requests) and
+	// throttled: the next refresh may start 30 s after a successful call and
+	// 5 s after a failed one. A request waits for a call until 3 s after it
+	// arrived, or until its own context ends, and is then answered 503; the
+	// call goes on, for up to 45 s, and its key serves the next delivery.
+	// These calls do not wait for a slot of the client's rate limiter
+	// (monobank.WithRateLimiter) and do not take one, their retries included;
+	// a direct call of the client does.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -126,11 +126,11 @@ type WebhookHandlerOptions struct {
 
 	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// OnEvent's context keeps the request's values but does not end when the request does, so a database write in
-	// OnEvent still finishes, and is recorded by the deduper, when Mono
-	// stops waiting for the answer or the connection drops.
-	// [ClaimDeduper] says how long its lease has to be. The timeout only
-	// ends the context: an OnEvent that ignores ctx runs on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does, so a database write in OnEvent still finishes, and is
+	// recorded by the deduper, when Mono stops waiting for the answer or the
+	// connection drops. [ClaimDeduper] says how long its lease has to be. The
+	// timeout only ends the context: an OnEvent that ignores ctx runs on.
 	//
 	// The time before OnEvent is not part of it: up to 3 s after the
 	// delivery arrived for the wait for the bank's key and for another
@@ -310,12 +310,12 @@ type WebhookHandlerOptions struct {
 // can be fetched. So right after Warm, a request with a wrong
 // signature gets 503, not 401.
 //
-// The key is loaded lazily: [NewWebhookHandler] does no network I/O,
-// and the first POST that needs the key fetches it (one fetch for
-// concurrent first requests, each waiting at most 3 s, retried no sooner than
+// The key is loaded lazily: [NewWebhookHandler] does no network I/O, and the
+// first POST that needs the key fetches it (one fetch for concurrent first
+// requests, each waiting until 3 s after it arrived, retried no sooner than
 // 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
-// recommended: it fails early when the key cannot be fetched, and it
-// keeps the key fetch out of the first delivery.
+// recommended: it fails early when the key cannot be fetched, and it keeps the
+// key fetch out of the first delivery.
 //
 // Mono redelivers the same body after any non-200 answer. Its docs say
 // "up to 3" on one page and "up to 3 retries" on another and give no
@@ -644,10 +644,11 @@ func (h *WebhookHandler) checkAge(body []byte) error {
 // without running it (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two deliveries from both running it.
 //
-// Waiting for the lock ends 3 s after the delivery arrived, or with the request's context, so a
-// delivery Mono gave up on stops waiting. From the deduper's check on nothing
-// ends with the request: once a delivery holds the key, a dropped connection
-// cannot leave it claimed but neither completed nor released.
+// Waiting for the lock ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery Mono gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// key, a dropped connection cannot leave it claimed but neither completed nor
+// released.
 func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, lockKey, dkey, name string,
 	run func(ctx context.Context) error,
 ) {
