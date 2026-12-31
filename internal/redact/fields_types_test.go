@@ -579,8 +579,8 @@ var unfilled = map[string]bool{
 	// Structs.
 	"atomic.Bool": true, "atomic.Int64": true, "atomic.Pointer[time.Time]": true, "ecdsa.PublicKey": true,
 	"http.Client": true, "httptest.Server": true, "list.Element": true, "list.List": true, "netip.Prefix": true,
-	"slog.Logger": true, "sync.Mutex": true, "sync.Once": true, "sync.RWMutex": true, "sync.WaitGroup": true,
-	"time.Timer": true,
+	"os.File": true, "slog.Logger": true, "sync.Mutex": true, "sync.Once": true, "sync.RWMutex": true,
+	"sync.WaitGroup": true, "time.Timer": true,
 }
 
 // apiWords are the types whose values are words or numbers of the API, by their
