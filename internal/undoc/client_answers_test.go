@@ -76,18 +76,50 @@ func TestSensitiveField_NothingInside(t *testing.T) {
 			assert.NotContains(t, m.Path().String(), ".", body)
 		}
 	})
+	t.Run("reason", func(t *testing.T) {
+		for body, where := range map[string]string{
+			`{"gender":7}`:                        "gender",
+			`{"gender":{"code":"x"}}`:             "gender",
+			`{"codes":{"gender":"x"}}`:            "a value in codes",
+			`{"nested":{"gender":{"a":[]}}}`:      "a value in nested",
+			`{"nested":{"a":{"gender":7}}}`:       "a value in nested",
+			`{"nested":{"a":{"documentType":7}}}`: "a value in nested",
+		} {
+			rep := r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError,
+				undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: root, Body: []byte(body)}, nil, nil)
+			assert.Contains(t, rep.Reason(), ", and "+where+" was a value, which the SDK could not read;", body)
+			assert.Contains(t, string(rep.JSON()), `"got":{"type":"string"}`, body)
+		}
+	})
 	t.Run("the walk", func(t *testing.T) {
 		fresh(t)
 		body := `{"gender":{"type":"newCard"}}`
 		c := answerOf(r, 200, model{}, body)
 		assert.Equal(t, []string{"gender was a value"}, c.look(t, new(model), body))
 		assert.Empty(t, c.look(t, new(model), `{"gender":{"type":"other"}}`), "one behaviour, whatever the value")
+
+		// Each value of a hidden field is one of the 256.
+		type list struct {
+			Genders []accountType `json:"gender"`
+			Type    accountType   `json:"type"`
+		}
+		c = answerOf(r, 200, list{}, "{}")
+		many := func(n int, then string) string {
+			var values []string
+			for i := range n {
+				values = append(values, fmt.Sprintf(`"v%d"`, i))
+			}
+
+			return `{"gender":[` + strings.Join(values, ",") + `],"type":"` + then + `"}`
+		}
+		assert.Equal(t, []string{"gender[] was a value", `type was "a"`}, c.look(t, new(list), many(255, "a")))
+		assert.Empty(t, c.look(t, new(list), many(256, "b")))
 	})
 }
 
-// An answer with thousands of rows and as many values that were reported
-// already costs no more than a few hundred of them.
-func TestAnswerValues_StopsAfterManyPassedOver(t *testing.T) {
+// Only the first 256 different values of an answer are looked at, new or
+// reported already, and at most four new ones are reported at once.
+func TestAnswerValues_LooksAtTheFirst(t *testing.T) {
 	fresh(t)
 	values := make([]string, 300)
 	for i := range values {
@@ -97,9 +129,14 @@ func TestAnswerValues_StopsAfterManyPassedOver(t *testing.T) {
 	for at := range slices.Chunk(values, 4) {
 		assert.Len(t, c.look(t, new(clientInfo), accounts(at...)), len(at))
 	}
-	assert.Equal(t, []string{`accounts[].type was "new"`},
-		c.look(t, new(clientInfo), accounts(append(slices.Clone(values[:255]), "new")...)), "behind 255 of them")
-	assert.Empty(t, c.look(t, new(clientInfo), accounts(append(slices.Clone(values[:256]), "newer")...)), "behind 256")
+	behind := func(n int, then ...string) []string {
+		return c.look(t, new(clientInfo), accounts(append(slices.Clone(values[:n]), then...)...))
+	}
+	assert.Equal(t, []string{`accounts[].type was "a"`}, behind(255, "a"))
+	assert.Empty(t, behind(256, "b"))
+	assert.Equal(t, []string{`accounts[].type was "c"`, `accounts[].type was "d"`}, behind(254, "c", "d", "e"), "new ones count too")
+	assert.Equal(t, []string{`accounts[].type was "f"`}, behind(255, "v0", "v1", "black", "", "f"), "a value once, and only unknown ones")
+	assert.Len(t, behind(0, "g", "h", "i", "j", "k"), 4)
 }
 
 func TestAnswerMissing(t *testing.T) {

@@ -321,6 +321,8 @@ type Report struct {
 	// withheld says that an unknown value is not described: got is its type
 	// alone.
 	withheld bool
+	// hidden is that of [Mismatch].
+	hidden bool
 	// missing says that the field at path did not come. The payload cannot
 	// say so, so it does not validate and nobody gets it.
 	missing bool
@@ -404,6 +406,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 		if len(s.Body) <= maxScan && json.Valid(s.Body) {
 			if m, ok := mismatch(s.Body, root, Path{}); ok {
 				rep.path, rep.expected, rep.got, rep.enum, rep.inMap = m.path, m.expected, m.got, m.enum, m.inMap
+				rep.hidden = m.hidden
 			} else if typeOf(s.Body) == Null {
 				rep.got = Null
 			}

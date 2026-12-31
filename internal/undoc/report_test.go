@@ -86,20 +86,29 @@ type eventData struct {
 	Item    statementItem `json:"statementItem"`
 }
 
+type grants struct {
+	Grants []struct {
+		RequestIDMask string `json:"requestIdMask"`
+		Name          string `json:"name"`
+		GrantedAt     string `json:"grantedAt"`
+	} `json:"grants"`
+}
+
 var testEnv = undoc.Env{Version: "v2.4.0", OS: "linux", Arch: "amd64", GoVersion: "go1.26.2", Date: "2026-12-18"}
 
 var (
 	whereClientInfo = undoc.WhereOf("GET", "/personal/client-info")
 	whereStatement  = undoc.WhereOf("GET", "/personal/statement/{account}/{from}/{to}")
+	whereGrants     = undoc.WhereOf("GET", "/personal/corp/grants")
 	whereInvoice    = undoc.WhereOf("POST", "/api/merchant/invoice/create")
-	allowed         = undoc.NewWhereSet(whereClientInfo.String(), whereStatement.String(), whereInvoice.String(),
+	allowed         = undoc.NewWhereSet(whereClientInfo.String(), whereStatement.String(), whereInvoice.String(), whereGrants.String(),
 		"webhook:statement", "webhook:acquiring", "webhook:installment", "webhook:business")
 )
 
 // vocab is the test models' names and where values, as the SDK's own
 // list would be.
 var vocab = undoc.NewVocab(allowed, registry(), reflect.TypeFor[clientInfo](),
-	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree](), reflect.TypeFor[person]())
+	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree](), reflect.TypeFor[person](), reflect.TypeFor[grants]())
 
 func registry() *undoc.Registry {
 	r := undoc.NewRegistry()
@@ -161,7 +170,18 @@ func snapshotReports() map[string]*undoc.Report {
 	hidden.Body = []byte(`{"clientId":"kKGVoZuHWzqVoZuH","fName":"Іван","lName":"Петренко","gender":"IvanPetrenko","inn":"3096889974"}`)
 	hiddenHit := r.EnumHit(reflect.TypeFor[gender](), undoc.PathOf("gender"), "IvanPetrenko", undoc.String)
 
+	corporate := undoc.SeenParts{
+		Client: undoc.ClientCorporate, Options: undoc.OptRateLimiter | undoc.OptRetry, Attempt: 1, Status: 200,
+		Header:   header("Content-Type", "application/json", "Date", "Thu, 18 Dec 2026 10:00:00 GMT", "X-Leak-Comment-7f3a", "x"),
+		BodyType: reflect.TypeFor[grants](),
+		Body:     []byte(`{"grants":[{"requestIdMask":"a***b","name":"Іван","grantedAt":1700000123}]}`),
+	}
+	number := r.EnumHit(nil, undoc.PathOf("grants", "[]", "grantedAt"), "1700000123", undoc.Integer)
+
 	return map[string]*undoc.Report{
+		// A value that came as a number.
+		"unknown-value-integer": r.Build(testEnv, undoc.UnknownValue, whereGrants, undoc.DecodedAsUnknown,
+			corporate, &number, nil),
 		// A value the report says nothing about.
 		"unknown-value-hidden": r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, hidden, &hiddenHit, nil),
 		"unknown-value":        r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, personal, &hit, nil),
@@ -179,14 +199,14 @@ type snapshot struct {
 	Warn      string            `json:"warn"`
 }
 
-// A snapshot for each kind, shared with monobank-rs: the payload, the link's fields and the warn,
+// A snapshot for each kind, and for two more unknown values, shared with monobank-rs: the payload, the link's fields and the warn,
 // exactly what the SDK would show or send. Run with -update to rewrite
 // them, and read the diff.
 func TestSnapshots(t *testing.T) {
 	for kind, rep := range snapshotReports() {
 		t.Run(kind, func(t *testing.T) {
 			require.NoError(t, rep.Validate(vocab))
-			assert.Equal(t, strings.TrimSuffix(kind, "-hidden"), rep.Kind().String())
+			assert.Equal(t, strings.TrimSuffix(strings.TrimSuffix(kind, "-hidden"), "-integer"), rep.Kind().String())
 			link, err := url.Parse(rep.IssueURL())
 			require.NoError(t, err)
 			issue := map[string]string{}
@@ -214,39 +234,6 @@ func TestSnapshots(t *testing.T) {
 			assert.Equal(t, string(want), string(got), "run go test -run TestSnapshots -update and read the diff")
 		})
 	}
-}
-
-// A value that came as a number, not a string. The payload parts and the
-// signature are those monobank-rs gives for the same answer.
-func TestUnknownValue_Integer(t *testing.T) {
-	type grant struct {
-		RequestIDMask string `json:"requestIdMask"`
-		Name          string `json:"name"`
-		GrantedAt     string `json:"grantedAt"`
-	}
-	type grants struct {
-		Grants []grant `json:"grants"`
-	}
-	r := registry()
-	s := undoc.SeenParts{
-		Client: undoc.ClientCorporate, Options: undoc.OptRateLimiter | undoc.OptRetry, Attempt: 1, Status: 200,
-		Header:   header("Content-Type", "application/json", "Date", "x", "X-Request-Id", "x"),
-		BodyType: reflect.TypeFor[grants](),
-		Body:     []byte(`{"grants":[{"requestIdMask":"a***b","name":"Іван","grantedAt":1700000123}]}`),
-	}
-	hit := r.EnumHit(nil, undoc.PathOf("grants", "[]", "grantedAt"), "1700000123", undoc.Integer)
-	rep := r.Build(testEnv, undoc.UnknownValue, undoc.WhereOf("GET", "/personal/corp/grants"), undoc.DecodedAsUnknown, s, &hit, nil)
-	require.NoError(t, rep.Validate(undoc.SharedVocab()))
-	assert.Contains(t, string(rep.JSON()), `"body":{"grants":[{"requestIdMask":"string","name":"string","grantedAt":"integer"}]}`)
-	assert.Contains(t, string(rep.JSON()), `"expected":{"enum":true,"path":"grants[].grantedAt","type":"string"},`+
-		`"got":{"class":"digits","length":10,"type":"integer"},`)
-	assert.Equal(t, "0bd88896bb9e5fdf2fa1d707ac5ccd01f997f100e9bd32d4912e8cde159da086", rep.Signature())
-	assert.Equal(t, "GET /personal/corp/grants answered 200, and grants[].grantedAt was a value, "+
-		"which the SDK does not know; decoded as unknown.", rep.Reason())
-	link, err := url.Parse(rep.IssueURL())
-	require.NoError(t, err)
-	assert.Contains(t, link.Query().Get("shape"), `  "got": {"type":"integer","value":"?"}`+"\n}")
-	assert.NotContains(t, string(rep.JSON())+rep.Warn(), "1700000123")
 }
 
 // Only a string can be a name, so a value of another type is not shown,

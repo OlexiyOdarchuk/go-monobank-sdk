@@ -68,6 +68,9 @@ type Mismatch struct {
 	// inMap says the mismatch is inside a value of the map at path: the
 	// path stops at the map, as its keys are data.
 	inMap bool
+	// hidden says it is at or inside a field of sensitiveNames, which the path
+	// does not say when that is inside a map.
+	hidden bool
 }
 
 // Path is where the mismatch is.
@@ -143,7 +146,7 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 			}
 			if m, ok := mismatch(sub, f.node, path.with(f.name)); ok {
 				if sensitiveKey(f.name) {
-					m = Mismatch{path: path.with(f.name), expected: f.node.jt, got: String, enum: f.node.enum}
+					m = Mismatch{path: path.with(f.name), expected: f.node.jt, got: String, enum: f.node.enum, hidden: true}
 				}
 
 				return m, true
@@ -181,9 +184,10 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		each(raw, func(key string, v json.RawMessage) bool {
 			if m, ok := mismatch(v, n.elem, Path{}); ok {
 				if sensitiveKey(key) {
-					m = Mismatch{expected: n.elem.jt, got: String, enum: n.elem.enum}
+					m = Mismatch{expected: n.elem.jt, got: String, enum: n.elem.enum, hidden: true}
 				}
-				found, hit = Mismatch{path: path, expected: m.expected, got: m.got, enum: m.enum, inMap: true}, true
+				m.path, m.inMap = path, true
+				found, hit = m, true
 			}
 
 			return !hit

@@ -14,10 +14,10 @@ import (
 )
 
 // maxValues is how many unknown values of one answer are reported at once,
-// and maxPassed after how many that need no report the walk stops.
+// and maxLooked how many different ones are looked at, new or not.
 const (
 	maxValues = 4
-	maxPassed = 256
+	maxLooked = 256
 )
 
 // Answer is an answer of the bank, or a webhook delivery, that a hook looks
@@ -40,7 +40,7 @@ type Answer struct {
 // Values reports the values in v, what the answer was decoded into, that
 // their enums do not know: one report for each path and value, at most four
 // at once. Values that are passed over do not count, so the next answer
-// brings the fifth, but what comes after 256 of them is not looked at. An
+// brings the fifth, but only the first 256 of them all are looked at. An
 // empty string is not reported, one of spaces is.
 //
 // v has the names of the answer's body in its JSON tags: the response type
@@ -96,7 +96,6 @@ type found struct {
 // look gives the unknown values of v that are not passed over, at most
 // maxValues, and the parts of the answer if there was one to look at.
 func (a Answer) look(p process, v any) (news []found, s *SeenParts) {
-	passed := 0
 	plan := (*enumPlan)(nil)
 	if t := reflect.TypeOf(v); t != nil {
 		plan = a.Models.plan(t)
@@ -108,24 +107,25 @@ func (a Answer) look(p process, v any) (news []found, s *SeenParts) {
 	plan.walk(reflect.ValueOf(v), make([]string, 0, 16), func(enum reflect.Type, segs []string, value string) bool {
 		segs = Path{segs}.shown().segs
 		path := Path{segs}.String()
-		if a.Models.withheld(enum, path) {
-			value = "" // all of them give one report
-		}
-		if _, ok := here[[2]string{path, value}]; ok {
+		at := [2]string{path, value}
+		if _, ok := here[at]; ok {
 			return true
 		}
 		if s == nil {
 			parts := a.Seen()
 			s, here = &parts, map[[2]string]struct{}{}
 		}
-		here[[2]string{path, value}] = struct{}{}
-		if key := a.key(UnknownValue, s, path, value); passOver(p, key) {
-			passed++
-		} else {
+		here[at] = struct{}{}
+		if a.Models.withheld(enum, path) {
+			value = "" // all of them give one report
+		}
+		key := a.key(UnknownValue, s, path, value)
+		again := slices.ContainsFunc(news, func(n found) bool { return n.key == key })
+		if !again && !passOver(p, key) {
 			news = append(news, found{enum, Path{slices.Clone(segs)}, value, key})
 		}
 
-		return len(news) < maxValues && passed < maxPassed
+		return len(news) < maxValues && len(here) < maxLooked
 	})
 
 	return news, s

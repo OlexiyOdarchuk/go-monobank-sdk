@@ -95,7 +95,7 @@ func (rep *Report) Reason() string {
 			if rep.inMap {
 				where = "a value in " + path
 			}
-			if sensitivePath(path) {
+			if rep.hidden {
 				b.WriteString(", and " + where + " was a value, which the SDK could not read")
 
 				break

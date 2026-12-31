@@ -143,26 +143,11 @@ func TestEndpoint_Unexpected(t *testing.T) {
 	}
 }
 
-// notShared are the endpoints of the table that the report server does not
-// accept. Their reports give the warn and are never sent.
-var notShared = map[string]string{
-	"GET /bank/jar/{longJarId}": "a public jar: no spec, and not in the list of monobank-rs",
-}
-
 func TestTableMatchesTheSharedList(t *testing.T) {
 	shared := undoc.SharedWhere()
 	table := undoc.EndpointList()
 	for _, w := range table {
-		reason, excepted := notShared[w]
-		switch listed := slices.Contains(shared, w); {
-		case !listed && !excepted:
-			t.Errorf("%s is not in where.json: its reports would never be sent; add it in monobank-rs, or to notShared with a reason", w)
-		case listed && excepted:
-			t.Errorf("%s is in where.json now: drop it from notShared (%s)", w, reason)
-		}
-	}
-	for w := range notShared {
-		assert.Contains(t, table, w, "an exception for an endpoint the table does not have")
+		assert.Contains(t, shared, w, "its reports would never be sent: add it in monobank-rs")
 	}
 	for _, w := range shared {
 		if !strings.HasPrefix(w, "webhook:") {
@@ -188,7 +173,7 @@ func TestSharedVocab(t *testing.T) {
 	for name, want := range map[string]bool{"clientId": true, "CLIENTID": true, "clientid": true, "IvanPetrenko": false} {
 		assert.Equal(t, want, v.Names().Has(name), name)
 	}
-	require.ErrorIs(t, build(undoc.EndpointOf(undoc.ClientJar, "GET", "/bank/jar/x").Where(), hit).Validate(v), undoc.ErrInvalid)
+	require.ErrorIs(t, build(undoc.UnlistedEndpoint, hit).Validate(v), undoc.ErrInvalid)
 	require.NoError(t, build(whereClientInfo, undoc.NewEnumHit(undoc.PathOf("clientId"), "newCard")).Validate(v))
 	for _, name := range []string{"IvanPetrenko", "accountS", "clientid"} {
 		other := undoc.NewEnumHit(undoc.PathOf(name), "newCard")
