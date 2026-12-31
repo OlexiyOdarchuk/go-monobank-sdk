@@ -761,7 +761,7 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	}
 	path, _ := undocumented().Models.RepeatedKey(body, reflect.TypeFor[OrderStateInfo](), undoc.FoldedKeys)
 	if path != "" {
-		return nil, fmt.Errorf("%w: parse callback: %s", ErrIncompleteResponse, undoc.RepeatedReason(path))
+		return nil, fmt.Errorf("%w: parse callback: %s", ErrIncompleteResponse, undoc.RepeatedReason(path, "repeated"))
 	}
 	info := out.info()
 	// {} and null decode without an error and leave info empty.

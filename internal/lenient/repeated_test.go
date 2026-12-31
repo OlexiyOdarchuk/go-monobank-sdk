@@ -2,6 +2,9 @@ package lenient
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,4 +64,80 @@ func TestRepeated(t *testing.T) {
 	// Strict leaves nothing out.
 	require.Error(t, json.Unmarshal([]byte(`{"id":5}`), Strict(new(answer))))
 	require.NoError(t, json.Unmarshal([]byte(`{"id":5}`), Into(new(answer))))
+}
+
+type tree struct {
+	ID   json.RawMessage `json:"id"`
+	Kind json.RawMessage `json:"kind"`
+	One  *tree           `json:"one"`
+	Rows []tree          `json:"rows"`
+}
+
+// Repeated finds what a plain walk finds that knows which field it has put in
+// twice, and Fill reads each field that came once, and only those.
+func TestRepeated_property(t *testing.T) {
+	names := []string{"id", "ID", "Id", "kind", "Kind", "\u212aind", `\u0069d`, "one", "rows", "new", "news", "nеw", "a b", `q\"`}
+	field := map[string]string{"id": "id", "ID": "id", "Id": "id", `\u0069d`: "id", "kind": "kind", "Kind": "kind", "\u212aind": "kind", "one": "one", "rows": "rows"}
+	found := 0
+	for seed := range uint64(5000) {
+		rnd := rand.New(rand.NewPCG(seed, 677))
+		repeated := false
+		var object func(depth int, read bool) string
+		object = func(depth int, read bool) string {
+			times := map[string]int{}
+			var out []string
+			n := rnd.IntN(4)
+			if rnd.IntN(50) == 0 {
+				n = 70 // more than are compared one with another
+			}
+			for i := range n {
+				name := names[rnd.IntN(len(names))]
+				if n == 70 && i > 0 {
+					name = fmt.Sprintf("n%d", i)
+				}
+				value := []string{"1", `"id"`, `"a\"b:"`, "null", `{"new":1,"new":2}`}[rnd.IntN(5)]
+				switch of := field[name]; {
+				case of == "one" && depth < 3:
+					value = object(depth+1, read)
+				case of == "rows" && depth < 3:
+					value = "[" + object(depth+1, read) + " , " + object(depth+1, read) + "]"
+				case of == "one", of == "rows":
+					value = "null"
+				case of == "" && depth < 3 && rnd.IntN(3) == 0:
+					value = object(depth+1, false) // nobody reads it
+				}
+				if of := field[name]; of != "" {
+					if times[of]++; times[of] > 1 && read {
+						repeated = true
+					}
+				}
+				out = append(out, `"`+name+`"`+[]string{"", " ", "\n\t"}[rnd.IntN(3)]+`:`+value)
+			}
+
+			return "{" + strings.Join(out, ", ") + "}"
+		}
+		body := object(0, true)
+		require.True(t, json.Valid([]byte(body)), body)
+		err := Repeated([]byte(body), new(tree))
+		require.Equal(t, repeated, err != nil, "%s: %v", body, err)
+		if repeated {
+			found++
+		}
+		once := Once([]byte(body), new(tree))
+		require.NoError(t, Repeated(once, new(tree)), "%s: %s", body, once)
+		if !repeated {
+			var want, got tree
+			require.NoError(t, json.Unmarshal([]byte(body), &want))
+			require.NoError(t, json.Unmarshal(once, &got))
+			require.Equal(t, want, got, body)
+		}
+	}
+	assert.Greater(t, found, 300)
+}
+
+func TestUnmarshal_keepsTheOthers(t *testing.T) {
+	var out tree
+	err := Unmarshal([]byte(`{"id":1,"kind":2,"KIND":3,"rows":[{"id":4,"id":5,"kind":6}]}`), &out)
+	require.EqualError(t, err, `field "kind" is repeated`)
+	assert.Equal(t, tree{ID: json.RawMessage("1"), Rows: []tree{{Kind: json.RawMessage("6")}}}, out)
 }

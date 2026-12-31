@@ -17,10 +17,10 @@ func TestUnparsedWebhook_repeatedKeyAnywhere(t *testing.T) {
 		"payment":              {`"version":1`, `"payment":{},"version":1`, "payment: duplicate field"},
 		"status":               {`"id":"pay"`, `"id":"pay","status":"DONE"`, "payment.status: duplicate field"},
 		"ultimateDebit.name":   {`{"name":"PRIVATE"}`, `{"name":"PRIVATE","name":"PRIVATE"}`, "payment.ultimateDebit.name: duplicate field"},
-		"new key":              {`"version":1`, `"PRIVATE":1,"PRIVATE":2,"version":1`, "?: duplicate field"},
-		"new key of payment":   {`"id":"pay"`, `"id":"pay","PRIVATE":1,"PRIVATE":2`, "payment.?: duplicate field"},
-		"new object in a list": {`"id":"pay"`, `"id":"pay","n":[{"a":{"PRIVATE":1,"PRIVATE":1}}]`, "payment.?: duplicate field"},
-		"new, by an escape":    {`"id":"pay"`, `"id":"pay","nn":1,"\u006en":2`, "payment.?: duplicate field"},
+		"new key":              {`"version":1`, `"PRIVATE":1,"PRIVATE":2,"version":1`, "the body has a key twice"},
+		"new key of payment":   {`"id":"pay"`, `"id":"pay","PRIVATE":1,"PRIVATE":2`, "the body has a key twice"},
+		"new object in a list": {`"id":"pay"`, `"id":"pay","n":[{"a":{"PRIVATE":1,"PRIVATE":1}}]`, "the body has a key twice"},
+		"new, by an escape":    {`"id":"pay"`, `"id":"pay","nn":1,"\u006en":2`, "the body has a key twice"},
 		// The model's first fault is still named first.
 		"with a wrong type": {`"id":"pay"`, `"id":7,"n":1,"n":1`, "payment.id: expected a string, got an integer"},
 	} {

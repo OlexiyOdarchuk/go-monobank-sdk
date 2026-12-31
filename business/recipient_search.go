@@ -180,7 +180,8 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // answers 400 to a request without a registry, without a recipient, with an
 // INN and any document field, or with half a document; the SDK refuses these,
 // a value of whitespace only and an INN that is not 10 digits, with
-// [ErrInvalidRequest] too.
+// [ErrInvalidRequest] too. A control character in DocumentNumber or
+// DocumentSeries is sent as it is: the spec says nothing of it.
 //
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
@@ -215,7 +216,10 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	} else if blank(in.RegistryReference) {
 		return nil, fmt.Errorf("%w: registryId or registryReference is required", ErrInvalidRequest)
 	}
-	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries, ""); err != nil {
+	if err := checkOnePerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return nil, err
+	}
+	if err := checkPersonNamed("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries, ""); err != nil {
 		return nil, err
 	}
 	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)

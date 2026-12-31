@@ -21,9 +21,14 @@ func (Error) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Beside decodes into out what stands beside the errCode, the errorCode or the
 // errorDescription in the answer of err, a refusal although its status is the
-// one of a success: a write may have made something, and its id is there. A field that cannot be read, or came
-// twice, does not take it away. It reports whether err is such an error.
+// one of a success: a write may have made something, and its id is there. A
+// field that cannot be read, or came twice, does not take it away. It reports
+// whether err is such an error, or one of a field that came twice: then out has
+// the others already, see [lenient.Unmarshal].
 func Beside(err error, out any) bool {
+	if _, ok := errors.AsType[lenient.RepeatedError](err); ok {
+		return true
+	}
 	var refused *monobank.APIError
 	if !errors.As(err, &refused) || !slices.Contains(refused.ExpectedStatusCodes, refused.StatusCode) ||
 		lenient.ReadFailure(refused.Body) == (lenient.Failure{}) {

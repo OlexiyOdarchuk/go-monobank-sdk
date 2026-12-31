@@ -62,6 +62,32 @@ func TestSearchSalaryRegistryRecipients(t *testing.T) {
 	}
 }
 
+// The spec says nothing of a control character in a document, and the search
+// only reads, so the bank decides, as with the other lookups.
+func TestSearchSalaryRegistryRecipients_controlCharacterIsSent(t *testing.T) {
+	var sent map[string]string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+		_, _ = io.WriteString(w, `{"registryState":"DONE","recipients":[]}`)
+	})
+	in := SearchSalaryRegistryRecipientRequest{RegistryReference: "r", DocumentType: OldPassport, DocumentNumber: "12\n34", DocumentSeries: "А\x00Б"}
+	_, err := c.SearchSalaryRegistryRecipients(t.Context(), &in)
+	require.NoError(t, err)
+	assert.Equal(t, "12\n34", sent["documentNumber"])
+	assert.Equal(t, "А\x00Б", sent["documentSeries"])
+
+	// What names nobody is refused as before, and a write refuses the character.
+	in.DocumentNumber = "\n"
+	_, err = c.SearchSalaryRegistryRecipients(t.Context(), &in)
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	for _, person := range []CreateContactRequest{
+		{DocumentType: OldPassport, DocumentNumber: "12\n34"},
+		{DocumentType: OldPassport, DocumentNumber: "1234", DocumentSeries: "А\x00Б"},
+	} {
+		require.ErrorIs(t, c.CreateContact(t.Context(), &person), ErrInvalidRequest)
+	}
+}
+
 func TestSearchSalaryRegistryRecipientsErrors(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)

@@ -271,6 +271,22 @@ func TestLists_unreadableRows(t *testing.T) {
 			}
 			assert.False(t, monobank.MayHaveBeenDone(err), "a read")
 
+			// A row with a field that came twice is such a row, and one with a
+			// field that nobody knows is not.
+			key, _, _ := strings.Cut(strings.TrimPrefix(tc.good, `{"`), `"`)
+			twice := `{"` + strings.ToUpper(key) + `":null,` + strings.TrimPrefix(tc.good, "{")
+			news := `{"zzNew":"` + value + `","zzNew":{"a":1,"a":2},` + strings.TrimPrefix(tc.good, "{")
+			body = answer(row(tc.good, "1"), row(twice, "2"), row(news, "3"))
+			got, err = tc.call(t.Context())
+			assert.Equal(t, 2, got)
+			assert.Equal(t, []int{1}, rowErrorsIn(err), "%v", err)
+			require.ErrorContains(t, err, key)
+			require.ErrorContains(t, err, "repeated")
+			assert.NotContains(t, err.Error(), value)
+			if tc.sentinel != nil {
+				require.ErrorIs(t, err, tc.sentinel)
+			}
+
 			// A list with no readable row is not an empty one.
 			body = answer(row(tc.bad, "1"))
 			got, err = tc.call(t.Context())

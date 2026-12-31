@@ -430,7 +430,7 @@ func repeatedKey(body []byte) string {
 		return ""
 	}
 
-	return undoc.RepeatedReason(path)
+	return undoc.RepeatedReason(path, "repeated")
 }
 
 // readPayment reads the final state of a payment. reason is "" when it has

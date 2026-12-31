@@ -146,24 +146,27 @@ func Whole(data []byte) bool {
 // as encoding/json reads it. One that came twice before that place is "" too:
 // which of the two the bank means is not known.
 func TextBefore(data []byte, name string) (text string) {
-	times := 0
+	came := false
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return ""
 	}
 	for dec.More() {
-		key, err := dec.Token()
+		token, err := dec.Token()
 		if err != nil {
 			return text
+		}
+		key, _ := token.(string)
+		named := strings.EqualFold(key, name)
+		if named && came {
+			return ""
 		}
 		var value any
 		if dec.Decode(&value) != nil {
 			return text
 		}
-		if key, _ := key.(string); strings.EqualFold(key, name) {
-			if times++; times > 1 {
-				return ""
-			}
+		if named {
+			came = true
 			text, _ = value.(string)
 		}
 	}

@@ -102,7 +102,7 @@ func repeatedKey(body []byte) string {
 	case !isJSON: // eventjson has read it, and has no limit of depth
 		return "the body is nested deeper than the decoder reads"
 	case path != "":
-		return path + ": duplicate field"
+		return undoc.RepeatedReason(path, "duplicate field")
 	default:
 		return ""
 	}
