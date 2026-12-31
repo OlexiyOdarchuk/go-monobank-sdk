@@ -1327,8 +1327,11 @@ report an empty string, which is also what an absent field decodes to.
 
 Building a report reads the whole body, so a repeated behaviour is passed over before that. The
 process remembers, under a hash of the endpoint, action, options and field or value, which
-report it built (at most 1024; past that, one report a minute is built for all new behaviours
-together). It builds that report again only if the report could go now:
+report it built, at most 1024 of them. That set can fill before the set of warns, because one
+warn covers several of its entries, such as the same value under two actions. From then on one
+report a minute is built for all new behaviours together. When the set of warns is full,
+detection stops for the process, with one last warn, and nothing is built any more. The process
+builds a report again only if it could go now:
 not while the hour is full or both slots are busy. A decoding error is remembered by the field
 it names, and only if the report was about the same field. Reports for errors that do not
 say where they are, or whose report was about another field, are built at most once a minute.
@@ -1340,9 +1343,9 @@ decoder its response types reach is described, and that the walk reaches every e
 
 A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
 `business` the access token and the signature), so a delivery the bank did not sign leaves
-nothing in the state above. Its `Values`, `UnknownType` and `Unparsed` look at a copy of the
-event before the application's function, which may change it, and give an `undoc.Sighting` or
-nil. The report needs the status of the answer, so `Serve` notes it and `Answered` builds the
+nothing in the state above. Its `Values`, `UnknownType` and `Unparsed` look at the event
+before the application's function, which may change it, and give an `undoc.Sighting` or nil;
+the headers and the body are copied only when something was seen. The report needs the status of the answer, so `Serve` notes it and `Answered` builds the
 report and logs the warn on a goroutine of its own: neither a large body nor a slow logger holds
 up the answer. What another delivery shows while that goroutine works is dropped, and reported
 when it comes again. There is no report when the application's function panics. Only a body
@@ -1370,7 +1373,7 @@ names. The copies are in `testdata/undocumented/shared/`. CI checks offline that
 what these files give and that its specs are the pinned ones, and a test calls every method
 of every client and looks its requests up in the table. A weekly workflow compares the copies
 with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
-will give the warn and never be sent. No client or handler makes a report yet.
+will give the warn and never be sent. The webhook receivers make reports, the clients do not yet.
 
 ## Staying true to the API
 

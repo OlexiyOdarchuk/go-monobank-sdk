@@ -78,8 +78,10 @@ func (d Delivery) UnknownType(value string, done Action) (s *Sighting) {
 }
 
 // Unparsed looks at a delivery the receiver could not read. It is nil when
-// the body decodes: a field that is missing, repeated or null is no
-// behaviour a report can describe.
+// the body decodes: a field that is missing or null is no behaviour a report
+// can describe, nor is one that is repeated while every copy has the right
+// type. When a copy has another type, the report cannot tell which field
+// differs, and its warn says so.
 func (d Delivery) Unparsed() *Sighting {
 	return d.unparsed(func(status int) Action {
 		switch status {
@@ -216,6 +218,10 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // WaitForReceivers waits until no report of a receiver is being made. Only
 // tests call it.
 func WaitForReceivers() {
-	receiving <- struct{}{}
-	<-receiving
+	for range cap(receiving) {
+		receiving <- struct{}{}
+	}
+	for range cap(receiving) {
+		<-receiving
+	}
 }

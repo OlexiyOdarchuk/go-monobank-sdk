@@ -30,6 +30,9 @@ var eventModels = sync.OnceValue(func() *undoc.Registry {
 // application gets every body as it came, so nothing else here reads a
 // statement event with the SDK's types. A body without a type has no model.
 func (h *BankRequestHandler) look(r *http.Request, body []byte) *undoc.Sighting {
+	if undoc.Stopped() {
+		return nil
+	}
 	var event struct {
 		Type string `json:"type"`
 	}

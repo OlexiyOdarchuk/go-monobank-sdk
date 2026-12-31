@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -67,10 +68,13 @@ func TestHandler_Undocumented(t *testing.T) {
 		"broken field": undoctest.Signed(brokenAmount, 200, at+`unparsed "data.statementItem.amount" answered-200-to-OnUnparsed 200`),
 		"new type":     undoctest.Signed(newType, 200, at+`unknown-value "type" answered-200-to-OnUnknownType 200`),
 		// These go where they went, and are no behaviour a report describes.
-		"no id":     undoctest.Signed(noID, 200),
-		"no type":   undoctest.Signed(`{}`, 200),
-		"empty":     undoctest.Signed(`{"type":""}`, 200),
-		"type null": undoctest.Signed(`{"type":null}`, 200),
+		"no id":   undoctest.Signed(noID, 200),
+		"no type": undoctest.Signed(`{}`, 200),
+		"empty":   undoctest.Signed(`{"type":""}`, 200),
+		// Two keys that encoding/json takes for one: the type is the exact one.
+		"type twice":        undoctest.Signed(`{"type":"NewKind","Type":"StatementItem","data":["SECRET"]}`, 200, at+`unknown-value "type" answered-200-to-OnUnknownType 200`),
+		"type twice, known": undoctest.Signed(`{"type":"StatementItem","Type":"SECRET","data":{}}`, 200),
+		"type null":         undoctest.Signed(`{"type":null}`, 200),
 	}
 	undoctest.Receiver(t, func() http.Handler { return reporting(t, nil) }, signed, deliveries, forgeries)
 
@@ -129,4 +133,17 @@ func TestHandler_ReportsVia(t *testing.T) {
 
 func TestModels_Described(t *testing.T) {
 	assert.Empty(t, models().Undescribed(reflect.TypeFor[Response](), reflect.TypeFor[personal.PaymentStatus]()))
+}
+
+// Once detection has stopped nothing is worked out for it.
+func TestHandler_StoppedDetection(t *testing.T) {
+	undoc.ResetForTests()
+	t.Cleanup(undoc.ResetForTests)
+	undoc.Configure(&undoc.Settings{Logger: slog.New(slog.DiscardHandler)})
+	h := &Handler{opts: Options{Keys: bank.New()}}
+	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	assert.NotZero(t, h.delivered(r, []byte(newType)).Where)
+	undoc.Guard(nil, func() { panic("x") })
+	assert.Zero(t, h.delivered(r, []byte(newType)))
+	assert.Empty(t, typeOf([]byte(newType)))
 }

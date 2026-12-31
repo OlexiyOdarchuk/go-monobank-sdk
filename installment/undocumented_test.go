@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/http/cookiejar"
 	"reflect"
 	"testing"
 	"time"
@@ -66,6 +67,9 @@ func TestCallbackHandler_Undocumented(t *testing.T) {
 }
 
 func TestCallbackHandler_ReportsVia(t *testing.T) {
+	usual := cbClient(t).h
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
 	for name, tt := range map[string]struct {
 		opts []Option
 		want undoc.Options
@@ -74,6 +78,9 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 		"other options":     {[]Option{WithRetry(1, 0, 0), WithUserAgentPrefix("x/1")}, 0},
 		"sandbox":           {[]Option{WithBaseURL(BaseURLSandbox)}, undoc.OptBaseURL},
 		"insecure base URL": {[]Option{WithInsecureBaseURL(true)}, undoc.OptInsecureBaseURL},
+		"transport":         {[]Option{WithHTTPClient(&http.Client{Timeout: usual.Timeout, Transport: new(http.Transport)})}, undoc.OptHTTPClient},
+		"cookie jar":        {[]Option{WithHTTPClient(&http.Client{Timeout: usual.Timeout, Transport: usual.Transport, Jar: jar})}, undoc.OptHTTPClient},
+		"the same client":   {[]Option{WithHTTPClient(&http.Client{Timeout: usual.Timeout, Transport: usual.Transport})}, 0},
 		"HTTP client":       {[]Option{WithHTTPClient(&http.Client{Timeout: time.Second})}, undoc.OptHTTPClient},
 	} {
 		c, err := New("store", "secret", tt.opts...)
