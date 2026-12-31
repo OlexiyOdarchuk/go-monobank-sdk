@@ -61,6 +61,10 @@ type registration struct {
 	// target answered a validation GET, or is no longer paused. Publishing
 	// the change clears it.
 	recovered bool
+	// replaces is the target whose place this one takes with another URL.
+	// Publishing the change moves what that one has not attempted, and
+	// clears it.
+	replaces *target
 }
 
 // off reports whether g gets no events.
@@ -395,23 +399,16 @@ func (a *api) applyTargets(edit func([]registration) ([]registration, error)) er
 
 		return err
 	}
-	known := make(map[*target]bool, len(a.targets))
-	for _, g := range a.targets {
-		known[g.target] = true
-	}
 	kept := make(map[*target]bool, len(next))
-	refilled := make(map[string]bool) // owners whose slot gets a new target
+	replaced := make(map[*target]bool)
 	for _, g := range next {
 		kept[g.target] = true
-		if g.slot && !known[g.target] {
-			refilled[g.owner] = true
-		}
+		replaced[g.replaces] = true
 	}
 	for _, g := range a.targets {
 		// A target that another URL replaces is not held: the new one gets
-		// no events before the save, and what the old one held would be
-		// lost with it.
-		if !kept[g.target] && !(g.slot && refilled[g.owner]) {
+		// no events before the save, so the old one goes on until then.
+		if !kept[g.target] && !replaced[g.target] {
 			g.target.hold()
 			defer g.target.release()
 		}
@@ -437,6 +434,12 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 
 		return gone
 	})
+	for i := range next {
+		if g := &next[i]; g.replaces != nil {
+			a.warnings = append(a.warnings, a.moveUnsent(g.replaces, g.target)...)
+			g.replaces = nil
+		}
+	}
 	was := make(map[*target]bool, len(a.targets))
 	for _, g := range a.targets {
 		was[g.target] = g.off()

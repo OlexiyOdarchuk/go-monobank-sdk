@@ -358,7 +358,7 @@ func New(opts Options) (*Relay, error) {
 
 			return nil, err
 		}
-		a.stopping = r.Stopping
+		a.stopping, a.moveUnsent = r.Stopping, r.moveUnsent
 		r.api = a
 		warnings := a.warnings
 		a.warnings = nil
@@ -471,8 +471,8 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 //
 // Who gets the event is decided when it is queued, after these waits: while
 // another URL takes the place of a target's, the event is queued for
-// exactly one of the two. What the old one has not sent by then is dropped
-// and reported to [Options.OnError].
+// exactly one of the two. If that is the old one and it has not attempted the
+// event by then, the event moves to the new one.
 //
 // It returns nil, without queuing anything, for an event nobody wants,
 // one at the hop limit (see [HopsHeader]), one of an account whose events are not relayed,

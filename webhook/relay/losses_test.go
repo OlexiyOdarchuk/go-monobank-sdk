@@ -179,7 +179,7 @@ func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 					return
 				}
 				all[next] = true
-				change(func(g *registration) { g.target = next })
+				change(func(g *registration) { g.replaces, g.target = g.target, next })
 			}
 		}()
 		queued := 0

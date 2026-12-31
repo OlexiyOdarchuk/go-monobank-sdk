@@ -207,7 +207,8 @@ type api struct {
 	maxTargets     int
 	failureTTL     time.Duration
 	report         func(error)
-	stopping       func() bool // Relay.Stopping
+	stopping       func() bool                    // Relay.Stopping
+	moveUnsent     func(from, to *target) []error // Relay.moveUnsent
 
 	// strictClient is for the targets of keys and adopted ones,
 	// privilegedClient for those of the account and the admin, which may

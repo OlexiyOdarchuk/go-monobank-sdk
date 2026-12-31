@@ -438,9 +438,9 @@ func TestRevocationAfterShutdownHoldsNothing(t *testing.T) {
 	})
 }
 
-// What the old address still has queued when another one is saved in its
-// slot is dropped: neither address gets it.
-func TestReplacedSlotDropsItsQueue(t *testing.T) {
+// A retry that the old address still has queued when another one is saved in
+// its slot is dropped: the old one may have processed the event.
+func TestReplacedSlotDropsItsRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, key, _, w := heldKeyTarget(t, 1)
 		w.letGo()

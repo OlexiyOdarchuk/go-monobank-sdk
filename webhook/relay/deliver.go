@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,7 +66,8 @@ type job struct {
 	// place orders the jobs of a target: push gives it, a retry a new one.
 	place uint64
 	// lost is set when the target closed before the attempt began to send:
-	// the job is counted with the queue then. The target's mu guards it.
+	// the job is counted with the queue then, or has moved to the target
+	// that replaces this one. The target's mu guards it.
 	lost bool
 	// closes is target.closes when the last attempt began to send.
 	closes int
@@ -199,14 +201,64 @@ func (r *Relay) enqueue(t *target, j *job) (taken, dropped bool) {
 	}
 	dropped = t.push(j)
 	if !t.running {
-		t.running = true
-		r.wg.Add(1)
-		go r.run(t)
+		r.start(t)
 	}
 	t.mu.Unlock()
 	t.signal()
 
 	return true, dropped
+}
+
+// start starts the worker of t, which has none. t.mu is held.
+func (r *Relay) start(t *target) {
+	t.running = true
+	r.wg.Add(1)
+	go r.run(t)
+}
+
+// moveUnsent moves the deliveries of from that were never attempted to the
+// queue of to, which takes its place and which nobody else has yet, and
+// returns the reports of those its bound drops. They keep their order, also
+// those the worker has taken but whose attempt has not begun to send. What
+// was attempted once stays: the old address may have processed it. Whether
+// the filter and the scope let an event through is asked when its attempt is
+// due, as after any change of them. api.mu is held for writing, so no event
+// is queued meanwhile.
+func (r *Relay) moveUnsent(from, to *target) []error {
+	from.mu.Lock()
+	defer from.mu.Unlock()
+	var unsent []*job
+	untried := func(j *job) bool {
+		if j.attempts == 0 {
+			unsent = append(unsent, j)
+		}
+
+		return j.attempts == 0
+	}
+	from.starting = slices.DeleteFunc(from.starting, untried)
+	for _, j := range unsent {
+		j.lost = true
+	}
+	from.waiting = slices.DeleteFunc(from.waiting, untried)
+	slices.SortFunc(unsent, func(a, b *job) int { return cmp.Compare(a.place, b.place) })
+
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	var reports []error
+	for _, j := range unsent {
+		// A new job: the attempt that was to begin still looks at the old.
+		if to.push(&job{fwd: j.fwd, notBefore: j.notBefore}) {
+			reports = append(reports, queueFullError(to))
+		}
+	}
+	// The worker of from has ended with something queued only when Shutdown
+	// is out of time: it counts what is left. While that worker runs,
+	// Shutdown still waits, so another may start.
+	if from.running && len(to.waiting) > 0 {
+		r.start(to)
+	}
+
+	return reports
 }
 
 func queueFullError(t *target) error {

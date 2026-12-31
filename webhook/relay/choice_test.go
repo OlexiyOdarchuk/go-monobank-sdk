@@ -192,7 +192,7 @@ func TestEveryEventGoesToOneOfTwoAddresses(t *testing.T) {
 			changed := make(chan error, 1)
 			go func() {
 				changed <- r.api.changeTargets(context.Background(), func(gs []registration) ([]registration, error) {
-					gs[0].target = next
+					gs[0].replaces, gs[0].target = gs[0].target, next
 
 					return gs, nil
 				})

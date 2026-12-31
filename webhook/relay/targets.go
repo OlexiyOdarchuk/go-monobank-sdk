@@ -302,6 +302,7 @@ func (a *api) addTargetThen(ctx context.Context, report func([]error), owner, ra
 				return append(gs, g), nil
 			}
 			added = g
+			added.replaces = gs[i].target
 			if u, err := url.Parse(raw); err == nil && sameURL(u, gs[i].target.url) {
 				old := gs[i]
 				before, added = &old, old.again(f, validated)
