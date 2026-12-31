@@ -32,18 +32,25 @@ type (
 		Own      ownDecoder                  `json:"own"`
 		Soft     softRow                     `json:"soft"`
 		Deep     map[string]map[string]int64 `json:"deep"`
+		Keyed    keyedRow                    `json:"keyed"`
 	}
+	keyedRow   struct{ A int }
 	ownDecoder struct{ A int }
 	softRow    struct{ fieldsRow }
 )
 
 func (*ownDecoder) UnmarshalJSON([]byte) error { return nil }
+func (*keyedRow) UnmarshalJSON([]byte) error   { return nil }
 func (*softRow) UnmarshalJSON([]byte) error    { return nil }
 func (*softRow) ReadsAs() reflect.Type         { return reflect.TypeFor[fieldsRow]() }
 
 func fieldsRegistry() *Registry {
 	r := NewRegistry()
-	r.Unread(reflect.TypeFor[fieldsRow](), "leftOut")
+	r.Unread(reflect.TypeFor[fieldsRow](), "leftOut", "kept")
+	r.Keys(reflect.TypeFor[keyedRow](), reflect.TypeFor[struct {
+		A int `json:"a"`
+	}]())
+	r.Unread(reflect.TypeFor[keyedRow](), "leftOut")
 
 	return r
 }
@@ -91,6 +98,9 @@ func TestNewFields_What(t *testing.T) {
 		"letter case":                   {`{"NAME":"a","rows":[{"Id":"b"}],"ROWS":[]}`, nil},
 		"a field without a tag":         {`{"Untagged":1,"untagged":2}`, nil},
 		"left out on purpose":           {`{"rows":[{"leftOut":1,"LeftOut":1}]}`, nil},
+		"left out, another letter":      {"{\"rows\":[{\"\u212Aept\":1}]}", []string{"rows[].? integer"}}, // a Kelvin sign
+		"left out of keys":              {`{"keyed":{"a":1,"leftOut":1}}`, nil},
+		"one type in two places":        {`{"x":1,"rows":[{"x":1}]}`, []string{"? integer", "rows[].? integer"}},
 		"left out, but not here":        {`{"leftOut":1}`, []string{"? integer"}},
 		"keys of a map":                 {`{"byId":{"SECRET":{"id":"a","x":1}},"deep":{"a":{"b":1}}}`, nil},
 		"any form":                      {`{"raw":{"x":1},"any":{"x":[{"y":1}]}}`, nil},
@@ -112,6 +122,7 @@ func TestNewFields_What(t *testing.T) {
 			model := reflect.TypeFor[*fieldsBody]()
 			fieldsAnswer(fieldsRegistry(), model, tt.body).NewFields(model, []byte(tt.body))
 			assert.Equal(t, tt.want, *got)
+			assert.False(t, stopped.Load(), "a panic")
 		})
 	}
 }
