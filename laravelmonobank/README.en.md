@@ -54,15 +54,13 @@ outside local development), in a trace's `url.path`, in the platform's access lo
 error reports sent to a third-party service and in log lines written while a request is
 handled: keep all of them as private as `.env`.
 
-Laravel reads a JSON body before the SDK's handler runs, so only Laravel's limit applies to
-it: `SERVER_BODY_TIMEOUT`, how long a body may go without new data (60 s by default, 0
-disables it), not the total time. A body the handler reads itself is also limited by
-`BodyTimeout` in the webhook's options, for the whole body: 0 means 10 s, a negative value no
-limit of the handler's own. The limit that ends first applies.
-
-The corp-api handler reads every body itself, JSON too, so its `BodyTimeout` and `MaxBodyBytes`
-apply, and a signed body that is not valid JSON reaches `OnUnparsed`. Laravel's own limit of a
-body's size (2 MiB by default) applies on top of them.
+The SDK's handler reads the body itself, JSON too, before Laravel would parse it. So a signed
+body that is not valid JSON reaches `OnUnparsed` (installment has none: the bank gets a 400 and
+`OnError` the reason), and a request with the right address gets the handler's answer.
+`MaxBodyBytes` in the webhook's options limits the size of a body (1 MiB by default), and
+`BodyTimeout` the reading of the whole body: 0 means 10 s, a negative value no limit of the
+handler's own. Laravel's `SERVER_BODY_TIMEOUT`, how long a body may go without new data (60 s
+by default, 0 disables it), applies too, and the earlier one ends the read.
 
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
@@ -86,9 +84,10 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 with the host.
 
 The corp-api payment webhook is mounted when `cfg.BusinessWebhook.OnEvent` is set;
-`SigningSecrets`, `Tokens` and `OnUnparsed` are then required. When only some of the four are
-set, the app does not start. It has no path secret: the handler checks the Bearer token your application
-issued and the HMAC signature. The route does not need `MONOBANK_BUSINESS_TOKEN`.
+`SigningSecrets`, `Tokens` and `OnUnparsed` are then required. When only some of the four
+are set, the app does not start. It has no path secret: the handler checks the Bearer token
+your application issued and the HMAC signature. The route does not need
+`MONOBANK_BUSINESS_TOKEN`.
 
 The package does not mount the address where the bank gets its tokens: the application
 serves it, most simply with `business.NewTokenHandler`. A Laravel package of your own can
