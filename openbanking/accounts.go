@@ -45,9 +45,10 @@ type TransactionsResponse struct {
 // frequencyPerDay instead of N+1.
 //
 // An account without a resourceId is left out, and so is a balance that
-// [Client.Balances] would leave out. The error then has a [monobank.RowError] for
-// each, which wraps [ErrUnreadableRow], and comes beside the accounts that could be read, so look at the list also
-// when there is an error. Another field of an account that cannot be read is
+// [Client.Balances] would leave out. The error then wraps [ErrUnreadableRow] and
+// comes beside the accounts that could be read, so look at the list also when
+// there is an error. It has a [monobank.RowError] for each account. After a lost
+// balance [errors.As] finds none: an account in the list is not whole then. Another field of an account that cannot be read is
 // empty.
 func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountList, error) {
 	if isBlank(opts.ConsentID) {

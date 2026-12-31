@@ -1253,7 +1253,9 @@ and refusals, and never `true` together with `NotSent`. Ask it of the error the 
 of an `*APIError` taken out with `errors.As`, nor of a copy of its text.
 
 A row of a list that cannot be read is a `*monobank.RowError` with its number, and the other
-rows come. An iterator goes on after it, so `continue` reads the rest:
+rows come. An iterator goes on after it, so `continue` reads the rest. When an entry of a list inside a
+single object cannot be read, such as a refund in `acquiring.InvoiceStatus`, the error comes beside the
+object but is no `RowError`: the object is not whole.
 
 ```go
 var row *monobank.RowError

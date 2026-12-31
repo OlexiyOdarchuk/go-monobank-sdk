@@ -24,7 +24,6 @@ func TestByLongID_requiredFields(t *testing.T) {
 		{`{"jarId":" ","amount":1,"currency":980}`, "jarId"},
 		{`{"jarId":"a","currency":980}`, "amount"},
 		{`{"jarId":"a","amount":null,"currency":980}`, "amount"},
-		{`{"jarId":"a","amount":5,"amount":null,"currency":980}`, "amount"},
 		{`{"jarId":"a","amount":1}`, "currency"},
 		{`{"jarId":"a","amount":1,"currency":null}`, "currency"},
 		{`{"jarId":"a","amount":1,"currency":0}`, "currency"},
@@ -35,6 +34,17 @@ func TestByLongID_requiredFields(t *testing.T) {
 		if assert.Error(t, err, tc.body) {
 			assertError200(t, err, tc.body, "jar: response has no "+tc.missing+": jar: 200")
 		}
+	}
+}
+
+func TestByLongID_repeatedField(t *testing.T) {
+	for field, body := range map[string]string{
+		"amount": `{"jarId":"a","amount":5,"amount":null,"currency":980}`,
+		"closed": `{"jarId":"a","amount":5,"currency":980,"closed":true,"CLOSED":"?"}`,
+	} {
+		info, err := clientFor(t, body).ByLongID(t.Context(), "abc123")
+		assert.Nil(t, info)
+		require.EqualError(t, err, `jar: decode response: field "`+field+`" is repeated: jar: 200`)
 	}
 }
 
@@ -64,7 +74,7 @@ func TestByLongID_descriptionAndClosed(t *testing.T) {
 		{`"description":7,"closed":"true"`, "", false, false},
 		{`"description":{},"closed":1`, "", false, false},
 		{`"description":"опис","closed":[]`, "опис", false, false},
-		{`"closed":true,"closed":"?"`, "", false, false},
+		{`"new":1,"new":2`, "", false, false},
 	} {
 		info, err := clientFor(t, `{`+required+`,`+tc.fields+`}`).ByLongID(t.Context(), "abc123")
 		require.NoError(t, err, tc.fields)

@@ -14,9 +14,9 @@ func TestRepeatedKeyIsNoCallback(t *testing.T) {
 		`{"order_id":"o","state":"FAIL","state":"SUCCESS"}`:                  "state: repeated",
 		`{"order_id":"o","state":"SUCCESS","State":"FAIL"}`:                  "state: repeated",
 		`{"order_id":"o","state":"SUCCESS","order_id":"o"}`:                  "order_id: repeated",
-		`{"order_id":"o","state":"SUCCESS","PRIVATE":1,"PRIVATE":2}`:         "?: repeated",
-		`{"order_id":"o","state":"SUCCESS","n":{"PRIVATE":1,"PRIVATE":2}}`:   "?: repeated",
-		`{"order_id":"o","state":"SUCCESS","n":[{"PRIVATE":1,"PRIVATE":2}]}`: "?: repeated",
+		`{"order_id":"o","state":"SUCCESS","PRIVATE":1,"PRIVATE":2}`:         "the body has a key twice",
+		`{"order_id":"o","state":"SUCCESS","n":{"PRIVATE":1,"PRIVATE":2}}`:   "the body has a key twice",
+		`{"order_id":"o","state":"SUCCESS","n":[{"PRIVATE":1,"PRIVATE":2}]}`: "the body has a key twice",
 	} {
 		info, err := ParseCallback([]byte(body))
 		require.ErrorIs(t, err, ErrIncompleteResponse, body)

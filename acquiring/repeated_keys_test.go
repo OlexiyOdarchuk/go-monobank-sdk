@@ -20,13 +20,13 @@ const repeatInvoice = `{"invoiceId":"i","status":"success","amount":4200,"ccy":9
 // five are of monobank-rs.
 var repeatedKeys = map[string]struct{ body, reason string }{
 	"paymentInfo": {repeatWith(`980`, `980,"paymentInfo":{"fee":1,"fee":2}`), "paymentInfo.fee: repeated"},
-	"new object":  {repeatWith(`980`, `980,"new":{"PRIVATE":1,"PRIVATE":2}`), "?: repeated"},
+	"new object":  {repeatWith(`980`, `980,"new":{"PRIVATE":1,"PRIVATE":2}`), "the body has a key twice"},
 	"amount":      {repeatWith(`4200`, `4200,"amount":1`), "amount: repeated"},
 	"status":      {repeatWith(`"success"`, `"failure","status":"success"`), "status: repeated"},
 	"invoiceId":   {repeatWith(`"i"`, `"i","invoiceId":"j"`), "invoiceId: repeated"},
 
 	"other case":     {repeatWith(`"success"`, `"success","STATUS":"failure"`), "status: repeated"},
-	"new key":        {repeatWith(`980`, `980,"PRIVATE":1,"PRIVATE":1`), "?: repeated"},
+	"new key":        {repeatWith(`980`, `980,"PRIVATE":1,"PRIVATE":1`), "the body has a key twice"},
 	"in a list":      {repeatWith(`980`, `980,"cancelList":[{"amount":1},{"amount":1,"amount":2}]`), "cancelList[].amount: repeated"},
 	"modifiedDate":   {repeatWith(`980`, `980,"modifiedDate":"2020-01-01T00:00:00Z","modifiedDate":"2020-01-01T00:00:00Z"`), "modifiedDate: repeated"},
 	"with a missing": {repeatWith(`"ccy":980`, `"amount":1`), "amount: repeated"},

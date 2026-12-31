@@ -49,7 +49,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 	}
 	orders, lost := out.read()
 	if err := lost.err(); err != nil {
-		return orders, seen.Missing(lost.path, err)
+		return orders, seen.Rows(err)
 	}
 
 	return orders, nil

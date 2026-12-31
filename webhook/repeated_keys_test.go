@@ -22,8 +22,8 @@ var repeatedKeys = map[string]struct{ body, reason string }{
 	"amount": {statementBody(`"account":"mine",`, wholeItem+`,"amount":95000`), "data.statementItem.amount: repeated"},
 	"data":   {strings.Replace(statementBody(`"account":"mine",`, wholeItem), `"data":`, `"data":null,"data":`, 1), "data: repeated"},
 	// An event of a type the SDK does not know, from monobank-rs.
-	"unknown type":            {`{"type":"Other","data":{"PRIVATE":1,"PRIVATE":2}}`, "data.?: repeated"},
-	"unknown type, in a list": {`{"type":"Other","data":[{"name":{"id":1,"id":2}}]}`, "data[].?: repeated"},
+	"unknown type":            {`{"type":"Other","data":{"PRIVATE":1,"PRIVATE":2}}`, "the body has a key twice"},
+	"unknown type, in a list": {`{"type":"Other","data":[{"name":{"id":1,"id":2}}]}`, "the body has a key twice"},
 	"unknown type, data":      {`{"type":"Other","data":1,"data":2}`, "data: repeated"},
 	// Payments, from monobank-rs.
 	"payment amount": {strings.Replace(repeatPayment, `"amount":15000`, `"amount":15000,"amount":1`, 1), "amount: repeated"},
@@ -33,8 +33,8 @@ var repeatedKeys = map[string]struct{ body, reason string }{
 	"other case":                 {statementBody(`"account":"mine",`, wholeItem+`,"Amount":95000`), "data.statementItem.amount: repeated"},
 	"the same value":             {statementBody(`"account":"mine",`, wholeItem+`,"id":"tx"`), "data.statementItem.id: repeated"},
 	"by an escape":               {statementBody(`"account":"mine",`, wholeItem+`,"\u0069d":"tx"`), "data.statementItem.id: repeated"},
-	"new key":                    {statementBody(`"account":"mine",`, wholeItem+`,"PRIVATE":1,"PRIVATE":2`), "data.statementItem.?: repeated"},
-	"new object in a list":       {statementBody(`"account":"mine",`, wholeItem+`,"new":[{"PRIVATE":1,"PRIVATE":2}]`), "data.statementItem.?: repeated"},
+	"new key":                    {statementBody(`"account":"mine",`, wholeItem+`,"PRIVATE":1,"PRIVATE":2`), "the body has a key twice"},
+	"new object in a list":       {statementBody(`"account":"mine",`, wholeItem+`,"new":[{"PRIVATE":1,"PRIVATE":2}]`), "the body has a key twice"},
 }
 
 func TestParse_repeatedKey(t *testing.T) {

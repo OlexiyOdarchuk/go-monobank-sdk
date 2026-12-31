@@ -74,6 +74,12 @@ func (p *Page) oneByOne(data []byte) error {
 	}
 	p.Rows = make(bank.Transactions, 0, len(rows))
 	for i, raw := range rows {
+		var good pageRow // most rows are
+		if json.Unmarshal(raw, &good) == nil && good.missing == "" {
+			p.Rows = append(p.Rows, good.tx)
+
+			continue
+		}
 		tx, dropped, lost := readRow(raw)
 		if lost != nil {
 			lost.Index, lost.raw = i, string(raw)
@@ -133,14 +139,20 @@ var lostPrefix = bank.ErrStatementRowsUnreadable.Error() + ": "
 
 // Lost is the error for the rows that are not in Rows, nil if there are none.
 // It matches [bank.ErrStatementRowsUnreadable].
-func (p *Page) Lost() error {
+func (p *Page) Lost() error { return p.lostIn("") }
+
+// lostIn is [Page.Lost] with the window of the page in the text, "" for none.
+func (p *Page) lostIn(window string) error {
+	if window != "" {
+		window = " of " + window
+	}
 	lost := make([]rowerr.Lost, len(p.lost))
 	for i := range p.lost {
 		lost[i] = p.lost[i].Lost
 	}
 
 	return rowerr.New("", lost, lostPrefix, func(l rowerr.Lost) error {
-		return fmt.Errorf("%w: row %d: %w", bank.ErrStatementRowsUnreadable, l.Index+1, l.Err)
+		return fmt.Errorf("%w: row %d%s: %w", bank.ErrStatementRowsUnreadable, l.Index+1, window, l.Err)
 	})
 }
 

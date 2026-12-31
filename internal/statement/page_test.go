@@ -112,7 +112,8 @@ func TestAll_errorAfterAnUnreadableRow(t *testing.T) {
 	require.ErrorIs(t, err, assert.AnError)
 	_, only := errors.AsType[*monobank.RowError](err)
 	assert.False(t, only)
-	assert.ErrorContains(t, err, "row 1: amount cannot be read")
+	from := time.Unix(to.Unix()-int64(bank.MaxStatementWindow/time.Second), 0)
+	assert.ErrorContains(t, err, ": row 1 of "+from.Format(time.RFC3339)+".."+to.Format(time.RFC3339)+": amount cannot be read", "one of several windows")
 	assert.Len(t, rows, 1)
 }
 
@@ -145,6 +146,18 @@ func TestRange_placeOfUnreadableRows(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, cont)
 	assert.Equal(t, 1, n)
+}
+
+// One whose time is outside the window that was asked for is reported all the
+// same, on either side, and does not move the walk.
+func TestRange_unreadableRowOutsideTheWindow(t *testing.T) {
+	to := time.Unix(1_700_000_010, 0)
+	for name, at := range map[string]int64{"before": 1_600_000_000, "after": 1_800_000_000} {
+		page := pageOf(t, `{"id":"a","time":1700000009,"amount":1}`, fmt.Sprintf(`{"id":"x","time":%d,"amount":"x"}`, at))
+		rows, err := All(t.Context(), to.Add(-time.Hour), to, to, func(_, _ time.Time) (*Page, error) { return page, nil })
+		require.EqualError(t, err, bank.ErrStatementRowsUnreadable.Error()+": row 2: amount cannot be read", name)
+		assert.Len(t, rows, 1, name)
+	}
 }
 
 // Nothing tells what is left of the window then, and the walk would not end.

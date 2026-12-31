@@ -125,7 +125,7 @@ func TestDailyReport_rows(t *testing.T) {
 			&installment.ReportOrder{OrderID: "2", InvoiceNumber: "5", TotalSum: uah(100), TransferredSum: uah(100), Commission: uah(50)}, "", nil},
 		"not an object": {`"SECRET"`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
 		"a number":      {`5`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
-		"null":          {`null`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
+		"null":          {`null`, nil, "operation 2: null, not an object", installment.ErrIncompleteResponse},
 		"no order_id": {`{"total_sum":1,"transferred_sum":1,"commission":1}`, nil,
 			"operation 2: no order_id", installment.ErrIncompleteResponse},
 		"order_id blank": {`{"order_id":" ","total_sum":1,"transferred_sum":1,"commission":1}`, nil,
@@ -182,7 +182,7 @@ func TestOrderData_oddFields(t *testing.T) {
 			[]installment.Reverse{first, first}, "return 2: no sum", installment.ErrIncompleteResponse},
 		`[{"sum":"SECRET"},` + good + `]`: {[]installment.Reverse{first}, "return 1: sum: ", installment.ErrInvalidMoney},
 		`["SECRET",` + good + `]`:         {[]installment.Reverse{first}, "return 1: not an object", installment.ErrIncompleteResponse},
-		`[` + good + `,null]`:             {[]installment.Reverse{first}, "return 2: not an object", installment.ErrIncompleteResponse},
+		`[` + good + `,null]`:             {[]installment.Reverse{first}, "return 2: null, not an object", installment.ErrIncompleteResponse},
 	} {
 		body := `{"total_sum":10.5,"source":5,"invoice_number":7,"invoice_date":{},"point_id":[],"store_order_id":"s",` +
 			`"create_timestamp":true,"maskedCard":{},"iban":[1],"reverse_list":` + list + `}`

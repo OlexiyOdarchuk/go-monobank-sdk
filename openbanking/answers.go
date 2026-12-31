@@ -34,7 +34,7 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 // [Client.Balances] and [Client.Transactions] return beside the result when a row
 // of the list was left out of it: an account without resourceId, a balance without
 // a readable balanceAmount, an entry of a statement that is not an object. There
-// is a [monobank.RowError] for each row. The text names the rows by their place in the answer, from 0,
+// is a [monobank.RowError] for each row, but not for a balance inside an account of [Client.Accounts]. The text names the rows by their place in the answer, from 0,
 // and never a value.
 var ErrUnreadableRow = errors.New("openbanking: a row of the answer could not be read")
 
@@ -164,18 +164,20 @@ func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 		return nil, err
 	}
 	if r, ok := any(&out).(incomplete); ok {
-		if path, err := r.lacks(); err != nil {
-			return &out, a.seen.Missing(path, err)
+		if err := r.lacks(); err != nil {
+			return &out, a.seen.Rows(err)
 		}
 	}
 
 	return &out, nil
 }
 
-// incomplete is an answer that can be decoded and still lack something: path
-// is where, err the error of the call.
-type incomplete interface {
-	lacks() (path string, err error)
+// incomplete is an answer that can be decoded and still lack something. The
+// error, the one of the call, says where as an [undoc.FieldError].
+type incomplete interface{ lacks() error }
+
+var _ = []incomplete{
+	(*accountsWire)(nil), (*balancesWire)(nil), (*statementWire)(nil), (*startAuthorisationWire)(nil), (*CertificateStatusResponse)(nil),
 }
 
 // wire is a private type that reads the answer of an exported one. The reports
@@ -232,8 +234,8 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}
 	}
 	if r, ok := any(&out).(incomplete); ok {
-		if path, err := r.lacks(); err != nil {
-			return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: a.seen.Missing(path, err)}
+		if err := r.lacks(); err != nil {
+			return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: a.seen.Rows(err)}
 		}
 	}
 

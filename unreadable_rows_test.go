@@ -51,6 +51,11 @@ func walkedRows[T any](t *testing.T, seq iter.Seq2[T, error]) (rows int, err err
 		}
 		_, ok := err.(*monobank.RowError) //nolint:errorlint // by itself
 		require.True(t, ok, "%v", err)
+		_, ok = errors.AsType[interface {
+			error
+			UnusableAnswer()
+		}](err)
+		assert.True(t, ok, "laravelmonobank answers 502 by this mark")
 		all = append(all, err)
 	}
 
@@ -205,12 +210,6 @@ func TestLists_unreadableRows(t *testing.T) {
 			func(ctx context.Context) (int, error) { out, err := acq.MonoPayKeyList(ctx); return len(out), err }},
 		"acquiring.FiscalChecks": {`{"checks":[`, `{"id":"%"}`, `{"id":["` + value + `"]}`, "]}", nil,
 			func(ctx context.Context) (int, error) { out, err := acq.FiscalChecks(ctx, "i"); return len(out), err }},
-		"acquiring.InvoiceStatus, refunds": {`{"invoiceId":"i","status":"success","amount":9,"ccy":980,"cancelList":[`, `{"status":"success","amount":1,"ccy":980}`,
-			`{"status":"success","amount":"` + value + `"}`, "]}", nil,
-			func(ctx context.Context) (int, error) {
-				out, err := acq.InvoiceStatus(ctx, "i")
-				return len(out.CancelList), err
-			}},
 		"openbanking.Accounts": {`{"accounts":[`, `{"resourceId":"%"}`, `{"iban":"` + value + `"}`, "]}", openbanking.ErrUnreadableRow,
 			func(ctx context.Context) (int, error) {
 				out, err := ob.Accounts(ctx, openbanking.AccountsOptions{AccountOptions: account})
@@ -238,11 +237,6 @@ func TestLists_unreadableRows(t *testing.T) {
 				out, err := parts.DailyReport(ctx, "2026-01-02")
 				return len(out), err
 			}},
-		"installment.OrderData, returns": {`{"total_sum":1,"reverse_list":[`, `{"sum":1,"timestamp":"%"}`, `{"timestamp":"` + value + `"}`, "]}", installment.ErrIncompleteResponse,
-			func(ctx context.Context) (int, error) {
-				out, err := parts.OrderData(ctx, "o")
-				return len(out.ReverseList), err
-			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			row := func(form, number string) string { return strings.ReplaceAll(form, "%", number) }
@@ -257,9 +251,19 @@ func TestLists_unreadableRows(t *testing.T) {
 			got, err = tc.call(t.Context())
 			require.Error(t, err)
 			assert.Equal(t, 3, got)
+			_, unusable := errors.AsType[interface {
+				error
+				UnusableAnswer()
+			}](err)
+			assert.True(t, unusable)
 			assert.ElementsMatch(t, []int{1, 3, 4}, rowErrorsIn(err), "a row without a time comes first in a range")
-			_, ok := errors.AsType[*monobank.RowError](err)
-			assert.True(t, ok)
+			lost, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			_, unusable = errors.AsType[interface {
+				error
+				UnusableAnswer()
+			}](lost)
+			assert.True(t, unusable, "one row by itself")
 			assert.NotContains(t, err.Error(), value)
 			assert.NotContains(t, err.Error(), "7,", "no value of a row")
 			if tc.sentinel != nil {
@@ -273,5 +277,76 @@ func TestLists_unreadableRows(t *testing.T) {
 			assert.Zero(t, got)
 			assert.Equal(t, []int{0}, rowErrorsIn(err))
 		})
+	}
+}
+
+// A list inside a single object: the object comes beside the error, but it is
+// not whole, so the error is no RowError. By the refunds of an invoice a merchant
+// decides whether to refund again.
+func TestNestedLists_unreadableRows(t *testing.T) {
+	var body string
+	hc := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+	opts := []monobank.Option{monobank.WithBaseURL("https://bank.example"), monobank.WithHTTPClient(hc)}
+	parts, err := installment.New("store", "secret", installment.WithBaseURL("https://bank.example"), installment.WithHTTPClient(hc))
+	require.NoError(t, err)
+	acq, ob := acquiring.New("tok", opts...), openbanking.New(opts...)
+	ctx := t.Context()
+	invoice := func(refund string) string {
+		return `{"invoiceId":"i","status":"success","amount":9,"ccy":980,"cancelList":[{"status":"success","amount":1,"ccy":980},` + refund + `]}`
+	}
+	refunds := func() (int, error) {
+		out, err := acq.InvoiceStatus(ctx, "i")
+		assert.Equal(t, "i", out.InvoiceID)
+
+		return len(out.CancelList), err
+	}
+	for name, tc := range map[string]struct {
+		body, text string
+		sentinel   error
+		call       func() (int, error)
+	}{
+		"refund without a status": {invoice(`{"extRef":"r1","amount":1}`), "cancelList[1] (extRef r1): the answer has no status", monobank.ErrEmptyResponse, refunds},
+		"refund, amount":          {invoice(`{"status":"success","amount":"MARK"}`), "cancelList[1]: the answer has a amount that cannot be read", nil, refunds},
+		"refund, null":            {invoice(`null`), "cancelList[1]: null, not an object", monobank.ErrEmptyResponse, refunds},
+		"refund while polling": {invoice(`{"amount":1}`), "cancelList[1]: the answer has no status", monobank.ErrEmptyResponse, func() (int, error) {
+			out, err := acq.PollInvoice(ctx, "i", acquiring.PollOptions{Interval: time.Second})
+
+			return len(out.CancelList), err
+		}},
+		"return of an order": {`{"total_sum":1,"reverse_list":[{"sum":1},{"timestamp":"MARK"}]}`, "return 2: no sum", installment.ErrIncompleteResponse, func() (int, error) {
+			out, err := parts.OrderData(ctx, "o")
+
+			return len(out.ReverseList), err
+		}},
+		"balance of an account": {`{"accounts":[{"resourceId":"a","balances":[{"balanceAmount":{"currency":"UAH","amount":"1"}},{"balanceAmount":{"currency":"UAH","amount":"MARK"}}]}]}`,
+			"accounts[0].balances[1] has no readable balanceAmount", openbanking.ErrUnreadableRow, func() (int, error) {
+				out, err := ob.Accounts(ctx, openbanking.AccountsOptions{AccountOptions: openbanking.AccountOptions{ConsentID: "c"}, WithBalance: true})
+
+				return len(out[0].Balances), err
+			}},
+		"balance, and an account": {`{"accounts":[{"resourceId":"a","balances":[{"balanceAmount":{"currency":"UAH","amount":"1"}},7]},7]}`,
+			"accounts[0].balances[1] is not an object; before that: " + openbanking.ErrUnreadableRow.Error() + ": accounts[1] is not an object", openbanking.ErrUnreadableRow, func() (int, error) {
+				out, err := ob.Accounts(ctx, openbanking.AccountsOptions{AccountOptions: openbanking.AccountOptions{ConsentID: "c"}, WithBalance: true})
+
+				return len(out[0].Balances), err
+			}},
+	} {
+		body = tc.body
+		n, err := tc.call()
+		assert.Equal(t, 1, n, name)
+		require.ErrorContains(t, err, tc.text, name)
+		assert.NotContains(t, err.Error(), "MARK", name)
+		_, ok := errors.AsType[*monobank.RowError](err)
+		assert.False(t, ok, name)
+		if tc.sentinel != nil {
+			require.ErrorIs(t, err, tc.sentinel, name)
+		}
+		_, unusable := errors.AsType[interface {
+			error
+			UnusableAnswer()
+		}](err)
+		assert.True(t, unusable, name)
 	}
 }

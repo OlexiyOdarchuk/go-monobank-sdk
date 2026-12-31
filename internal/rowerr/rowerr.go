@@ -63,12 +63,56 @@ func New(list string, lost []Lost, prefix string, text func(Lost) error) error {
 }
 
 // Join returns one error for all of rows, nil if there are none.
-func Join(rows []*monobank.RowError, prefix string) error {
+func Join(rows []*monobank.RowError, prefix string) error { return JoinAt(rows, prefix, "", false) }
+
+// JoinAt is [Join] with the field of the first row, see [Rows.FieldAt].
+func JoinAt(rows []*monobank.RowError, prefix, path string, missing bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
 
-	return &Rows{rows: rows, prefix: prefix}
+	return &Rows{rows: rows, prefix: prefix, path: path, missing: missing}
+}
+
+// At is err, about the field at path of an answer, for a report of undocumented
+// behaviour.
+func At(err error, path string, missing bool) error { return &atField{err, path, missing} }
+
+type atField struct {
+	error
+
+	path    string
+	missing bool
+}
+
+func (e *atField) Unwrap() error { return e.error }
+
+func (e *atField) FieldAt() (path string, missing bool) { return e.path, e.missing }
+
+// Nested is err, for rows of a list inside a single object, such as the refunds
+// of one invoice; nil stays nil. [errors.As] finds no [monobank.RowError] in it,
+// because that stands for a row of the list that a call is about: here the object
+// itself is not whole. It finds anything else.
+func Nested(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &nested{err}
+}
+
+type nested struct{ err error }
+
+func (e *nested) Error() string { return e.err.Error() }
+
+func (e *nested) Is(target error) bool { return errors.Is(e.err, target) }
+
+func (e *nested) As(target any) bool {
+	if _, ok := target.(**monobank.RowError); ok {
+		return false
+	}
+
+	return errors.As(e.err, target)
 }
 
 // Of returns the rows of err, an error of [New] or [Join], nil for any other.
