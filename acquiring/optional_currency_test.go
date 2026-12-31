@@ -234,14 +234,37 @@ func TestCurrency_webhook(t *testing.T) {
 		require.Len(t, inv.CancelList, 1, value)
 		assert.Zero(t, inv.CancelList[0].Currency, value)
 	}
-	// Of a key that comes twice the last value counts.
-	_, reason := readWebhookEvent([]byte(invoice + `,"ccy":""}`))
-	assert.Equal(t, "ccy: missing", reason)
+	_, reason := readWebhookEvent([]byte(`{"status":"success","amount":1,"ccy":""}`))
+	assert.Equal(t, "invoiceId: missing", reason, "the first that is missing")
 
-	for ccy, want := range map[string]string{`"zz"`: "ccy: expected an integer, got a string", `true`: "ccy: expected an integer, got a boolean"} {
+	for ccy, got := range map[string]string{
+		`"zz"`: "a string", `true`: "a boolean", `-5`: "an integer out of range", `3000000000`: "an integer out of range",
+	} {
+		want := "ccy: expected an integer, got " + got
 		_, reason = readWebhookEvent([]byte(openInvoice + `,"ccy":` + ccy + `}`))
 		assert.Equal(t, want, reason)
 		_, reason = readWebhookEvent([]byte(invoice + `,"cancelList":[{"status":"success","amount":1,"ccy":` + ccy + `}]}`))
 		assert.Equal(t, "cancelList[]."+want, reason)
 	}
+}
+
+// ParseWebhook refuses a blank ccy of the invoice, as its callers may not
+// check the currency. The other values that name none are left to them.
+func TestCurrency_parseWebhook(t *testing.T) {
+	for value, ccy := range noCurrency {
+		inv, err := ParseWebhook([]byte(openInvoice + ccy + `}`))
+		if value == "empty" || value == "blank" {
+			require.ErrorContains(t, err, "ccy", value)
+			assert.Nil(t, inv, value)
+		} else {
+			require.NoError(t, err, value)
+			assert.Zero(t, inv.Currency, value)
+		}
+
+		inv, err = ParseWebhook([]byte(invoice + `,"cancelList":[{"status":"success","amount":1` + ccy + `}]}`))
+		require.NoError(t, err, value)
+		assert.Zero(t, inv.CancelList[0].Currency, value)
+	}
+	_, err := ParseWebhook([]byte(openInvoice + `,"CCY":""}`))
+	require.Error(t, err)
 }

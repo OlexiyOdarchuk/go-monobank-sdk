@@ -451,9 +451,13 @@ func (o object) need(bad map[string]error, names ...string) error {
 	return nil
 }
 
+// isCurrency reports whether c can be a code: an int32 in the spec, and no code
+// of ISO 4217 is below 1.
+func isCurrency(c currency.Code) bool { return c >= 1 && c <= math.MaxInt32 }
+
 func checkCurrency(raw json.RawMessage) error {
 	var c wireCurrency
-	if err := c.UnmarshalJSON(raw); err != nil || c < 1 || c > math.MaxInt32 {
+	if err := c.UnmarshalJSON(raw); err != nil || !isCurrency(currency.Code(c)) {
 		// 0 is no currency, as if none had come.
 		zero := err == nil && c == 0
 

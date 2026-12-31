@@ -24,7 +24,8 @@ var ErrWebhookUnparsed = errors.New("monobank sent an acquiring event this SDK c
 
 // UnparsedWebhook is a signed event that [WebhookHandler] cannot give to
 // OnEvent: [ParseWebhook] refuses it, or it has no invoiceId, status, amount
-// or ccy, which the spec lists as always present; a blank ccy or 0 is none.
+// or ccy, which the spec lists as always present; a blank ccy or 0 is none. So
+// is an event with a number that is no currency code, also in cancelList.
 // The handler gives it to [WebhookHandlerOptions.OnUnparsed]. Store Body and
 // alert someone, then send the report from [UnparsedWebhook.Message].
 //
@@ -153,11 +154,15 @@ func repeatedKey(body []byte) string {
 	return path + ": repeated"
 }
 
+// notACurrency is the reason for a number that is no currency code, in the
+// words of [undoc.Mismatch] for one that does not fit the type.
+const notACurrency = ": expected an integer, got an integer out of range"
+
 // readWebhookEvent reads a verified body for OnEvent. reason is "" when it
 // can be given to OnEvent; otherwise it says what is wrong, without a value
 // from the body, and inv is nil.
 func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
-	inv, err := ParseWebhook(body)
+	inv, err := decodeWebhook(body)
 	if err != nil {
 		if !json.Valid(body) {
 			return nil, "the body is not JSON"
@@ -171,7 +176,7 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 
 		return nil, "the body could not be decoded"
 	}
-	// ParseWebhook leaves a field that is absent or null at its zero value.
+	// decodeWebhook leaves a field that is absent or null at its zero value.
 	// The same decoder is asked again, so that both agree on what a key is.
 	var has struct {
 		InvoiceID *string         `json:"invoiceId"`
@@ -193,6 +198,13 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 		return nil, "amount: missing"
 	case absent(has.Currency) || inv.Currency == 0: // a blank ccy is read as 0
 		return nil, "ccy: missing"
+	case !isCurrency(inv.Currency):
+		return nil, "ccy" + notACurrency
+	}
+	for _, op := range inv.CancelList {
+		if op.Currency != 0 && !isCurrency(op.Currency) {
+			return nil, "cancelList[].ccy" + notACurrency
+		}
 	}
 
 	return inv, ""

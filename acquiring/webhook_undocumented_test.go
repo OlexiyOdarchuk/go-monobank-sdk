@@ -59,6 +59,7 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 		"broken":        undoctest.Signed(broken, 400, at+`unparsed "amount" answered-400 400`),
 		"no id":         undoctest.Signed(partial, 400),
 		"blank ccy":     undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":" "}`, 400),
+		"negative ccy":  undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":-5}`, 400),
 		"no refund ccy": undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980,"cancelList":[{"status":"success","ccy":""}]}`, 200),
 		"known":         undoctest.Signed(`{"invoiceId":"SECRET","status":"success","amount":4200,"ccy":980}`, 200),
 	}, forgeries)
