@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
 // StatementMaxRows is the maximum number of transactions a single
@@ -139,8 +141,8 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		// passed on; the text names the row, not what it holds.
 		for i := range page {
 			if page[i].Time.IsZero() {
-				return true, fmt.Errorf("bank: row %d of %d of the statement page for %d..%d has no time, so the rest of the window cannot be paged without losing rows",
-					i+1, len(page), reqFrom, hi)
+				return true, jsonfield.Unusable(fmt.Errorf("bank: row %d of %d of the statement page for %d..%d has no time, so the rest of the window cannot be paged without losing rows",
+					i+1, len(page), reqFrom, hi))
 			}
 		}
 		sent := len(page)
@@ -163,7 +165,7 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 
 		if len(page) < StatementMaxRows {
 			if sent == StatementMaxRows && len(page) < sent {
-				return true, fmt.Errorf("bank: the server ignored to (%d) and sent %d transactions, the most a response holds; older transactions of the window may be missing", hi, sent)
+				return true, jsonfield.Unusable(fmt.Errorf("bank: the server ignored to (%d) and sent %d transactions, the most a response holds; older transactions of the window may be missing", hi, sent))
 			}
 
 			return true, nil

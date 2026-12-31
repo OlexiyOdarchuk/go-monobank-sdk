@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
@@ -38,7 +37,7 @@ type Option func(*Client)
 // The SDK keeps a copy of httpClient with CheckRedirect replaced, and
 // leaves httpClient itself unchanged: no monobank endpoint redirects,
 // so the SDK does not follow redirects, and a 3xx answer is returned
-// as an [*APIError].
+// as an [*APIError]. A Location that cannot be parsed is dropped from it.
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) {
 		if httpClient == nil {
@@ -180,6 +179,11 @@ func WithLogger(l *slog.Logger) Option {
 // X-Correlation-Id). nil is ignored. The checks of the SDK come before it:
 // what the hook puts into the request is not checked, such as text that is not
 // UTF-8.
+//
+// Every attempt has a request of its own. What the hook changes in it, a header
+// or a context with a time limit, is not in the next attempt, so a value that
+// all of them share, such as the id of a call, belongs into the request or the
+// context given to the call.
 //
 //	cli := personal.New(token, monobank.WithRequestHook(func(r *http.Request) {
 //	    r.Header.Set("X-Correlation-Id", uuid.NewString())
@@ -374,7 +378,9 @@ func isInsecureBaseURL(uri string) bool {
 // wait is slept if it is at most maxDelay; a longer one ends the
 // retries and the error is returned at once, with the wait in
 // [APIError.RetryAfter], since retrying sooner would only get the same
-// answer. "Retry-After: 0" or a past date still waits at least 50 ms.
+// answer. "Retry-After: 0" or a past date still waits 50 ms. No pause is
+// longer than maxDelay, so with one below 50 ms every pause is that short.
+// A date in Retry-After is measured from the Date of the same answer.
 // Without a hint, the default 30 s cap cannot outlast Mono's 60-second
 // limit on /personal/statement and /personal/client-info, and the
 // personal spec documents no Retry-After header for those endpoints;
@@ -612,7 +618,6 @@ func New(opts ...Option) Client {
 	for _, opt := range opts {
 		opt(&c)
 	}
-	c.connections = notsent.Reports(c.http)
 
 	return c
 }

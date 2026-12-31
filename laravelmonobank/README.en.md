@@ -21,7 +21,8 @@ to another. A handler gets a client with `laravelmonobank.From(r).Personal()` (a
 `Acquiring`, `Business`, `Installment`), which returns an error wrapping
 `ErrNotConfigured` when its variables are not set.
 
-- An answer of the bank the SDK did not expect answers 502 instead of 500.
+- An answer of the bank the SDK did not expect or could not use (an empty one, not JSON, a field
+  of another type) answers 502 instead of 500.
 - The app does not start when a variable is set but blank, only half of the installment
   pair is set, both acquiring variables are set, `MONOBANK_ACQUIRING_TOKEN` equals
   `MONOBANK_PERSONAL_TOKEN`, a webhook path secret is shorter than 32 characters, or a

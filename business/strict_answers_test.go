@@ -167,6 +167,8 @@ func TestPayslipPDF_onlyAPDF(t *testing.T) {
 			assert.ErrorIs(t, err, monobank.ErrEmptyResponse)
 		} else {
 			assert.ErrorContains(t, err, "not a PDF")
+			var marked interface{ UnusableAnswer() }
+			assert.ErrorAs(t, err, &marked, "laravelmonobank answers 502")
 			assert.NotErrorIs(t, err, monobank.ErrEmptyResponse)
 		}
 	}
@@ -282,7 +284,7 @@ func TestWriteWithoutAResult_foreignErrEmptyResponse(t *testing.T) {
 		}))},
 	} {
 		for _, call := range doneCalls {
-			_, err := call.do(t.Context(), New("tok", append(opts, monobank.WithRetry(0, 1, 1))...))
+			_, err := call.do(t.Context(), New("tok", append(opts, monobank.WithRetry(3, 1, 1))...))
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse, "%s: %s", name, call.name)
 		}
 	}
@@ -296,7 +298,7 @@ func TestRegistry_idBeforeTheBreak(t *testing.T) {
 			`{"id":"id-`: "", `{"id":" ","state":`: "", `{"state":`: "", `<html>MARK`: "",
 		} {
 			for _, cut := range []error{nil, io.ErrUnexpectedEOF} {
-				c := New("tok", monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+				c := New("tok", monobank.WithRetry(3, 1, 1), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
 					var in io.Reader = strings.NewReader(body)
 					if cut != nil {
 						in = io.MultiReader(in, brokenReader{cut})

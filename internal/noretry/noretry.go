@@ -17,8 +17,9 @@
 // The root client's loop is not the only one that repeats a request:
 // net/http's transport sends a GET again by itself after a reused
 // connection breaks. [DisableReplay] closes that one, and [Guard] does
-// the same for a body-less POST or PATCH without changing how it looks
-// on the wire.
+// the same without changing how the request looks on the wire. In the root
+// client a write is repeated only by the SDK's own retries, and every
+// attempt is counted.
 package noretry
 
 import (
@@ -61,9 +62,8 @@ func Is(ctx context.Context) bool {
 }
 
 // DisableReplay makes net/http's transport put req on the wire at most
-// once. Call it just before the request is sent, on a marked request or
-// on a POST or PATCH with a body that the retry rules do not allow to
-// repeat; [Guard] is for one without a body and without a key.
+// once. Call it just before the request is sent. [Guard] is for a request
+// that must look the same on the wire.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -98,11 +98,10 @@ func Is(ctx context.Context) bool {
 // Content-Length: 0, on HTTP/2 without content-length: 0 and with the
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
-// HTTP/2 transport repeats. The client uses [Guard] for one
-// without an idempotency key, marked or not, so only a marked one with a
-// key is sealed.
+// HTTP/2 transport repeats. The client seals only a marked one with a
+// key and uses [Guard] for the others.
 //
-// Other body-less methods are left alone: the SDK sends no body-less
+// Other body-less methods are left alone: the SDK marks no body-less
 // PUT, and TRACE must not carry a body at all. The mark alone does not
 // cover them.
 //

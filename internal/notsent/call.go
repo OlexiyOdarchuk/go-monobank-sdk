@@ -5,23 +5,25 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
 // Call collects, over the attempts of one call, whether any of them may have
 // reached the server. It is for one goroutine.
 type Call struct{ sent bool }
 
-// Attempted records an attempt that was given to the transport. reports is
-// what [Reports] gave for its client.
-func (c *Call) Attempted(err error, conn *Connection, reports func() bool) {
-	if err == nil || !conn.Failed() || reports == nil || !reports() {
+// Attempted records an attempt that was given to the transport. unconnected is
+// what [Connection.None] said of it.
+func (c *Call) Attempted(unconnected bool) {
+	if !unconnected {
 		c.sent = true
 	}
 }
 
-// Do sends req with do, a client's Do method, and records the attempt. If the
+// Do sends req with h, as [transport.Do] does, and records the attempt. If the
 // context of req has ended, it returns the context's error and sends nothing.
-func (c *Call) Do(do func(*http.Request) (*http.Response, error), reports func() bool, req *http.Request) (*http.Response, error) {
+func (c *Call) Do(h *http.Client, req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -30,8 +32,8 @@ func (c *Call) Do(do func(*http.Request) (*http.Response, error), reports func()
 		return nil, err
 	}
 	req, conn := Watch(req)
-	resp, err := do(req)
-	c.Attempted(err, conn, reports)
+	resp, err := transport.Do(h, req)
+	c.Attempted(conn.None(err, h))
 
 	return resp, err
 }

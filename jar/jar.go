@@ -308,7 +308,7 @@ func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 	}
 	r := strings.NewReplacer(pairs...)
 
-	return redact.Error(err, r.Replace)
+	return redact.Cut(redact.Error(err, r.Replace))
 }
 
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
@@ -413,7 +413,13 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	*s = SendInfo(aux.rawSendInfo)
+	*s = aux.sendInfo()
+
+	return nil
+}
+
+func (aux *sendAnswer) sendInfo() (s SendInfo) {
+	s = SendInfo(aux.rawSendInfo)
 	if aux.JarAmount != nil {
 		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
 	}
@@ -427,7 +433,8 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	case aux.ExtJarID != "":
 		s.LongJarID = aux.ExtJarID
 	}
-	return nil
+
+	return s
 }
 
 // sentCurrency reads a currency sent as a JSON string or number, and
@@ -523,7 +530,6 @@ func WithUserAgentPrefix(app string) Option {
 // Build one via [New]. No authorization — both endpoints are public.
 type Client struct {
 	h                    *http.Client
-	connections          func() bool // whether h reports its connections, see [notsent.Reports]
 	apiBase              string
 	sendBase             string
 	baseURLSet           bool // by the application, for the reports
@@ -570,7 +576,6 @@ func New(opts ...Option) (*Client, error) {
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
-	c.connections = notsent.Reports(c.h)
 
 	return c, nil
 }
@@ -659,7 +664,7 @@ func (c *Client) byLongID(
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := call.Do(c.h.Do, c.connections, req)
+	resp, err := call.Do(c.h, req)
 	if err != nil {
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL, longJarID))
 	}
@@ -865,7 +870,7 @@ func (c *Client) byShortID(
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := call.Do(c.h.Do, c.connections, req)
+	resp, err := call.Do(c.h, req)
 	if err != nil {
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL))
 	}
@@ -890,16 +895,19 @@ func (c *Client) byShortID(
 	if err := errCodeIn200(respBody); err != nil {
 		return nil, err
 	}
-	var out SendInfo
+	// Not into a SendInfo: an error names the field by the type it is read into.
+	var answer sendAnswer
 	c.answered(seen, resp, http.MethodPost, shortIDPath, body, attempt)
-	err = jsonfield.Unmarshal(respBody, &out)
-	seen.Decoded(new(sendAnswer), respBody, err)
+	err = jsonfield.Unmarshal(respBody, &answer)
+	seen.Decoded(&answer, respBody, err)
 	if err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {
 		return nil, seen.Missing("extJarId", err)
 	}
+	out := answer.sendInfo()
+
 	return &out, nil
 }
 

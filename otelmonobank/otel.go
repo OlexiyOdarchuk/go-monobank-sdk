@@ -34,8 +34,8 @@ import (
 )
 
 // WithTracer returns a [monobank.Option] that instruments the client
-// with OpenTelemetry tracing. Each HTTP request creates a span named
-// "monobank HTTP <method>" with the attributes:
+// with OpenTelemetry tracing. Each HTTP request creates a span of the kind
+// Client named "monobank HTTP <method>" with the attributes:
 //
 //   - http.method — request method
 //   - http.url — scheme, host and route template of the request
@@ -50,11 +50,17 @@ import (
 //     SetStatus. Its text shows any URL in it as scheme, host and
 //     route template, without the query.
 //
-// The span of an attempt is put in the request's context: the hook
-// replaces the context of the *http.Request passed to [monobank.Client.Do]
-// with one that has the span. After Do returns, req.Context() of the
-// caller holds the span of the last attempt, already ended; a span
-// started from that context is a child of it. Retries are traced per
+// The status of the span is Error for a transport failure and for a response
+// with a status of 400 and above. Otherwise it is left unset, as the
+// OpenTelemetry specification asks of a library: Ok is for the application to
+// set. So a refusal that comes with a status of success (an errCode in a 200)
+// leaves it unset too: it is in the body, which the hook cannot read. The call
+// returns it as an error, to record in a span of your own.
+//
+// The span of an attempt is put in the context of the request of that
+// attempt, so the spans of a transport are its children. The request passed
+// to [monobank.Client.Do] is not changed (up to v2.3 of the root module its
+// context held the span of the last attempt). Retries are traced per
 // attempt, each as a sibling span.
 //
 // The response hook finds the span through resp.Request, so it also ends
@@ -84,11 +90,12 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 	requestHook := func(r *http.Request) {
 		parent := r.Context()
 		if prev, ok := parent.Value(key).(*attempt); ok {
-			// A retry of the same request: its span is a sibling of the
-			// previous attempt's, not a child.
+			// A retry on the same request, as root modules up to v2.3 make it:
+			// its span is a sibling of the previous attempt's, not a child.
 			parent = prev.parent
 		}
 		ctx, span := tracer.Start(parent, "monobank HTTP "+r.Method,
+			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(
 				attribute.String("http.method", r.Method),
 				attribute.String("http.url", templateURL(r.URL)),
@@ -154,7 +161,5 @@ func (a *attempt) finish(resp *http.Response, err error) {
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
 	if resp.StatusCode >= 400 {
 		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
-	} else {
-		span.SetStatus(codes.Ok, "")
 	}
 }
