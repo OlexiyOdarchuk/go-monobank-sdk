@@ -3,12 +3,12 @@ package openbanking
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // consentsPath is the collection every consent operation hangs off.
@@ -154,9 +154,9 @@ func (c *Client) CreateConsent(
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "openbanking", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, consentsPath, bytes.NewReader(body))
 	if err != nil {

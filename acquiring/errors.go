@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
@@ -166,7 +167,7 @@ func isTypeMismatch(err error) bool {
 //	if apiErr, ok := acquiring.AsAPIError(err); ok {
 //	    switch apiErr.Code {
 //	    case acquiring.CodeNotFound:     // invoice gone
-//	    case acquiring.CodeTooManyRequests: // back off
+//	    case acquiring.CodeTooManyRequests: // back off; for a write see IsTooManyRequests
 //	    }
 //	}
 //
@@ -194,7 +195,7 @@ func AsAPIError(err error) (*APIError, bool) {
 	}
 	// A body with errorDescription instead of errText: use it as the
 	// text.
-	if out.Text == "" {
+	if strings.TrimSpace(out.Text) == "" {
 		out.Text = base.ErrorDescription
 	}
 	return out, true
@@ -272,6 +273,9 @@ func IsNotFound(err error) bool {
 // [monobank.ErrTooManyRequests] goes by the status alone. The caller
 // should back off and retry later: the SDK already retries a 429 of a
 // request that is safe to repeat, but not TMR with a status such as 400.
+// That is for a read and for a refused request: after a 200, a 408 or a 5xx of
+// a write the call may have been done, so do not repeat it and read the state
+// first, for an invoice with [Client.InvoiceStatus].
 func IsTooManyRequests(err error) bool {
 	return is(err, http.StatusTooManyRequests, CodeTooManyRequests)
 }
@@ -279,7 +283,9 @@ func IsTooManyRequests(err error) bool {
 // IsInternalError reports whether err is a 500, or carries
 // INTERNAL_ERROR or CANCEL_NOT_AVAILABLE. A 500 with INTERNAL_ERROR is
 // generally safe to retry for an idempotent read; CANCEL_NOT_AVAILABLE
-// means the cancel itself is not possible, so retrying will not help.
+// means the cancel itself is not possible, so retrying will not help. After any
+// other 5xx of a write the call may have been done: do not repeat it, read the
+// state first, as for [IsTooManyRequests].
 func IsInternalError(err error) bool {
 	return is(err, http.StatusInternalServerError, internalErrorCodes...)
 }

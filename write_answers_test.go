@@ -224,8 +224,9 @@ func TestEveryWrite_answers(t *testing.T) {
 			empty = ok // the spec gives its 200 no body
 		}
 		page := unusable
-		if pkg, _, _ := strings.Cut(name, "."); slices.Contains([]string{"business", "personal", "corporate"}, pkg) && status == http.StatusOK {
-			page = noted // no JSON (decisions of 2026-12-31 in #663 and #666)
+		pkg, _, _ := strings.Cut(name, ".")
+		if pkg == "acquiring" || slices.Contains([]string{"business", "personal", "corporate"}, pkg) && status == http.StatusOK {
+			page = noted // a page of a proxy proves nothing (decision of 2026-12-31 in #663, #664 and #666)
 		}
 		for kind, tc := range map[string]struct {
 			list []reply

@@ -100,30 +100,30 @@ func TestText_neverFails(t *testing.T) {
 
 // The rule of #633: an errCode and nothing in the other keys.
 func TestRefusal(t *testing.T) {
-	for body, want := range map[string]string{
-		`{"errCode":"X"}`: "X", `{"errCode":7}`: "7", " {\"ERRCODE\":\" X \"}\n": "X", `{"\u0065rrCode":"X"}`: "X",
-		`{"errText":"no","errCode":"X"}`: "X", `{"errCode":"X","errtext":{"uk":"ні"}}`: "X", `{"errCode":"X","list":[]}`: "X",
-		`{"errCode":"X","a":null,"b":"","c":{},"d":[ ],"e":" "}`: "X",
-		`{"errCode":"X","traceId":"t"}`:                          "X", `{"errCode":"X","trace_id":7}`: "X", `{"Trace-Id":"t","errCode":"X"}`: "X",
-		`{"errCode":"X","errCode":"Y"}`: "Y",
+	for body, want := range map[string]bool{
+		`{"errCode":"X"}`: true, `{"errCode":7}`: true, " {\"ERRCODE\":\" X \"}\n": true, `{"\u0065rrCode":"X"}`: true,
+		`{"errText":"no","errCode":"X"}`: true, `{"errCode":"X","errtext":{"uk":"ні"}}`: true, `{"errCode":"X","list":[]}`: true,
+		`{"errCode":"X","a":null,"b":"","c":{},"d":[ ],"e":" "}`: true,
+		`{"errCode":"X","traceId":"t"}`:                          true, `{"errCode":"X","trace_id":7}`: true, `{"Trace-Id":"t","errCode":"X"}`: true,
+		`{"errCode":"X","errCode":"Y"}`: true,
 
-		`{"errCode":"X","list":[{}]}`: "X", `{"errCode":"X","list":[null]}`: "X", `{"errCode":"X","o":{"a":null}}`: "X",
-		`{"o":{"a":[{"b":[" ",null],"c":""},[[]]]},"errCode":"X"}`: "X", `{"errCode":"X","s":"\u0020\n"}`: "X",
-		`{"errCode":"X","list":[null,0]}`: "", `{"errCode":"X","o":{"a":false}}`: "", `{"errCode":"X","o":{"a":{"b":["c"]}}}`: "",
-		`{"errCode":"X","o":{"errCode":"Y"}}`: "", `{"errCode":"X","s":" b"}`: "", `{"errCode":"X","s":"\u0062"}`: "",
-		`{"errCode":"X","o":{"a":[}}`: "", `{"errCode":"X","o":{"a" null}}`: "", `{"errCode":"X","s":" }`: "",
+		`{"errCode":"X","list":[{}]}`: true, `{"errCode":"X","list":[null]}`: true, `{"errCode":"X","o":{"a":null}}`: true,
+		`{"o":{"a":[{"b":[" ",null],"c":""},[[]]]},"errCode":"X"}`: true, `{"errCode":"X","s":"\u0020\n"}`: true,
+		`{"errCode":"X","list":[null,0]}`: false, `{"errCode":"X","o":{"a":false}}`: false, `{"errCode":"X","o":{"a":{"b":["c"]}}}`: false,
+		`{"errCode":"X","o":{"errCode":"Y"}}`: false, `{"errCode":"X","s":" b"}`: false, `{"errCode":"X","s":"\u0062"}`: false,
+		`{"errCode":"X","o":{"a":[}}`: false, `{"errCode":"X","o":{"a" null}}`: false, `{"errCode":"X","s":" }`: false,
 
-		`{"errCode":"X","a":0}`: "", `{"errCode":"X","a":false}`: "", `{"errCode":"X","a":"b"}`: "", `{"a":"b","errCode":"X"}`: "",
-		`{"errCode":"X","errCode":""}`: "", `{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "",
-		`{"errorCode":"X"}`: "X", `{"errorDescription":"X"}`: "X", `{"errorDescription":"Y","errorCode":"X","traceId":"t","a":[]}`: "X",
-		`{"errorCode":"","errCode":"X"}`: "X", `{"errorCode":"X","id":"a"}`: "", `{"id":"a","errorDescription":"X"}`: "",
-		`{"errorDescription":7}`: "", `{"errorDescription":" "}`: "", `{"errorCode":"X","errorCode":null}`: "",
-		`{"errCode":["X"]}`: "", `{"errCode":true}`: "", `{"errText":"no"}`: "", `{}`: "", ``: "", `null`: "", `"errCode"`: "",
-		`[{"errCode":"X"}]`: "", `{"errCode":"X"`: "", `{"errCode":"X"} x`: "", `{"errCode":"X"}{}`: "", `{"errCode" "X"}`: "",
-		`{"errCode":"X",}`: "", `{"errCode":"X","list":[}`: "", `<html>`: "",
+		`{"errCode":"X","a":0}`: false, `{"errCode":"X","a":false}`: false, `{"errCode":"X","a":"b"}`: false, `{"a":"b","errCode":"X"}`: false,
+		`{"errCode":"X","errCode":""}`: false, `{"errCode":""}`: false, `{"errCode":" "}`: false, `{"errCode":null}`: false, `{"errCode":{}}`: false,
+		`{"errorCode":"X"}`: true, `{"errorDescription":"X"}`: true, `{"errorDescription":"Y","errorCode":"X","traceId":"t","a":[]}`: true,
+		`{"errorCode":"","errCode":"X"}`: true, `{"errorCode":"X","id":"a"}`: false, `{"id":"a","errorDescription":"X"}`: false,
+		`{"errorDescription":7}`: true, `{"errorDescription":" "}`: false, `{"errorCode":"X","errorCode":null}`: false,
+		`{"errCode":["X"]}`: true, `{"errCode":true}`: true, `{"errCode":false}`: false, `{"errCode":[{"a":" "}]}`: false, `{"errText":"no"}`: false, `{}`: false, ``: false, `null`: false, `"errCode"`: false,
+		`[{"errCode":"X"}]`: false, `{"errCode":"X"`: false, `{"errCode":"X"} x`: false, `{"errCode":"X"}{}`: false, `{"errCode" "X"}`: false,
+		`{"errCode":"X",}`: false, `{"errCode":"X","list":[}`: false, `<html>`: false,
 	} {
 		if got := Refusal([]byte(body)); got != want {
-			t.Errorf("%s: got %q, want %q", body, got, want)
+			t.Errorf("%s: got %v, want %v", body, got, want)
 		}
 	}
 }
@@ -134,11 +134,11 @@ func TestRefusal_depth(t *testing.T) {
 	nested := func(n int) string {
 		return `{"errCode":"X","list":` + strings.Repeat("[", n) + strings.Repeat("]", n) + `}`
 	}
-	if got := Refusal([]byte(nested(9_000))); got != "X" {
-		t.Errorf("9000 lists: got %q", got)
+	if got := Refusal([]byte(nested(9_000))); !got {
+		t.Errorf("9000 lists: got %v", got)
 	}
-	if got := Refusal([]byte(nested(20_000_000))); got != "" {
-		t.Errorf("20 million lists: got %q", got)
+	if got := Refusal([]byte(nested(20_000_000))); got {
+		t.Errorf("20 million lists: got %v", got)
 	}
 }
 
@@ -155,32 +155,40 @@ func TestRefusal_longString(t *testing.T) {
 }
 
 func TestReadFailure(t *testing.T) {
+	text := func(s string) Field { return Field{Text: s, Set: true} }
+	unread := Field{Set: true}
 	for body, want := range map[string]Failure{
-		`{"errCode":"X","errText":"no"}`:                         {ErrCode: "X"},
-		`{"errorCode":7,"id":"a"}`:                               {ErrorCode: "7"},
-		` {"ERRORDESCRIPTION":" no way "} `:                      {ErrorDescription: "no way"},
-		`{"errCode":"a","errorCode":"b","errorDescription":"c"}`: {"a", "b", "c"},
-		`{"errCode":" ","errorCode":null,"errorDescription":""}`: {},
-		`{"errCode":{},"errorCode":[],"errorDescription":true}`:  {},
-		`{"errorDescription":7}`:                                 {}, // no text, as in monobank.APIError
-		`{"o":{"errorCode":"X"}}`:                                {}, `[{"errorCode":"X"}]`: {}, `"errorCode"`: {}, ``: {}, `null`: {},
+		`{"errCode":"X","errText":"no"}`:                                  {ErrCode: text("X")},
+		`{"errorCode":7,"id":"a"}`:                                        {ErrorCode: text("7")},
+		` {"ERRORDESCRIPTION":" no way "} `:                               {ErrorDescription: text(" no way ")},
+		`{"errCode":"a","errorCode":"b","errorDescription":"c"}`:          {text("a"), text("b"), text("c")},
+		`{"errCode":" ","errorCode":null,"errorDescription":""}`:          {},
+		`{"errCode":{},"errorCode":[],"errorDescription":false}`:          {},
+		`{"errCode":[null,[]," "],"errorCode":{"a":{"b":false}}}`:         {},
+		`{"errCode":true,"errorCode":[0],"errorDescription":{"a":["x"]}}`: {unread, unread, unread},
+		`{"errCode":0,"errorCode":-0.0,"errorDescription":1e3}`:           {text("0"), text("-0.0"), text("1e3")},
+		`{"errCode":"a","ERRCODE":null,"errorCode":true,"errorCode":"b"}`: {ErrorCode: text("b")},
+		`{"o":{"errorCode":"X"}}`:                                         {}, `[{"errorCode":"X"}]`: {}, `"errorCode"`: {}, ``: {}, `null`: {},
 		`{"errorCode":"X"`: {}, `{"errorCode":"X"} x`: {}, `<html>`: {},
 	} {
 		if got := ReadFailure([]byte(body)); got != want {
-			t.Errorf("%s: got %q, want %q", body, got, want)
+			t.Errorf("%s: got %+v, want %+v", body, got, want)
 		}
 	}
 }
 
-func TestFailure_First(t *testing.T) {
-	for f, want := range map[Failure][2]string{
-		{}:                                      {"", ""},
-		{"a", "b", "c"}:                         {"errCode", "a"},
-		{ErrorCode: "b", ErrorDescription: "c"}: {"errorCode", "b"},
-		{ErrorDescription: "c"}:                 {"errorDescription", "c"},
+func TestFailure_String(t *testing.T) {
+	for body, want := range map[string]string{
+		`{}`: "",
+		`{"errCode":"a","errorCode":"b","errorDescription":"c"}`: "errorCode b",
+		`{"errCode":"a","errorDescription":"c"}`:                 "errCode a",
+		`{"errorCode":" ","errorDescription":" c\nd "}`:          `errorDescription c\nd`,
+		`{"errorCode":["s3cret"],"errorDescription":7}`:          "errorDescription 7",
+		`{"errCode":["s3cret"],"errorCode":null}`:                "errCode",
+		`{"errCode":true,"errorCode":true}`:                      "errorCode",
 	} {
-		if name, value := f.First(); [2]string{name, value} != want {
-			t.Errorf("%q: got %q %q, want %q", f, name, value, want)
+		if got := ReadFailure([]byte(body)).String(); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
 		}
 	}
 }

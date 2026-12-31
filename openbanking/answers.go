@@ -18,6 +18,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -121,6 +122,9 @@ func (a *answer) watch(req *http.Request) {
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
 func (c *Client) do(req *http.Request, v any, expected int) error {
+	if err := reqtext.URL(req.URL, "openbanking", ErrInvalidRequest); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errmessage.With(errcode.Strict(req.Context()), firstMessage))
 
 	return c.c.Do(req, v, expected)
@@ -191,6 +195,9 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	return &out, nil
 }
 
+// errEmptyBody is the error of an answer that was read and has no value.
+var errEmptyBody = fmt.Errorf("decode response: %w", monobank.ErrEmptyResponse)
+
 // decode reads the JSON of the answer into out and checks the required
 // fields. readErr is the error of reading the body; it does not matter when
 // what came is complete. After an error out has the fields that could be
@@ -202,7 +209,7 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 		case readErr != nil:
 			return readErr
 		case errors.Is(err, io.EOF):
-			err = monobank.ErrEmptyResponse
+			return errEmptyBody
 		default:
 			a.seen.Decoded(out, nil, err)
 		}

@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -83,9 +83,10 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // answer.
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error,
-// and so is one with a field of another type than the spec's, except CreateTimestamp: a number there
-// is kept as text and anything else is left out. If the answer has the id too,
-// the result comes with the error: something may have been created.
+// and so is one with a field of another type than the spec's, except
+// CreateTimestamp: a number there is kept as text and anything else is left out. If the answer has the id too,
+// also before the place where it broke off, the result comes with the error:
+// something may have been created.
 //
 // An answer without a state is no error, which would hide the id: State is then
 // empty, and [Client.SalaryRegistryStatus] tells the state.
@@ -117,9 +118,9 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err := checkRecipients(in.Recipients, false); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -132,8 +133,9 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 
 	var out registryCreatedAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
-		// The id may stand beside an error code, or beside a field that did
-		// not decode: then it is in out already.
+		// The id may stand beside an error code. Beside a field that did not
+		// decode, or before the place where the answer broke off, it is in
+		// out already.
 		_ = nofield.Beside(err, &out)
 		if !blank(out.ID) {
 			return out.result(), err
@@ -246,9 +248,10 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error,
-// and so is one with a field of another type than the spec's, except CreateTimestamp: a number there
-// is kept as text and anything else is left out. If the answer has the id too,
-// the result comes with the error: something may have been created.
+// and so is one with a field of another type than the spec's, except
+// CreateTimestamp: a number there is kept as text and anything else is left out. If the answer has the id too,
+// also before the place where it broke off, the result comes with the error:
+// something may have been created.
 //
 // An answer without a state is no error, which would hide the id: State is then
 // empty, and [Client.SalaryRegistryStatus] tells the state.
@@ -281,9 +284,9 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := checkRecipients(in.Recipients, true); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -296,8 +299,9 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 
 	var out batchAcceptedAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
-		// The id may stand beside an error code, or beside a field that did
-		// not decode: then it is in out already.
+		// The id may stand beside an error code. Beside a field that did not
+		// decode, or before the place where the answer broke off, it is in
+		// out already.
 		_ = nofield.Beside(err, &out)
 		if !blank(out.ID) {
 			return out.result(), err
@@ -329,11 +333,11 @@ func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference s
 	if strings.TrimSpace(registryReference) == "" {
 		return ErrEmptyRegistryReference
 	}
-	body, err := json.Marshal(struct {
+	body, err := reqtext.Marshal(struct {
 		RegistryReference string `json:"registryReference"`
-	}{registryReference})
+	}{registryReference}, "business", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries/finalize", bytes.NewReader(body))

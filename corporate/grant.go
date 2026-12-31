@@ -13,6 +13,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -55,9 +56,11 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"requestId": requestID})
+	body, err := reqtext.Marshal(struct {
+		RequestID string `json:"requestId"`
+	}{requestID}, "corporate", ErrEmptyID)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()

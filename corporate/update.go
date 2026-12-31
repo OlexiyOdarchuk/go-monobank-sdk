@@ -3,7 +3,6 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // ErrInvalidCompanyUpdate is returned from [Client.UpdateCompany] for an update
@@ -103,9 +103,9 @@ func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*
 	if err := checkCompanyUpdate(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "corporate", ErrInvalidCompanyUpdate)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/update", bytes.NewReader(body))
 	if err != nil {

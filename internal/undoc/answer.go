@@ -86,11 +86,11 @@ func (a Answer) Status(e Endpoint, knownFormat bool) {
 // has, which the call reads as absent: one report for each path and type, at
 // most four at once. The kind is that of an unknown value, as in monobank-rs,
 // and the value is never shown.
-func (a Answer) Unread(fields []lenient.Field) {
+func (a Answer) Unread(fields []lenient.Left) {
 	Guard(a.Logger, func() { a.unread(thisProcess(), fields) })
 }
 
-func (a Answer) unread(p process, fields []lenient.Field) {
+func (a Answer) unread(p process, fields []lenient.Left) {
 	s := a.Seen()
 	reported := map[answerKey]bool{}
 	for _, f := range fields {

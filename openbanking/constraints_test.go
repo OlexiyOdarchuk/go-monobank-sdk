@@ -3,6 +3,8 @@ package openbanking
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -964,3 +967,23 @@ func FuzzForms(f *testing.F) {
 		}
 	})
 }
+
+// An error of the application's own transport that matches ErrEmptyResponse is
+// not the empty answer that this call takes for a success.
+func TestRequestTestCertificate_foreignErrEmptyResponse(t *testing.T) {
+	foreign := fmt.Errorf("mine: %w", monobank.ErrEmptyResponse)
+	for name, answer := range map[string]func(*http.Request) (*http.Response, error){
+		"not sent": func(*http.Request) (*http.Response, error) { return nil, foreign },
+		"body": func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{}, Body: io.NopCloser(iotest.ErrReader(foreign)), Request: r}, nil
+		},
+	} {
+		cli := NewSandbox(monobank.WithHTTPDoer(certDoer(answer)))
+		_, err := cli.RequestTestCertificate(t.Context(), validCertificateRequest())
+		require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
+	}
+}
+
+type certDoer func(*http.Request) (*http.Response, error)
+
+func (f certDoer) Do(r *http.Request) (*http.Response, error) { return f(r) }

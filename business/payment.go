@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,13 +11,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
 // outside the limits of the published spec. The error text names the field
 // and its limit, never its value; for a row of a list, also its position
-// counting from 1. The calls that return it are the payment instruction
+// counting from 1. Every call but [Client.SaveWebhook], which has
+// [ErrInvalidWebhook], returns it for text that is not UTF-8, for example in
+// windows-1251, in the body, the path or the query; there a row is counted from
+// 0, as in recipients[0].fullName. The other calls that return it are the payment instruction
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
 // empty and is not a UUID; the amount of a recipient; a required field that
@@ -104,9 +107,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := checkPaymentRequest(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
@@ -41,8 +40,8 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
-		if pathid.Invalid(accountID) {
-			_ = yield(bank.Transaction{}, errEmptyAccountID)
+		if err := checkAccountID(accountID); err != nil {
+			_ = yield(bank.Transaction{}, err)
 
 			return
 		}

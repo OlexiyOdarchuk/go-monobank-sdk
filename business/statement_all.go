@@ -8,7 +8,6 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 // StatementAll lazily paginates operations within [from, to] on
@@ -43,12 +42,13 @@ import (
 // describes as "спочатку повертати старі операції" (oldest first), and
 // relies on it: each page continues from the second of its newest
 // operation. Operations of that second that come back on the next page
-// are skipped: by id, amount and the reverse flag, since the spec does not
-// say that a reversal has an id of its own, or as a whole when they have no
-// id. One with the same id, time and flag but another amount, a hold that closed
-// between the two pages, is skipped too: it comes once, with the amount it had
-// first. One without an id whose status or other field changes between two
-// pages can therefore come twice. A page whose times go down is not what the spec
+// are skipped if nothing in them changed. So is one that did change, such as a
+// hold that closed with another amount, if its id, time, reverse flag, receipt,
+// external reference and counterparty are the same: it comes once, with the
+// amount and the status it had first. When it is not certain that it is the same
+// operation, it comes twice rather than not at all: without an id, if one of
+// those fields changed too, or if the page has more operations with these fields
+// than were yielded. A page whose times go down is not what the spec
 // promises, and the iterator then yields an error wrapping
 // [ErrStatementOrder] and stops rather than guess which operations it
 // would miss. Operations are yielded oldest first.
@@ -133,10 +133,8 @@ type statementKey struct {
 	debit StatementUltimateDebit
 }
 
+// keyOf is the whole operation.
 func keyOf(item StatementItem) statementKey {
-	if !blank(item.ID) {
-		return statementKey{item: StatementItem{ID: item.ID, Time: item.Time, Reverse: item.Reverse, Amount: item.Amount}}
-	}
 	key := statementKey{item: item}
 	if item.UltimateDebit != nil {
 		key.debit = *item.UltimateDebit
@@ -146,10 +144,23 @@ func keyOf(item StatementItem) statementKey {
 	return key
 }
 
-// given tells which operations of page were yielded before. One that has not
-// changed is matched first. A hold may have closed with another amount since, so
-// what is left of seen is then matched without the amount, if it has an id.
-func (w *statementWalk) given(page StatementItems) []bool {
+// stableOf has the fields of an operation that stay when a hold closes.
+func stableOf(item StatementItem) StatementItem {
+	return StatementItem{
+		ID: item.ID, Time: item.Time, Reverse: item.Reverse,
+		ReceiptID: item.ReceiptID, ExternalReference: item.ExternalReference,
+		CounterEdrpou: item.CounterEdrpou, CounterIBAN: item.CounterIBAN, CounterName: item.CounterName,
+	}
+}
+
+// given tells which operations of page were yielded before. Those equal as a
+// whole are matched first. What is left of seen may have changed since, as a
+// hold does that closes. It is matched by the fields that stay, if it has an id,
+// and only if as many of the page have them: with more, one is new and it is not
+// known which, so all are yielded. whole says that the page has every operation
+// of the second where the last one was cut; without them the count proves
+// nothing.
+func (w *statementWalk) given(page StatementItems, whole bool) []bool {
 	out := make([]bool, len(page))
 	if len(w.seen) == 0 {
 		return out
@@ -160,18 +171,21 @@ func (w *statementWalk) given(page StatementItems) []bool {
 			out[i] = true
 		}
 	}
-	changed := make(map[statementKey]int)
+	if !whole {
+		return out
+	}
+	changed := make(map[StatementItem]int) // what is left of seen
 	for key, n := range w.seen {
-		key.item.Amount = money.Money{}
-		changed[key] += n
+		changed[stableOf(key.item)] += n
+	}
+	left := make(map[StatementItem]int)
+	for i, item := range page {
+		if !out[i] {
+			left[stableOf(item)]++
+		}
 	}
 	for i, item := range page {
-		if out[i] || blank(item.ID) {
-			continue
-		}
-		item.Amount = money.Money{}
-		if key := keyOf(item); changed[key] > 0 {
-			changed[key]--
+		if key := stableOf(item); !out[i] && !blank(item.ID) && left[key] == changed[key] {
 			out[i] = true
 		}
 	}
@@ -231,7 +245,7 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 			}
 		}
 
-		given := w.given(page)
+		given := w.given(page, !full || first != last)
 		for i, item := range page {
 			ts := item.Time.Unix()
 			if ts > w.hi {

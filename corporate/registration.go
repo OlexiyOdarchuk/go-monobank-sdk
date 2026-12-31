@@ -3,7 +3,6 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -328,9 +328,9 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	}
 	filled := *in
 	filled.Pubkey = key
-	body, err := json.Marshal(filled)
+	body, err := reqtext.Marshal(filled, "corporate", ErrInvalidRegistration)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/personal/auth/registration", bytes.NewReader(body))
@@ -432,9 +432,9 @@ func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM [
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM})
+	body, err := reqtext.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM}, "corporate", nil)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {

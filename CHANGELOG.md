@@ -649,7 +649,7 @@
   (`ErrInvalidCompanyUpdate`) (#666).**
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
-  - рахунок без `currency` в `Accounts` і `Account`, як і без `iban` чи `balance`;
+  - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;
   - тіло, що не є одним цілим JSON (наприклад, сторінка HTML), у відповіді на запис без результату:
     `CreateContact`, `DeleteContact`, `DeleteContactsBatch`, `FinalizeSalaryRegistry`,
     `SaveWebhook`, `DeletePayslips`, `DeleteImport`. Помилка каже, що операцію могло бути виконано.
@@ -658,6 +658,42 @@
   `monobank.ErrEmptyResponse`, після десяти сторінок поспіль без нового контакту, коли банк обіцяє
   ще, і після порожньої сторінки з `hasMore: true` (#663).** Не видаляйте контакти всередині циклу:
   спершу зберіть їхні ID.
+- **Увага: текст запиту не в UTF-8 — помилка кожного методу кожного клієнта, і нічого не надсилається
+  (#662).** Досі `encoding/json` мовчки замінював такі байти на U+FFFD: імʼя, призначення платежу чи
+  номер у windows-1251 доходили до банку зміненими, а два різні номери могли стати однаковими. Тепер
+  перевіряється все тіло запиту на будь-якій глибині, з ключами `map`, а також шлях і параметри
+  адреси. Помилка називає поле, а не значення (`acquiring: merchantPaymInfo.reference is not valid
+  UTF-8`), і відповідає `ErrInvalidRequest` в `acquiring`, `business` та `openbanking`; у `corporate` і
+  `personal` — помилці цього методу чи поля (`ErrInvalidSignatureRequest`, `ErrInvalidPurpose`), а для
+  ідентифікатора — `ErrEmptyID`. Так само `relay.Filter`: `Validate` і `json.Marshal` відмовляють
+  ідентифікатору рахунку не в UTF-8. Правильний текст, зокрема зі
+  справжнім U+FFFD, надсилається тими самими байтами. Текст, що йде лише в заголовок
+  (`Idempotency-Key` у `PreparePayment`, `Consent-ID`), і те, що додає `WithRequestHook`, не
+  перевіряються: байти там не змінюються. Перекодуйте старі вивантаження в UTF-8 до виклику.
+- **Увага: `acquiring` не вважає успіхом відповідь, яка нічого не доводить (#664).**
+  - `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `QRResetAmount`, `DeleteCard`,
+    `MonoPayKeyDelete` і `POSTransactionCancel`: 200 з тілом, яке не є цілим JSON (HTML-сторінка
+    проксі, текст, зайві дані після JSON), дає помилку, у якій сказано, що операцію могло бути
+    виконано. Порожнє тіло лишається успіхом.
+  - `T2PPaymentStatus` і `POSTransactionCancelStatus`: `status` чи `amount`, які є, але не
+    читаються, дають помилку; раніше поле лишалося порожнім, а сума нульовою. Відсутнє поле, як і
+    раніше, порожнє.
+  - `SubscriptionListAll` і `SubscriptionPaymentsAll`: рядки на сторінці з номером, який просили,
+    але з `totalPages`, меншим за нього, закінчують обхід помилкою, що відповідає
+    `monobank.ErrEmptyResponse`. Раніше обхід мовчки закінчувався, а решта сторінок губилася.
+    Порожня сторінка й остання сторінка у відповідь на номер за кінцем лишаються кінцем списку.
+- **Увага: `acquiring.WebhookHandler` віддає подію, де запис `cancelList` дорівнює `null` або не має
+  статусу, в `OnUnparsed` (#664)**, а без цієї функції відповідає 400. Причина —
+  `cancelList[].status: missing`. Раніше `OnEvent` отримував повернення з порожнім статусом.
+- **Увага: дата в році 1 в `acquiring` означає, що дати немає (#664).** `VerifyWebhookFresh`
+  повертає `ErrWebhookNoTimestamp`, а методи дат (`EndDateTime` та інші) — помилку. Обробник із
+  `MaxAge` віддає таку подію в `OnEvent`; раніше він відповідав 200 як на застарілу.
+- **Увага: `acquiring.Client.CreateInvoice` і `SubscriptionCreate` відхиляють відʼємні `Currency` і
+  `Validity` (#664)** помилкою `ErrInvalidRequest` і нічого не надсилають.
+- `acquiring.Client.MonoPayKeyImport` повертає разом із помилкою `keyId`, який надійшов до обриву
+  відповіді (#664). Godoc `acquiring` пояснює, чому підписки не можна змінювати всередині циклу
+  `SubscriptionListAll`, і попереджає, що рахунок в EUR чи USD може повернутися в гривнях: про це
+  повідомляли в чаті розробників monobank, у специфікаціях цього немає.
 
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає
@@ -809,8 +845,9 @@
   статусом відповіді й цим кодом чи текстом (`errCode` дає і `acquiring.Code`), в `jar` —
   `*jar.APIError`, в `installment` — `ErrIncompleteResponse` з назвою поля та його значенням у
   тексті. Для списання, повернення чи іншого запису результат після такої відповіді лишається
-  невідомим. Порожнє поле чи `null` — не помилка, код `0` — це код, а `errorDescription` не
-  рядком не рахується. Перевірка токена рахунку в relay діє за тим самим правилом.
+  невідомим. Не помилка — `null`, порожній рядок, `false`, а також список чи обʼєкт, де
+  немає нічого іншого. Решта значень — помилка, число теж, зокрема `0`; для значення, що не є ні
+  рядком, ні числом, текст помилки називає лише поле. Перевірка токена рахунку в relay діє за тим самим правилом.
   `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з одним із цих
   полів поруч — ще й `*monobank.APIError`.
   - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
@@ -1002,7 +1039,7 @@
   `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `POSTransactionCancel`,
   `QRResetAmount`, `DeleteCard` і `MonoPayKeyDelete` повертають таку помилку за `errCode` у тілі
   200 і за обірваного тіла, навіть якщо не прийшло нічого: там міг бути `errCode`. Порожнє тіло,
-  204 чи інше ціле тіло означає успіх.
+  204 чи ціле JSON-значення без `errCode` означає успіх (#664).
 - **Увага: `Statement`, `SubscriptionList` і `SubscriptionPayments` в `acquiring` повертають
   прочитані рядки разом із помилкою (#602)**, якщо в іншому рядку немає ID, статусу, суми чи
   валюти, або не читаються `profitAmount`, `agentFee` чи `splitReceiverList`. Так само `Wallet` з
@@ -2697,12 +2734,20 @@
   Вебхуки читаються так само суворо, як і раніше.
 - **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
-  має не той тип. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
+  має не той тип або відповідь обірвалася після ID. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
   дають: число лишається текстом, решта типів — порожньо.
+- `openbanking.Client.RequestTestCertificate` не вважає успіхом помилку власного транспорту чи
+  лімітера застосунку, яка відповідає `monobank.ErrEmptyResponse` (#663).
 - `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
-  сторінками, розрізаними на його секунді (#663).
+  сторінками, розрізаними на його секунді: із сумою і статусом, які мав спершу. Операцію, про яку
+  не можна сказати напевно, що це та сама, обхід віддає ще раз, а не губить (#663).
 - Помилки, журнал і трейси `SubmitSalaryRegistryBatch` називають шлях
-  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663).
+  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663). Так само свої шляхи мають
+  `SearchContacts` (`/ext/v1/salary-contacts/search`) і `DeleteContactsBatch` (`…/batch`), а не
+  `/ext/v1/salary-contacts/{id}`.
+- `monobank.APIError`: порожній рядок в `errorCode` чи `errorDescription` не заступає заповнене
+  поле, яке йде за ним: `errCode`, `errText` або `message`. Число в `errorDescription` лишається
+  текстом, яким його записано (#663).
 
 - **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
   контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`
@@ -2997,14 +3042,14 @@
 
 - **`jar.Client.ByLongID` і `ByShortID` не повертають банку за відповідь 200, у якій
   `errCode` не рядок (#216).** Раніше таке тіло декодувалось як банка.
-  Число тепер є кодом (див. #486 у «Changed»), а булеве значення,
-  обʼєкт чи масив дають помилку `jar: errCode is neither a string nor a number: …` з
+  Число тепер є кодом (див. #486 у «Changed»), а `true` та
+  обʼєкт чи масив зі значенням усередині дають помилку `jar: errCode is neither a string nor a number: …` з
   `*jar.APIError` (статус 200, порожній `ErrCode`: код невідомий, сире тіло в `Body`,
   значення поля в тексті помилки немає). Це не `jar.ErrRateLimited` і не
   `jar.ErrNotFound`, навіть коли повторений ключ починався з `TMR`. Для відповідей
   4xx/5xx `ErrCode` за такого значення теж порожній; `429` і далі
-  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`:
-  це «коду немає». Тіло без `errCode` декодується, як і раніше.
+  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`,
+  `false`, `{}` та `[]`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
 - **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
   як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
   структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а

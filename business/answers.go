@@ -16,6 +16,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -91,9 +92,8 @@ func (b *balanceValue) UnmarshalJSON(data []byte) error {
 
 type accountAnswer struct {
 	Account
-	// These hide the fields of Account.
-	Currency *int         `json:"currency"`
-	Balance  balanceValue `json:"balance"`
+	// It hides the field of Account.
+	Balance balanceValue `json:"balance"`
 }
 
 // account returns the account or the name of the field it lacks.
@@ -101,13 +101,13 @@ func (a accountAnswer) account() (out Account, missing string) {
 	switch {
 	case blank(a.IBAN):
 		return Account{}, "iban"
-	case a.Currency == nil:
+	case a.Currency == 0:
 		return Account{}, "currency"
 	case !a.Balance.set:
 		return Account{}, "balance"
 	}
 	out = a.Account
-	out.Currency, out.Balance = *a.Currency, a.Balance.value
+	out.Balance = a.Balance.value
 
 	return out, ""
 }
@@ -121,6 +121,10 @@ type registryCreatedAnswer struct {
 	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryCreated
 }
 
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *registryCreatedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
 func (a registryCreatedAnswer) result() *SalaryRegistryCreated {
 	out := a.SalaryRegistryCreated
 	out.CreateTimestamp = string(a.CreateTimestamp)
@@ -132,6 +136,10 @@ type batchAcceptedAnswer struct {
 	SalaryRegistryBatchAccepted
 	CreateTimestamp lenient.Text `json:"createTimestamp"` // hides that of SalaryRegistryBatchAccepted
 }
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *batchAcceptedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
 
 func (a batchAcceptedAnswer) result() *SalaryRegistryBatchAccepted {
 	out := a.SalaryRegistryBatchAccepted
@@ -440,15 +448,13 @@ func noIDOfWrite(seen *undocopt.Answer) error {
 // proxy, an error that says that the operation may have been done (decision of
 // 2026-12-31, as in monobank-rs).
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	if err := reqtext.URL(req.URL, "business", ErrInvalidRequest); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errcode.Strict(req.Context()))
 	if v != nil {
 		return c.c.Do(req, v, statuses...)
 	}
-	// Into a RawMessage only a body without any value is ErrEmptyResponse.
-	err := c.c.Do(req, new(json.RawMessage), statuses...)
-	if errors.Is(err, monobank.ErrEmptyResponse) {
-		return nil
-	}
 
-	return err
+	return c.c.Do(req, new(errcode.Unneeded), statuses...)
 }

@@ -3,12 +3,12 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // DefaultPOSLanguage is the Accept-Language sent on
@@ -87,6 +87,9 @@ type POSTransactionCancelStatusResponse struct {
 // terminal and discards the response body. Amount is checked as in
 // [Client.POSTransactionCancelWithResponse].
 //
+// A 200 with anything but JSON in it, such as a page of a proxy, is an error
+// that says the refund may have been done.
+//
 // Deprecated: use [Client.POSTransactionCancelWithResponse], which
 // returns the documented 200 body (the refund transaction id and the
 // initiation status). Like it, this method sends the request once.
@@ -154,9 +157,9 @@ func (c *Client) posTransactionCancel(
 	default:
 		return nil, invalid("POSTransactionCancelRequest.Language must be uk or en")
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/pos-transaction-cancel", bytes.NewReader(body))
@@ -223,6 +226,9 @@ func (c *Client) posTransactionCancel(
 // A 404 ([IsNotFound]) means no refund with this cancelRef exists for
 // this merchant.
 //
+// Status and Amount may be absent and are then empty. One that is there and
+// cannot be read is an error.
+//
 // An empty or blank cancelRef returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
 	if blankID(cancelRef) {
@@ -242,6 +248,10 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 		// The spec requires no field, but without any of these the answer is
 		// not about a refund.
 		if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
+			return nil, err
+		}
+		// Left empty, they would say that none came.
+		if err := unreadable(bad, fieldStatus, fieldAmount); err != nil {
 			return nil, err
 		}
 

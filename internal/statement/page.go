@@ -34,7 +34,7 @@ type Page struct {
 	All bank.Transactions
 
 	refused refusal
-	dropped []lenient.Field
+	dropped []lenient.Left
 }
 
 // UnmarshalJSON decodes the array. An error names the row, not what it holds.
@@ -67,7 +67,7 @@ func (p *Page) oneByOne(data []byte, err error) error {
 	}
 	good, all := make(bank.Transactions, 0, len(rows)), make(bank.Transactions, 0, len(rows))
 	var refused refusal
-	var dropped []lenient.Field
+	var dropped []lenient.Left
 	for i, raw := range rows {
 		var row pageRow
 		lost, err := row.read(raw)
@@ -91,7 +91,7 @@ func (p *Page) oneByOne(data []byte, err error) error {
 			continue
 		}
 		for _, f := range lost {
-			dropped = append(dropped, lenient.Field{Path: append([]string{"[]"}, f.Path...), Raw: f.Raw})
+			dropped = append(dropped, lenient.Left{Path: append([]string{"[]"}, f.Path...), Raw: f.Raw})
 		}
 		good, all = append(good, row.tx), append(all, row.tx)
 	}
@@ -112,7 +112,7 @@ func (p *Page) Refused() error { return p.refused.err() }
 func (p *Page) Model() any { return p }
 
 // Dropped are the optional fields that were left out.
-func (p *Page) Dropped() []lenient.Field { return p.dropped }
+func (p *Page) Dropped() []lenient.Left { return p.dropped }
 
 // refusal is the error for rows that cannot be read.
 type refusal []refusedRow
@@ -216,7 +216,7 @@ func (r *pageRow) check(i, n int) error {
 
 // read decodes a row of which some fields may not fit, and returns those. id
 // and time have to.
-func (r *pageRow) read(data json.RawMessage) ([]lenient.Field, error) {
+func (r *pageRow) read(data json.RawMessage) ([]lenient.Left, error) {
 	if json.Unmarshal(data, r) == nil {
 		return nil, nil
 	}

@@ -434,7 +434,37 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 		"not closed, another of the id first": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), at(hold)},
 			want: []string{"W 1", "H -1000", "H -900"}},
 		"closed, two of the id": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), at(`{"id":"H","time":%d,"amount":-800}`)},
-			want: []string{"W 1", "H -1000", "H -800"}},
+			want: []string{"W 1", "H -1000", "H -900", "H -800"}}, // which one it was is not known
+		"another receipt, then closed": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-1000,"receiptId":"A","status":"PENDING"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-50,"receiptId":"B"}`), at(`{"id":"H","time":%d,"amount":-900,"receiptId":"A","status":"DONE"}`)},
+			want: []string{"W 1", "H -1000", "H -50"},
+		},
+		"the same amount, another receipt": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"receiptId":"A"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-50,"receiptId":"B"}`), at(`{"id":"H","time":%d,"amount":-50,"receiptId":"A"}`)},
+			want: []string{"W 1", "H -50", "H -50"},
+		},
+		"another counterparty": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"counterName":"A"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-60,"counterName":"B"}`)},
+			want: []string{"W 1", "H -50", "H -60"},
+		},
+		"another tax number": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"counterEdrpou":"A"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-60,"counterEdrpou":"B"}`)},
+			want: []string{"W 1", "H -50", "H -60"},
+		},
+		"another IBAN": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"counterIban":"A"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-60,"counterIban":"B"}`)},
+			want: []string{"W 1", "H -50", "H -60"},
+		},
+		"another reference": {
+			cut:  []string{at(`{"id":"H","time":%d,"amount":-50,"externalReference":"A"}`)},
+			next: []string{at(`{"id":"H","time":%d,"amount":-60,"externalReference":"B"}`)},
+			want: []string{"W 1", "H -50", "H -60"},
+		},
 		"a later one": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), fmt.Sprintf(`{"id":"H","time":%d,"amount":-800}`, t0+3)},
 			want: []string{"W 1", "H -1000", "H -800"}},
 		"one the same, another new": {next: []string{at(hold), at(`{"id":"H","time":%d,"amount":-900}`)}, want: []string{"W 1", "H -1000", "H -900"}},
@@ -479,4 +509,98 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// Random statements whose seconds hold operations with shared ids, receipts and
+// amounts, and holds that close, some with another amount, between two requests.
+// No operation of the bank may be missing: of the ones with the same stable
+// fields at least as many come as the bank has. Without a change each comes once.
+func TestStatementAll_propertyNothingMissing(t *testing.T) {
+	type op struct {
+		ts                    int64
+		id, receipt, name     string
+		hold, closed, reverse bool
+		amount, final         int
+	}
+	pick := func(rng *rand.Rand, of ...string) string { return of[rng.IntN(len(of))] }
+	stable := func(ts int64, id, receipt, name string, reverse bool) string {
+		return fmt.Sprintf("%d %s %s %s %t", ts, strings.TrimSpace(id), receipt, name, reverse)
+	}
+	changedAtACut, twice := 0, 0
+	for seed := range uint64(3000) {
+		rng := rand.New(rand.NewPCG(seed, 29))
+		var ops []op
+		for s := range int64(1 + rng.IntN(4)) {
+			for range rng.IntN(6) {
+				o := op{ts: t0 + s, id: pick(rng, "X", "X", "Y", " "), receipt: pick(rng, "", "A", "B"), name: pick(rng, "", "N"),
+					hold: rng.IntN(2) == 0, reverse: rng.IntN(5) == 0, amount: 1 + rng.IntN(3)}
+				o.final = o.amount
+				if rng.IntN(2) == 0 {
+					o.final = 1 + rng.IntN(3)
+				}
+				ops = append(ops, o)
+			}
+		}
+		changing := seed%2 == 0
+		w := statementWalk{pageSize: 2 + rng.IntN(5), lo: t0, hi: t0 + 5}
+		w.fetch = func(lo, hi int64, limit int) (StatementItems, error) {
+			// The order within a second is not promised.
+			rng.Shuffle(len(ops), func(i, j int) { ops[i], ops[j] = ops[j], ops[i] })
+			slices.SortStableFunc(ops, func(a, b op) int { return int(a.ts - b.ts) })
+			var page StatementItems
+			for i := range ops {
+				o := &ops[i]
+				if changing && len(w.seen) > 0 && o.hold && !o.closed && rng.IntN(2) == 0 {
+					o.closed, changedAtACut = true, changedAtACut+1
+				}
+				item := StatementItem{ID: o.id, ReceiptID: o.receipt, CounterName: o.name, Reverse: o.reverse, Status: OperationDone}
+				item.Time.Time = time.Unix(o.ts, 0)
+				item.Amount.Minor = int64(o.amount)
+				if o.closed {
+					item.Amount.Minor = int64(o.final)
+				} else if o.hold {
+					item.Status = OperationPending
+				}
+				if o.ts >= lo && o.ts <= hi && len(page) < limit {
+					page = append(page, item)
+				}
+			}
+
+			return page, nil
+		}
+		got, amounts := map[string]int{}, map[string]bool{}
+		n := 0
+		for item, err := range w.run {
+			require.NoError(t, err, "seed %d", seed)
+			key := stable(item.Time.Unix(), item.ID, item.ReceiptID, item.CounterName, item.Reverse)
+			got[key]++
+			amounts[fmt.Sprint(key, item.Amount.Minor)] = true
+			n++
+		}
+		want := map[string]int{}
+		for _, o := range ops {
+			key := stable(o.ts, o.id, o.receipt, o.name, o.reverse)
+			want[key]++
+			assert.True(t, amounts[fmt.Sprint(key, o.amount)] || amounts[fmt.Sprint(key, o.final)], "seed %d: %+v is missing", seed, o)
+		}
+		for key, count := range want {
+			assert.GreaterOrEqual(t, got[key], count, "seed %d: %s", seed, key)
+		}
+		if twice += n - len(ops); !changing {
+			assert.Len(t, ops, n, "seed %d", seed)
+		}
+	}
+	assert.Greater(t, changedAtACut, 500)
+	assert.Positive(t, twice)
+}
+
+// A page of the largest size within the second where the last one was cut does
+// not have all of it, so an operation that changed proves nothing.
+func TestStatementWalk_givenOnAPartOfTheSecond(t *testing.T) {
+	hold := StatementItem{ID: "H", Status: OperationPending}
+	closed := StatementItem{ID: "H", Status: OperationDone}
+	w := statementWalk{seen: map[statementKey]int{keyOf(hold): 1}}
+	assert.Equal(t, []bool{false}, w.given(StatementItems{closed}, false))
+	assert.Equal(t, []bool{true}, w.given(StatementItems{closed}, true))
+	assert.Equal(t, []bool{false, true}, w.given(StatementItems{closed, hold}, false))
 }

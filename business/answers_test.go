@@ -121,6 +121,8 @@ func TestAnswerWithoutAField(t *testing.T) {
 		{accountsCall, `[null]`, "iban in row 1"},
 		{accountsCall, `[` + ok + `,{"iban":"UA-MARK","balance":1}]`, "currency in row 2"},
 		{accountsCall, `[{"iban":"UA-MARK","currency":null,"balance":1}]`, "currency in row 1"},
+		{accountsCall, `[{"iban":"UA-MARK","currency":0,"balance":1}]`, "currency in row 1"},
+		{accountCall, `{"iban":"UA-MARK","currency":0,"balance":1}`, "currency"},
 		{accountCall, `{"iban":"UA-MARK","balance":1}`, "currency"},
 		{accountCall, `{"iban":"UA-MARK","currency":null,"balance":1}`, "currency"},
 		{accountCall, `{}`, "iban"},

@@ -114,8 +114,8 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 }
 
 func (c *Client) statementPage(ctx context.Context, requestID, accountID string, from, to time.Time) (*statement.Page, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
@@ -191,8 +191,8 @@ func (c *Client) statementPage(ctx context.Context, requestID, accountID string,
 // starts. No request has from equal to to, which the spec answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err

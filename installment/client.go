@@ -29,6 +29,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -793,9 +794,9 @@ func (c *Client) scrubURL(err error, path string) error {
 // it, and TestEveryWriteIsSentOnceOrRepeatable of the root package has the
 // list. Of the errors of read only a body that broke off is repeated.
 func (c *Client) post(ctx context.Context, path, accept string, in any, wantStatus []int, read func(*http.Response) error) error {
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "installment", nil)
 	if err != nil {
-		return fmt.Errorf("installment: marshal: %w", err)
+		return err
 	}
 	policy := c.retry
 	if noretry.Is(ctx) {
@@ -961,19 +962,20 @@ func incomplete(seen *undocopt.Answer, path, missing string) error {
 // refusal is the error of an answer with an errCode, an errorCode or an
 // errorDescription, whatever stands beside it, nil for any other.
 func refusal(body []byte) error {
-	if name, value := lenient.ReadFailure(body).First(); value != "" {
-		return errCodeError{name, value}
+	if said := lenient.ReadFailure(body).String(); said != "" {
+		return errCodeError(said)
 	}
 
 	return nil
 }
 
-// errCodeError is the error of [refusal]: the name of the field and its value.
-// The call has decoded into its model what stands beside it.
-type errCodeError struct{ name, value string }
+// errCodeError is the error of [refusal]: what the answer says, see
+// [lenient.Failure.String]. The call has decoded into its model what stands
+// beside it.
+type errCodeError string
 
-func (e errCodeError) Error() string {
-	return ErrIncompleteResponse.Error() + ": the answer has " + e.name + " " + banktext.Line(e.value)
+func (said errCodeError) Error() string {
+	return ErrIncompleteResponse.Error() + ": the answer has " + string(said)
 }
 
 func (errCodeError) Unwrap() error { return ErrIncompleteResponse }

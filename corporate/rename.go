@@ -3,12 +3,12 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -38,9 +38,11 @@ func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error)
 	if err := checkCompanyName(name); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"name": name})
+	body, err := reqtext.Marshal(struct {
+		Name string `json:"name"`
+	}{name}, "corporate", ErrInvalidCompanyName)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()

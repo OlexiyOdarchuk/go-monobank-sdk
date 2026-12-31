@@ -6,10 +6,13 @@ package lenient
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 )
 
 // Text is a string field read whatever its JSON type. The error bodies
@@ -46,57 +49,78 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 }
 
 // Failure is what an answer says of an error, in the fields that the APIs have
-// for it, without the spaces around: errCode (acquiring, a relay), errorCode
-// (corp-api) and errorDescription (personal, corporate, corp-api). A code is
-// read as [Text] is; a description that is no text is none.
-type Failure struct{ ErrCode, ErrorCode, ErrorDescription string }
+// for it: errCode (acquiring, a relay), errorCode (corp-api) and
+// errorDescription (personal, corporate, corp-api).
+type Failure struct{ ErrCode, ErrorCode, ErrorDescription Field }
 
-// Fields gives each of them that is not blank, under its name in the JSON.
-func (f Failure) Fields(yield func(name, value string) bool) {
-	for _, field := range [...][2]string{
-		{"errCode", f.ErrCode}, {"errorCode", f.ErrorCode}, {"errorDescription", f.ErrorDescription},
-	} {
-		if field[1] != "" && !yield(field[0], field[1]) {
+// Field is one of them. The zero Field says nothing: it was absent, null, a
+// blank string, false, or a list or an object of nothing but these.
+type Field struct {
+	// Text is a string as it came or a number as it was written, 0 too.
+	Text string
+	// Set says that there is a value. Without a Text it is of another type.
+	Set bool
+}
+
+// UnmarshalJSON never fails, as that of [Text], and the last occurrence of a
+// repeated key decides.
+func (f *Field) UnmarshalJSON(data []byte) error {
+	*f = Field{}
+	var t Text
+	_ = t.UnmarshalJSON(data)
+	switch {
+	case strings.TrimSpace(string(t)) != "":
+		*f = Field{Text: string(t), Set: true}
+	case len(data) > 0:
+		f.Set = !emptyValue(json.NewDecoder(bytes.NewReader(data)), data, 0, true)
+	}
+
+	return nil
+}
+
+// Fields gives each of them that is set, under its name in the JSON.
+func (f Failure) Fields(yield func(string, Field) bool) {
+	for _, at := range [...]struct {
+		name  string
+		field Field
+	}{{"errorCode", f.ErrorCode}, {"errCode", f.ErrCode}, {"errorDescription", f.ErrorDescription}} {
+		if at.field.Set && !yield(at.name, at.field) {
 			return
 		}
 	}
 }
 
-// First returns the first of [Failure.Fields], "" if there is none.
-func (f Failure) First() (name, value string) {
-	for name, value := range f.Fields {
-		return name, value
+// Code returns the first code that is filled: errorCode, else errCode.
+func (f Failure) Code() string { return cmp.Or(f.ErrorCode.Text, f.ErrCode.Text) }
+
+// String returns the name and the text of the first field that has one, in a
+// form for the text of an error, else the name alone of the first that is set:
+// its value is not shown. It is "" if none is.
+func (f Failure) String() string {
+	first := ""
+	for name, field := range f.Fields {
+		if field.Text != "" {
+			return name + " " + banktext.Line(strings.TrimSpace(field.Text))
+		}
+		first = cmp.Or(first, name)
 	}
 
-	return "", ""
+	return first
 }
 
 // ReadFailure returns the Failure of body, an empty one if body is not one JSON
 // object.
 func ReadFailure(body []byte) Failure {
-	var answer failureFields
-	if json.Unmarshal(body, &answer) != nil {
+	var f Failure
+	if json.Unmarshal(body, &f) != nil {
 		return Failure{}
 	}
 
-	return answer.failure()
-}
-
-type failureFields struct {
-	ErrCode          Text        `json:"errCode"`
-	ErrorCode        Text        `json:"errorCode"`
-	ErrorDescription description `json:"errorDescription"`
-}
-
-func (f failureFields) failure() Failure {
-	return Failure{
-		ErrCode: strings.TrimSpace(string(f.ErrCode)), ErrorCode: strings.TrimSpace(string(f.ErrorCode)),
-		ErrorDescription: strings.TrimSpace(string(f.ErrorDescription)),
-	}
+	return f
 }
 
 // field returns the one that encoding/json reads name into, nil if none.
-func (f *failureFields) field(name string) json.Unmarshaler {
+func (f *Failure) field(name string) *Field {
 	switch {
 	case strings.EqualFold(name, "errCode"):
 		return &f.ErrCode
@@ -109,45 +133,33 @@ func (f *failureFields) field(name string) json.Unmarshaler {
 	}
 }
 
-// description is a JSON string, empty for any other type.
-type description string
-
-func (d *description) UnmarshalJSON(data []byte) error {
-	var s string
-	_ = json.Unmarshal(data, &s)
-	*d = description(s)
-
-	return nil
-}
-
 const space = " \t\r\n"
 
-// Refusal returns the first field of the [Failure] of a body that is one JSON
-// object with a Failure and nothing else to read, "" for any other. Beside it may be the errText, a
-// trace id, and keys with no value but empty ones at any depth: null, a blank
-// string, and a list or an object of these. It stops at the first key with a
-// value, so a long answer costs nothing.
-func Refusal(body []byte) string {
+// Refusal reports whether body is one JSON object with a [Failure] and nothing
+// else to read. Beside it may be the errText, a trace id, and keys with no value
+// but empty ones at any depth: null, a blank string, and a list or an object of
+// these. It stops at the first key with a value, so a long answer costs nothing.
+func Refusal(body []byte) bool {
 	if b := bytes.TrimLeft(body, space); len(b) == 0 || b[0] != '{' {
-		return "" // not decoded: a list or a string may be long
+		return false // not decoded: a list or a string may be long
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
-		return ""
+		return false
 	}
-	var failure failureFields
+	var failure Failure
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return ""
+			return false
 		}
 		name, _ := key.(string)
 		field := failure.field(name)
 		if field != nil || strings.EqualFold(name, "errText") || isTraceID(name) {
 			var value json.RawMessage
 			if dec.Decode(&value) != nil {
-				return ""
+				return false
 			}
 			if field != nil {
 				_ = field.UnmarshalJSON(value) // it never fails
@@ -155,18 +167,12 @@ func Refusal(body []byte) string {
 
 			continue
 		}
-		if !emptyValue(dec, body, 0) {
-			return ""
+		if !emptyValue(dec, body, 0, false) {
+			return false
 		}
 	}
 	// The body is short here: it has no other values.
-	if !json.Valid(body) {
-		return ""
-	}
-
-	_, value := failure.failure().First()
-
-	return value
+	return failure != (Failure{}) && json.Valid(body)
 }
 
 // isTraceID reports whether name is traceId in one of its spellings.
@@ -179,8 +185,8 @@ func isTraceID(name string) bool {
 const maxDepth = 10_000
 
 // emptyValue reads the next value of dec, a decoder of body, and reports
-// whether it holds nothing.
-func emptyValue(dec *json.Decoder, body []byte, depth int) bool {
+// whether it holds nothing. noFalse says that a false is nothing too.
+func emptyValue(dec *json.Decoder, body []byte, depth int, noFalse bool) bool {
 	// A string is known by its first character, so a long one is not decoded.
 	next := bytes.TrimLeft(body[dec.InputOffset():], space+":,")
 	if len(next) > 1 && next[0] == '"' && !bytes.ContainsRune([]byte(space+`"\`), rune(next[1])) && next[1] < utf8.RuneSelf {
@@ -193,6 +199,8 @@ func emptyValue(dec *json.Decoder, body []byte, depth int) bool {
 	switch v := value.(type) {
 	case nil:
 		return true
+	case bool:
+		return noFalse && !v
 	case string:
 		return strings.TrimSpace(v) == ""
 	case json.Delim:
@@ -202,7 +210,7 @@ func emptyValue(dec *json.Decoder, body []byte, depth int) bool {
 					return false
 				}
 			}
-			if !emptyValue(dec, body, depth+1) {
+			if !emptyValue(dec, body, depth+1, noFalse) {
 				return false
 			}
 		}

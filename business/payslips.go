@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -126,9 +126,9 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	if err := checkPayslipEmployees(in.Employees); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payslips/batch", bytes.NewReader(body))
@@ -181,9 +181,9 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 			return fmt.Errorf("%w: identifications: item %d is empty or blank", ErrInvalidRequest, i+1)
 		}
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
 		"/ext/v1/payslips/batch", bytes.NewReader(body))

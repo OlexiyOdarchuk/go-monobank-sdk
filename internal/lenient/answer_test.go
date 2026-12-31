@@ -41,7 +41,7 @@ func (c *coded) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal([]byte(strings.Trim(string(data), `"`)), (*int)(c))
 }
 
-func paths(fields []Field) []string {
+func paths(fields []Left) []string {
 	out := []string{}
 	for _, f := range fields {
 		out = append(out, strings.Join(f.Path, ".")+"="+string(f.Raw))

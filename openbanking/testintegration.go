@@ -5,17 +5,15 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // certRequestPath is the test-certificate desk.
@@ -132,9 +130,9 @@ func (c *Client) RequestTestCertificate(
 	}
 	sent := *in
 	sent.CSRPEM = csr
-	body, err := json.Marshal(sent)
+	body, err := reqtext.Marshal(sent, "openbanking", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx = basecheck.With(ctx, notProduction)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, certRequestPath, bytes.NewReader(body))
@@ -143,8 +141,10 @@ func (c *Client) RequestTestCertificate(
 	}
 
 	out, err := create[CertificateRequestResponse](c, req, "RequestTestCertificate")
-	if errors.Is(err, monobank.ErrEmptyResponse) {
-		// The spec requires nothing in this body.
+	// The spec requires nothing in this body. The error is compared by itself: one
+	// that matches monobank.ErrEmptyResponse may also come from the application's
+	// own transport.
+	if accepted, ok := err.(*AcceptedError); ok && accepted.Err == errEmptyBody { //nolint:errorlint // as said
 		return out, nil
 	}
 
@@ -221,11 +221,11 @@ func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*Cer
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(struct {
+	body, err := reqtext.Marshal(struct {
 		CSRPEM string `json:"csrPem"`
-	}{CSRPEM: csr})
+	}{CSRPEM: csr}, "openbanking", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, certRequestPath+"/status", bytes.NewReader(body))
 	if err != nil {

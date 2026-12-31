@@ -90,6 +90,11 @@
 // done and where to look. An answer with an errCode, an errorCode or an
 // errorDescription that is not blank is a [monobank.APIError], whatever its
 // status.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent. It matches the error of the call for
+// a bad request, such as [ErrInvalidSignatureRequest], or [ErrEmptyID] for an
+// id.
 package corporate
 
 import (
@@ -102,6 +107,8 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -120,12 +127,21 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 // Every call that takes a request ID returns the same error for an empty or
 // blank one, and its text ends with ": requestID". It also returns it for a
 // request ID with spaces at its ends or a control character, and says so in
-// the text.
+// the text; so it does for an account id or a request ID that is not UTF-8.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the
 // calls that take an account id take a request id too.
 var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
+
+// checkAccountID refuses an account id that cannot be a part of the path.
+func checkAccountID(id string) error {
+	if pathid.Invalid(id) {
+		return errEmptyAccountID
+	}
+
+	return reqtext.String(id, "accountID", "corporate", ErrEmptyID)
+}
 
 // Client is the corporate Open API client.
 type Client struct {
@@ -189,13 +205,7 @@ func (c *Client) Close() error { return c.c.Close() }
 // any whole JSON value is a success, and anything else, such as a page of a
 // proxy, an error that says that the operation may have been done.
 func (c *Client) doneBy(req *http.Request, a auth.Authorizer) error {
-	// Into a RawMessage only a body without any value is ErrEmptyResponse.
-	err := c.do(req, a, new(json.RawMessage), http.StatusOK, http.StatusNoContent)
-	if errors.Is(err, monobank.ErrEmptyResponse) {
-		return nil
-	}
-
-	return err
+	return c.do(req, a, new(errcode.Unneeded), http.StatusOK, http.StatusNoContent)
 }
 
 // do dispatches req through a copy of the base client that signs with

@@ -41,7 +41,7 @@ type Answer struct {
 	// good says that the body decoded and that nothing is missing in it.
 	good bool
 	// dropped are the optional fields that were left out.
-	dropped []lenient.Field
+	dropped []lenient.Left
 }
 
 type key struct{}
@@ -129,7 +129,7 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 // refuses has a method Refused with their error too.
 type lenientAnswer interface {
 	Model() any
-	Dropped() []lenient.Field
+	Dropped() []lenient.Left
 }
 
 // brokeOff reports whether err, of encoding/json, says that a body ends in the
@@ -148,7 +148,7 @@ func brokeOff(err error) bool {
 // [undoc.Answer.Missing] says.
 func (a *Answer) Missing(path string, err error) error {
 	a.good = false
-	at := slices.IndexFunc(a.dropped, func(f lenient.Field) bool { return f.At() == path })
+	at := slices.IndexFunc(a.dropped, func(f lenient.Left) bool { return f.At() == path })
 	a.look(func(pkg *Package) {
 		if at >= 0 { // it came, but could not be read
 			a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(unreadable(path))

@@ -76,7 +76,10 @@ func walkPayments(t *testing.T, first int, bodies ...string) walked {
 }
 
 func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
-	const other = "currentPage"
+	const (
+		other = "was asked for"
+		pages = "totalPages"
+	)
 	for name, tc := range map[string]struct {
 		first  int
 		bodies []string
@@ -117,9 +120,24 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		"past, more than there are": {5, []string{pageBody(paging(9, 3), "a")}, "", other},
 		"past, settled from 1":      {1, []string{pageBody(paging(1, 4), "a"), pageBody(paging(2, 4), "b"), pageBody(paging(1, 2), "c")}, "ab", other},
 		"past, settled from 0":      {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 5), "b"), pageBody(paging(2, 5), "c"), pageBody(paging(2, 2), "d")}, "abc", other},
-		"the last, but not past":    {1, []string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 3), "b"), pageBody(paging(2, 3), "b")}, "ab", other},
-		"0, no count of its own":    {1, []string{pageBody(paging(1, 3), "a"), pageBody(`{"currentPage":0}`, "b")}, "a", other},
-		"past by an earlier count":  {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 3), "b"), pageBody(`{"currentPage":2}`, "b")}, "ab", other},
+		// Rows of the page asked for, and fewer pages than that: one is wrong.
+		"past, with rows":                 {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 1), "b")}, "a", pages},
+		"past, with rows, from 0":         {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 1), "b")}, "a", pages},
+		"past, with rows, later":          {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 5), "b"), pageBody(paging(3, 2), "c")}, "ab", pages},
+		"past, with rows, later, from 0":  {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 5), "b"), pageBody(paging(2, 2), "c")}, "ab", pages},
+		"past, no rows":                   {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 1))}, "a", ""},
+		"past, no rows, from 0":           {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 1))}, "a", ""},
+		"past, no number":                 {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`, "b")}, "ab", ""},
+		"started past, with rows":         {5, []string{pageBody(paging(5, 3), "a")}, "", pages},
+		"started past, with rows, from 0": {5, []string{pageBody(paging(4, 3), "a")}, "", pages},
+		"started past, no rows":           {5, []string{pageBody(paging(5, 3))}, "", ""},
+		"started past, no rows, from 0":   {5, []string{pageBody(paging(4, 3))}, "", ""},
+		// 4 is the last page from 1, or the one asked for from 0: past the end
+		// either way.
+		"started past, either count": {5, []string{pageBody(paging(4, 4), "a")}, "a", ""},
+		"the last, but not past":     {1, []string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 3), "b"), pageBody(paging(2, 3), "b")}, "ab", other},
+		"0, no count of its own":     {1, []string{pageBody(paging(1, 3), "a"), pageBody(`{"currentPage":0}`, "b")}, "a", other},
+		"past by an earlier count":   {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 3), "b"), pageBody(`{"currentPage":2}`, "b")}, "ab", other},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, walk := range []func(*testing.T, int, ...string) walked{walkSubscriptions, walkPayments} {
@@ -208,6 +226,23 @@ func TestSubscriptionsAll_noPages(t *testing.T) {
 	}
 	assert.Equal(t, 2, errs)
 	assert.Equal(t, 2, *asked)
+}
+
+// Rows that cannot be read are rows too: the page is not an empty one past the
+// end.
+func TestSubscriptionsAll_unreadableRowsPastTheEnd(t *testing.T) {
+	for from, numbers := range [][2]int{{0, 1}, {1, 2}} {
+		cli, asked := countedPages(t, pageBody(paging(numbers[0], 5), "a"),
+			`{"list":[{}],"pagination":`+paging(numbers[1], 1)+`}`)
+		var last error
+		for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+			require.NoError(t, last, "the walk goes on after its last error")
+			last = err
+		}
+		require.ErrorContains(t, last, "totalPages 1", "from %d", from)
+		require.ErrorIs(t, last, monobank.ErrEmptyResponse)
+		assert.Equal(t, 2, *asked)
+	}
 }
 
 // Pages with nothing but rows already given yield nothing, so the caller

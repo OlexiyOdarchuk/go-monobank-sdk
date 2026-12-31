@@ -120,9 +120,11 @@
 //     [monobank.WithMaxResponseSize], unless a whole JSON object, list
 //     or string came before that.
 //   - A write whose 200 has no body in the docs, such as
-//     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
-//     success. A body that broke off, even before its first byte, is an
-//     error, since it could have held one of the next three; it matches the cause.
+//     [Client.RemoveInvoice], needs nothing: an empty body, a 204 and any whole
+//     JSON value without one of the fields of the next point are a success. Any
+//     other body, such as an HTML page of a proxy, is an error that says the
+//     operation may have been done. So is one that broke off, even before its
+//     first byte, since it could have held one; it matches the cause.
 //   - An errCode, an errorCode or an errorDescription in a 200 is a
 //     [*monobank.APIError] with that code or text, not
 //     [monobank.ErrEmptyResponse], whatever stands beside it: [Code] and the
@@ -140,7 +142,9 @@
 //     be read and return the others together with an error.
 //   - A FinalAmount of [Client.InvoiceStatus], and a ProfitAmount or an
 //     AgentFee of a statement row, may be absent, but one that cannot be
-//     read is such an error too.
+//     read is such an error too. So may the status and the amount of
+//     [Client.T2PPaymentStatus] and [Client.POSTransactionCancelStatus]; there
+//     nothing comes with the error.
 //   - Any other field may be absent or unreadable, dates included, and is
 //     then empty.
 //

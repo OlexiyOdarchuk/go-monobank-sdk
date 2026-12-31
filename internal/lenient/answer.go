@@ -12,8 +12,8 @@ import (
 // maxDropped is how many dropped fields are kept.
 const maxDropped = 256
 
-// Field is a field that was left out.
-type Field struct {
+// Left is a field that was left out.
+type Left struct {
 	// Path has the JSON names of the fields, with "[]" for an element.
 	Path []string
 	// Raw is the value that came.
@@ -21,7 +21,7 @@ type Field struct {
 }
 
 // At is the path as text, such as "accounts[].id".
-func (f Field) At() string { return at(f.Path) }
+func (f Left) At() string { return at(f.Path) }
 
 func at(path []string) string { return strings.ReplaceAll(strings.Join(path, "."), ".[]", "[]") }
 
@@ -35,7 +35,7 @@ func at(path []string) string { return strings.ReplaceAll(strings.Join(path, "."
 type Answer struct {
 	out     any
 	strict  map[string]bool
-	dropped []Field
+	dropped []Left
 }
 
 // Into returns an Answer that decodes into out, a pointer. strict are the
@@ -56,7 +56,7 @@ func Into(out any, strict ...string) *Answer {
 func (a *Answer) Model() any { return a.out }
 
 // Dropped are the fields that were left out.
-func (a *Answer) Dropped() []Field { return a.dropped }
+func (a *Answer) Dropped() []Left { return a.dropped }
 
 // UnmarshalJSON decodes data as encoding/json does if everything fits, and
 // only looks for what does not when something does not.
@@ -88,7 +88,7 @@ func (explained) Explained()      {}
 
 type cleaner struct {
 	strict  map[string]bool
-	dropped []Field
+	dropped []Left
 }
 
 // clean returns data, which fits says does not decode, without the optional
@@ -117,7 +117,7 @@ func (c *cleaner) clean(data json.RawMessage, t reflect.Type, path []string, fit
 		}
 		// The whole of it goes, and what was dropped inside with it.
 		if c.dropped = c.dropped[:had]; had < maxDropped {
-			c.dropped = append(c.dropped, Field{append([]string(nil), where...), value})
+			c.dropped = append(c.dropped, Left{append([]string(nil), where...), value})
 		}
 
 		return nil, false
