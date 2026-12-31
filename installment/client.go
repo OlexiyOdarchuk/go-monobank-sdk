@@ -902,10 +902,13 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 	}
 	if out == nil {
 		if code := lenient.ErrCode(body); code != "" {
-			return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
+			return errCodeError(code)
 		}
 
 		return nil
+	}
+	if err := refusal(body); err != nil {
+		return err
 	}
 	// null would decode without an error and leave out empty.
 	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
@@ -916,6 +919,20 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 	}
 
 	return nil
+}
+
+// refusal is the error of an answer with an errCode and no data, nil for any
+// other.
+func refusal(body []byte) error {
+	if code := lenient.Refusal(body); code != "" {
+		return errCodeError(code)
+	}
+
+	return nil
+}
+
+func errCodeError(code string) error {
+	return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
 }
 
 // readResponse reads the body of a response to path that has the
@@ -969,6 +986,9 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		}
 		if len(body) == 0 {
 			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+		}
+		if err := refusal(body); err != nil {
+			return err
 		}
 		// A proxy or a gateway can answer 200 with a page of its own.
 		if !looksLikeLetter(body) {

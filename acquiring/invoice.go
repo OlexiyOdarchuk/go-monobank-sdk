@@ -509,8 +509,13 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	const mayBeSent = "the letter may have been sent"
 	body, cut, err := c.send(req)
 	if err != nil {
+		if email != "" {
+			err = noteRefusal(err, mayBeSent)
+		}
+
 		return nil, err
 	}
 	o, err := parseAnswer(body, cut)
@@ -525,7 +530,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		}
 	}
 	if email != "" {
-		err = withNote(err, "the letter may have been sent")
+		err = withNote(err, mayBeSent)
 	}
 	if err != nil {
 		return nil, err

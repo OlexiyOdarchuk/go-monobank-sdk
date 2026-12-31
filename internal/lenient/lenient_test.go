@@ -96,6 +96,28 @@ func TestText_neverFails(t *testing.T) {
 	}
 }
 
+// The rule of #633: an errCode and nothing in the other keys.
+func TestRefusal(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"errCode":"X"}`: "X", `{"errCode":7}`: "7", " {\"ERRCODE\":\" X \"}\n": "X", `{"\u0065rrCode":"X"}`: "X",
+		`{"errText":"no","errCode":"X"}`: "X", `{"errCode":"X","errtext":{"uk":"ні"}}`: "X", `{"errCode":"X","list":[]}`: "X",
+		`{"errCode":"X","a":null,"b":"","c":{},"d":[ ],"e":" "}`: "X",
+		`{"errCode":"X","traceId":"t"}`:                          "X", `{"errCode":"X","trace_id":7}`: "X", `{"Trace-Id":"t","errCode":"X"}`: "X",
+		`{"errCode":"X","errCode":"Y"}`: "Y",
+
+		`{"errCode":"X","list":[{}]}`: "", `{"errCode":"X","list":[null]}`: "", `{"errCode":"X","o":{"a":null}}`: "",
+		`{"errCode":"X","a":0}`: "", `{"errCode":"X","a":false}`: "", `{"errCode":"X","a":"b"}`: "", `{"a":"b","errCode":"X"}`: "",
+		`{"errCode":"X","errCode":""}`: "", `{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "",
+		`{"errCode":["X"]}`: "", `{"errCode":true}`: "", `{"errText":"no"}`: "", `{}`: "", ``: "", `null`: "", `"errCode"`: "",
+		`[{"errCode":"X"}]`: "", `{"errCode":"X"`: "", `{"errCode":"X"} x`: "", `{"errCode":"X"}{}`: "", `{"errCode" "X"}`: "",
+		`{"errCode":"X",}`: "", `{"errCode":"X","list":[}`: "", `<html>`: "",
+	} {
+		if got := Refusal([]byte(body)); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+}
+
 func TestErrCode(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"errCode":"X","errText":"no"}`: "X", `{"errCode":7}`: "7", ` {"ERRCODE":" X "} `: "X",

@@ -188,9 +188,12 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 	var body answerBody
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+		var refused *monobank.APIError
 		switch {
 		case !body.received:
 			return nil, err
+		case errors.As(err, &refused): // a 200 with an errCode and no data
+			return nil, payslipOutcomeError{refused}
 		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
 			return nil, payslipOutcomeError{err}
 		}

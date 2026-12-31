@@ -531,6 +531,17 @@ func (a *paymentAnswer) ReadFrom(r io.Reader) (int64, error) {
 	return a.body.ReadFrom(r)
 }
 
+// Bytes, Len and Truncate let [monobank.Client.Do] see a refusal in the answer
+// and take it back; the error is then its own.
+func (a *paymentAnswer) Bytes() []byte { return a.body.Bytes() }
+
+func (a *paymentAnswer) Len() int { return a.body.Len() }
+
+func (a *paymentAnswer) Truncate(n int) {
+	a.body.Truncate(n)
+	a.received = false
+}
+
 func (a *paymentAnswer) Write(p []byte) (int, error) {
 	a.received = true
 

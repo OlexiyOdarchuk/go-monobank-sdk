@@ -728,6 +728,9 @@ leave out a row without a field it needs (ID, status, amount, currency) and retu
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
+A 200 with an `errCode` and no data is a refusal by the bank: `acquiring.Code(err)` gives
+the code.
+
 Before you decide that an order is paid or unpaid:
 
 - **Statement.** No status shows a refund: refunds are only in the row's

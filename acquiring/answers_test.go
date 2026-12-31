@@ -178,11 +178,12 @@ func TestAnswers_thatSayNothing(t *testing.T) {
 				err := tc.call(t.Context(), answering(body))
 				require.Error(t, err, name)
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
-				if name == "null" || name == "errCode with 200" {
+				if name == "null" {
 					require.ErrorIs(t, err, monobank.ErrEmptyResponse, name)
 				}
 				if name == "errCode with 200" {
 					assert.Contains(t, err.Error(), "INTERNAL_ERROR")
+					assert.Equal(t, acquiring.CodeInternalError, acquiring.Code(err))
 				}
 			}
 

@@ -213,8 +213,15 @@ The error of a call that changes something says once that the operation may have
 408, a 5xx, a success status that was not expected and an answer that cannot be used. A 4xx,
 429 included, is a refusal: it says so only after an earlier attempt of the first kind, and so
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
-adds it; the deletes of `internal/repeated` word their 4xx themselves. A whole 200 with a non-empty
-`errCode` is an error of a method that returns only an error, in every package.
+adds it; the deletes of `internal/repeated` word their 4xx themselves.
+
+A whole success with a non-empty `errCode` and nothing in its other keys is a refusal of any
+call, read or write, in every package (#633, agreed with monobank-rs on 2026-12-31).
+`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, an empty list and
+an empty object do not count. `Client.Do` returns it as an `APIError` with the status of the
+answer, `installment` as `ErrIncompleteResponse` with the code in the text. With a value in
+another key the model reads the answer; a method that returns only an error has none, so there an
+`errCode` is enough. `jar` is stricter: any `errCode` in a 200 is an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -460,7 +467,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
-  JSON value came before that. A write without a body in the spec fails only on an `errCode`
+  JSON value came before that. An `errCode` with no data beside it is an
+  `APIError` from the root client. A write without a body in the spec fails only on an `errCode`
   in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
