@@ -292,7 +292,8 @@ cannot do without: `ByLongID` returns an error for one without `jarId`, `amount`
 in `SendInfo.HasJarAmount`.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
-attempt, retries included. Each attempt is authorized after its limiter wait, so a
+attempt, retries included. A token that cannot be one is refused before the wait, so it takes no
+slot. Each attempt is authorized after its limiter wait, so a
 corporate signature and its `X-Time` are never older than that attempt; `corporate`
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.

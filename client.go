@@ -631,6 +631,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 		return err
 	}
+	if err := c.checkToken(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
 	if req.Header == nil {
 		req.Header = make(http.Header)
 	}
@@ -1129,6 +1135,25 @@ func addPathPrefix(u, base *url.URL) error {
 		return fmt.Errorf("%w: base URL path: %v", ErrInvalidURL, err)
 	}
 	u.Path, u.RawPath = p, escaped
+
+	return nil
+}
+
+// checkToken refuses a token that cannot be one before the call takes a slot
+// of the limiter. Only an authorizer that does nothing but set a token is
+// asked: another one may sign, which belongs to an attempt.
+func (c *Client) checkToken(req *http.Request) error {
+	if c.auth == nil {
+		return nil
+	}
+	switch (*c.auth).(type) {
+	case auth.Personal, interface{ OnlySetsToken() }:
+		probe := req.WithContext(req.Context())
+		probe.Header = http.Header{}
+		if err := (*c.auth).SetAuth(probe); err != nil {
+			return fmt.Errorf("SetAuth: %w", err)
+		}
+	}
 
 	return nil
 }

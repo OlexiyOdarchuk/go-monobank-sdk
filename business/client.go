@@ -128,6 +128,10 @@ type heldToken struct{ token *string }
 
 func (h heldToken) SetAuth(r *http.Request) error { return TokenAuth{Token: *h.token}.SetAuth(r) }
 
+// OnlySetsToken lets the root client check the token before it asks the rate
+// limiter.
+func (h heldToken) OnlySetsToken() {}
+
 // String returns the masked form, without the token. An empty token
 // prints as empty, so a missing setting stays visible.
 func (a TokenAuth) String() string {
