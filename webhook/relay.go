@@ -44,8 +44,8 @@ var (
 // a delivery already processed is not passed on. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked
-// or one for the end of the delivery's context while Forward waited for
-// a concurrent delivery of the same event (each a temporary failure);
+// or one for the end of the 3 s since the delivery arrived while Forward
+// waited for a concurrent delivery of the same event (each a temporary failure);
 // any other error is answered 500. In each case
 // the caller's function is not called and the id's claim is released,
 // so the bank delivers the event again. A signed body that [Parse]
@@ -54,7 +54,8 @@ var (
 // (see [Options.OnUnparsed]).
 //
 // Forward runs inside the bank's 5 s and must not wait for the
-// targets. Its context is the one OnEvent gets ([Options.EventTimeout]).
+// targets. Its context does not end with the request, nor after
+// [Options.EventTimeout], which is for OnEvent alone.
 type Relay interface {
 	// Stopping reports whether the relay no longer accepts events.
 	Stopping() bool
@@ -161,14 +162,13 @@ func (h *Handler) tooOld(event *Response, body []byte) bool {
 }
 
 // relay gives a verified event to Options.Relay. It returns true when
-// the handler may go on; otherwise it has answered the request.
-func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	event *Response, body []byte, arrived time.Time,
-) bool {
+// the handler may go on; otherwise it has answered the request. The request
+// ending does not stop Forward, whose waits have limits of their own.
+func (h *Handler) relay(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) bool {
 	if h.opts.Relay == nil {
 		return true
 	}
-	err := h.opts.Relay.Forward(ctx, &RelayDelivery{
+	err := h.opts.Relay.Forward(context.WithoutCancel(r.Context()), &RelayDelivery{
 		Header:  r.Header.Clone(),
 		Body:    body,
 		Event:   event,

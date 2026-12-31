@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -125,6 +127,34 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A repeat that did not connect leaves open what the attempt before it did.
+func TestDeletes_refusedConnectionAfterA502(t *testing.T) {
+	const id = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	for name, call := range map[string]func(...monobank.Option) error{
+		"business.DeleteContact":    func(o ...monobank.Option) error { return business.New("tok", o...).DeleteContact(t.Context(), id) },
+		"openbanking.RevokeConsent": func(o ...monobank.Option) error { return openbanking.New(o...).RevokeConsent(t.Context(), id) },
+	} {
+		var answered atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			answered.Add(1)
+			_ = srv.Listener.Close() // nothing listens for the attempts after this one
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		err := call(monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, 1, 1))
+		srv.Close()
+		require.ErrorIs(t, err, syscall.ECONNREFUSED, name)
+		assert.EqualValues(t, 1, answered.Load(), name)
+		assert.False(t, monobank.NotSent(err), name)
+		said := 0
+		for _, note := range notes {
+			said += strings.Count(err.Error(), note)
+		}
+		assert.Equal(t, 1, said, "%s: %v", name, err)
 	}
 }
 

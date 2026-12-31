@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -461,6 +462,20 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 	return out, err
 }
 
+// leavesOpen reports whether err of a request leaves open what the bank did.
+// The root client says it only of requests that change something by their
+// method.
+func leavesOpen(err error) bool {
+	var answer *monobank.APIError
+	if errors.As(err, &answer) {
+		s := answer.StatusCode
+
+		return s < 400 || s == http.StatusRequestTimeout || s >= 500
+	}
+
+	return !monobank.NotSent(err)
+}
+
 // Receipt returns the base64-encoded PDF receipt for an invoice. If
 // email is non-empty, the bank also sends a copy by email. The docs
 // note that this method does not work with a test token, and a client
@@ -469,9 +484,10 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // With an email the request is sent once, without the client's automatic
 // retries: it is a GET, but it makes the bank send a letter, and a retry
 // after a 5xx the bank had already acted on would send the customer a
-// second one. An [*monobank.APIError] with a 4xx status other than 408 and
-// 429 means no letter was sent. After any other error, a timeout, a 408, a
-// 429 or a 5xx included, the letter may have been sent; call again without
+// second one. An [*monobank.APIError] with a 4xx status other than 408 means
+// that no letter was sent, and so does [monobank.NotSent]. After any other
+// failure of the request, a timeout, a 408 or a 5xx included, the letter may
+// have been sent, and the error says so; call again without
 // email to get the PDF, and repeat the email only if a second letter is
 // acceptable. The letter request is sent once only through the SDK's client
 // and transport; a RoundTripper of yours that replaces the body or sets
@@ -509,8 +525,13 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	const mayBeSent = "the letter may have been sent"
 	body, cut, err := c.send(req)
 	if err != nil {
+		if email != "" && leavesOpen(err) {
+			err = withNote(err, mayBeSent)
+		}
+
 		return nil, err
 	}
 	o, err := parseAnswer(body, cut)
@@ -525,7 +546,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		}
 	}
 	if email != "" {
-		err = withNote(err, "the letter may have been sent")
+		err = withNote(err, mayBeSent)
 	}
 	if err != nil {
 		return nil, err

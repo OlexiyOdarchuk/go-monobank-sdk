@@ -9,6 +9,8 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 )
@@ -27,7 +29,7 @@ const defaultCallbackEventTimeout = 30 * time.Second
 // request, so a client that hangs up right after OnEvent does not
 // cancel the record; the bound keeps a stuck store from holding the
 // request indefinitely.
-const dedupAddTimeout = 2 * time.Second
+const dedupAddTimeout = dedupclaim.Timeout
 
 // unrecordedCapacity bounds the in-memory set of keys whose OnEvent
 // succeeded but whose DedupContext.Add, DedupClaim.Complete or
@@ -94,7 +96,7 @@ type CallbackHandlerOptions struct {
 	// records the key only after OnEvent succeeds and releases its claim
 	// when OnEvent returns an error or panics. Within this handler,
 	// callbacks of one order_id run OnEvent one at a time; one that
-	// waits and whose request ends meanwhile is answered 503 (and
+	// still waits 3 s after it arrived, or whose request ends meanwhile, is answered 503 (and
 	// OnError is called). This does not extend across processes: with
 	// several replicas, two of them can run OnEvent for the same order
 	// at once; only DedupClaim keeps them from doing so for the same
@@ -113,20 +115,23 @@ type CallbackHandlerOptions struct {
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
-	// EventTimeout bounds the handling of a callback once the handler
-	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
-	// 0 or a negative value means 30 s.
+	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// That context, which OnEvent receives, keeps the request's values
-	// but does not end when the request does, so a database write in
-	// OnEvent still finishes, and is recorded by the deduper, when the
-	// bank stops waiting or the connection drops. Make the lease of a
-	// [ClaimDeduper] longer than EventTimeout plus 2 s. The timeout only
-	// ends the context: an OnEvent that ignores ctx runs on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does, so a database write in OnEvent still finishes, and is
+	// recorded by the deduper, when the bank stops waiting or the connection
+	// drops. [ClaimDeduper] says how long its lease has to be. The timeout
+	// only ends the context: an OnEvent that ignores ctx runs on.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let callbacks finish.
+	// The time before OnEvent is not part of it: up to 3 s after the
+	// callback arrived for the wait for another callback of its order, then
+	// 2 s for the deduper's check (Has or Claim). When one of them takes
+	// longer, the answer is 503. The deduper's record gets 2 s after OnEvent.
+	//
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [CallbackHandler.WaitForHandlers],
+	// with a context that lasts 10 s longer than EventTimeout, to let
+	// callbacks finish.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler skips a callback whose key
@@ -167,8 +172,9 @@ type CallbackHandlerOptions struct {
 	// better than a second handover. The status is 503 and not 500 because
 	// the failure is temporary: nothing is wrong with the callback, only
 	// the store cannot answer now. When Add fails after OnEvent succeeded,
-	// the handler still responds 200 and reports the error. Add runs on a
-	// context that the request ending does not cancel, bounded by 2 s.
+	// the handler still responds 200 and reports the error. Has and Add each
+	// run on a context that the request ending does not cancel, bounded by
+	// 2 s: a Has that takes longer has failed.
 	//
 	// After a failed Add the handler remembers the key in memory (the
 	// last 1024 such keys), so later callbacks with it to this handler,
@@ -190,7 +196,8 @@ type CallbackHandlerOptions struct {
 	// serialized per order_id as with Dedup.
 	//
 	// ClaimDone → 200 without OnEvent. ClaimBusy → 503 without OnEvent. A
-	// Claim error → 503 without OnEvent, as a failed Has of DedupContext;
+	// Claim error → 503 without OnEvent, as a failed Has of DedupContext,
+	// also when Claim's 2 s run out;
 	// an unknown state, a mistake in the ClaimDeduper that waiting does
 	// not mend → 500 without OnEvent. After ClaimAcquired, an OnEvent
 	// error releases the key and answers 500; a panic releases the key and
@@ -221,7 +228,7 @@ type CallbackHandlerOptions struct {
 	// [ErrCallbackBadLength] or [ErrCallbackSignatureMismatch]; a body
 	// that is not a callback, [ErrIncompleteResponse]; an oversized one,
 	// *http.MaxBytesError), a callback that stopped waiting for another
-	// of its order (with its request's context error), errors from
+	// of its order (3 s after it arrived, or with its request's context error), errors from
 	// OnEvent and from the deduper (a failed check, record or release,
 	// and a key that is busy elsewhere). The handler adds neither the
 	// dedup key nor values from the body to the errors it makes; errors
@@ -251,8 +258,9 @@ type CallbackHandlerOptions struct {
 //   - body that did not arrive whole within
 //     [CallbackHandlerOptions.BodyTimeout] → 408;
 //   - a signed body that is not a callback (no order_id or state) → 400;
-//   - a callback whose request ends while it waits for another of its
-//     order → 503 without OnEvent;
+//   - a callback that still waits for another of its order 3 s after it
+//     arrived, or whose request
+//     ended meanwhile → 503 without OnEvent;
 //   - a callback already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
 //     ([CallbackHandlerOptions.Dedup]; [CallbackHandlerOptions.NoDedup]
@@ -288,6 +296,8 @@ type CallbackHandler struct {
 	// callback does not run OnEvent alongside the first, and the
 	// deduper's check, OnEvent and its record run as a unit.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -368,6 +378,26 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 	return h, nil
 }
 
+// WaitForHandlers waits until the callbacks this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts 10 s longer than
+// EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *CallbackHandler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "installment")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
@@ -381,6 +411,8 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 
 		return
 	}
+	// The wait for another callback ends 3 s after this.
+	arrived := time.Now()
 	if h.opts.Client == nil || h.opts.OnEvent == nil {
 		h.reportError(errors.New("installment: CallbackHandler not initialized, use NewCallbackHandler"))
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
@@ -415,6 +447,7 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
+	defer h.running.Begin()()
 	info, err := ParseCallback(body)
 	if err != nil {
 		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
@@ -425,23 +458,23 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
-	h.delivered(r, body).Values(*info).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, info) })
+	h.delivered(r, body).Values(*info).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, arrived, info) })
 }
 
 // deliver runs OnEvent for a verified callback, one at a time per
-// order_id, consulting the deduper around it. A callback that waits
-// does so on its own request's context and is answered 503 when that
-// ends. A callback that waited for the first with the same key then
+// order_id, consulting the deduper around it. A callback waits
+// until 3 s after it arrived, or until its own request's context ends, and is then answered
+// 503. A callback that waited for the first with the same key then
 // sees the key recorded and acks without running OnEvent; if the
 // first one's OnEvent failed, it runs OnEvent; if only recording the
 // key failed, it still acks (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two callbacks from both running it.
 //
-// From the deduper's check on it runs on a context the request ending
-// does not cancel: once a callback holds the key, a dropped connection
-// cannot leave it claimed but neither completed nor released.
-func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *OrderStateInfo) {
-	unlock, err := h.inflight.Lock(r.Context(), info.OrderID)
+// From the deduper's check on nothing ends with the request: once a callback
+// holds the key, a dropped connection cannot leave it claimed but neither
+// completed nor released.
+func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, info *OrderStateInfo) {
+	unlock, err := h.inflight.LockWithin(r.Context(), info.OrderID, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("installment: wait for another callback of the same order: %w", err))
 		http.Error(w, "concurrent callback in progress", http.StatusServiceUnavailable)
@@ -451,12 +484,9 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	// Deferred so a panicking OnEvent still releases the order.
 	defer unlock()
 
-	// Not cancelled with the request: the bank hanging up must not stop
-	// OnEvent halfway through a write.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.timeout)
-	defer cancel()
-
 	if h.dedup == nil {
+		ctx, cancel := h.eventContext(r)
+		defer cancel()
 		if err = h.opts.OnEvent(ctx, info); err != nil {
 			h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
 			http.Error(w, "callback failed", http.StatusInternalServerError)
@@ -477,7 +507,7 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 
 		return
 	}
-	token, acquired := h.claim(ctx, w, key)
+	token, acquired := h.claim(r.Context(), w, key)
 	if !acquired {
 		return
 	}
@@ -487,9 +517,12 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	// after unlock, so it runs first and a waiter here sees it released.
 	defer func() {
 		if !completed {
-			h.releaseClaim(ctx, key, token)
+			h.releaseClaim(r.Context(), key, token)
 		}
 	}()
+	// Made here, so OnEvent has all of EventTimeout.
+	ctx, cancel := h.eventContext(r)
+	defer cancel()
 	if err = h.opts.OnEvent(ctx, info); err != nil {
 		h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
 		// The key is released, not recorded, so a callback sent again
@@ -516,11 +549,17 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	w.WriteHeader(http.StatusOK)
 }
 
+// eventContext returns the context for OnEvent. It does not end with the
+// request: the bank hanging up must not stop OnEvent halfway through a write.
+func (h *CallbackHandler) eventContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), h.timeout)
+}
+
 // claim claims key in the deduper. acquired is true when the caller now
 // holds the key and runs OnEvent; otherwise it has answered the
 // request. Its errors do not include the key.
 func (h *CallbackHandler) claim(ctx context.Context, w http.ResponseWriter, key string) (token string, acquired bool) {
-	st, token, err := h.dedup.Claim(ctx, key)
+	st, token, err := dedupclaim.Claim(ctx, h.dedup, key)
 	if err != nil {
 		// Fail closed, as the SDK's other handlers do: a callback that
 		// is not handled is better than a second handover. 503, because a

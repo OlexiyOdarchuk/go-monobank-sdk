@@ -43,7 +43,7 @@ func TestCache_warmIgnoresThrottleAndIsNoopWhenLoaded(t *testing.T) {
 
 	require.Error(t, c.Warm(context.Background(), failing))
 	// Inside the failure backoff a throttled refresh does nothing...
-	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), ok), ErrThrottled)
+	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), ok), ErrThrottled)
 	assert.Equal(t, int32(1), calls.Load())
 	// ...but an explicit Warm still fetches.
 	require.NoError(t, c.Warm(context.Background(), ok))
@@ -84,8 +84,11 @@ func slowFetch(calls *atomic.Int32, d time.Duration) Fetcher[key] {
 // next one.
 func TestCache_slowFetchServesTheNextRequest(t *testing.T) {
 	for name, ask := range map[string]func(*Cache[key], Fetcher[key]) error{
-		"Load":    func(c *Cache[key], f Fetcher[key]) error { _, err := c.Load(context.Background(), f); return err },
-		"Refresh": func(c *Cache[key], f Fetcher[key]) error { return c.Refresh(context.Background(), 0, f) },
+		"Load": func(c *Cache[key], f Fetcher[key]) error {
+			_, err := c.Load(context.Background(), time.Now(), f)
+			return err
+		},
+		"Refresh": func(c *Cache[key], f Fetcher[key]) error { return c.Refresh(context.Background(), 0, time.Now(), f) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -117,9 +120,9 @@ func TestCache_slowFetchFinishesAlone(t *testing.T) {
 		time.Sleep(35 * time.Second)
 		require.NotNil(t, c.Get())
 		time.Sleep(28 * time.Second)
-		require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), fetch), ErrThrottled)
+		require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), fetch), ErrThrottled)
 		time.Sleep(time.Second)
-		require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), fetch), context.DeadlineExceeded)
+		require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), fetch), context.DeadlineExceeded)
 		assert.Equal(t, int32(2), calls.Load())
 		time.Sleep(time.Minute)
 	})
@@ -131,19 +134,19 @@ func TestCache_fetchHasItsOwnLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var c Cache[key]
 		var calls atomic.Int32
-		_, err := c.Load(context.Background(), slowFetch(&calls, 70*time.Second))
+		_, err := c.Load(context.Background(), time.Now(), slowFetch(&calls, 70*time.Second))
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		time.Sleep(42 * time.Second) // 45 s
 		synctest.Wait()
-		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
+		_, err = c.Load(context.Background(), time.Now(), slowFetch(&calls, 0))
 		require.ErrorIs(t, err, ErrBackoff)
 		time.Sleep(5*time.Second - time.Nanosecond)
-		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
+		_, err = c.Load(context.Background(), time.Now(), slowFetch(&calls, 0))
 		require.ErrorIs(t, err, ErrBackoff)
 		time.Sleep(21 * time.Second) // the old call has returned
 		synctest.Wait()
 		assert.Nil(t, c.Get(), "a result after the limit is not cached")
-		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
+		_, err = c.Load(context.Background(), time.Now(), slowFetch(&calls, 0))
 		require.NoError(t, err)
 		assert.Equal(t, int32(2), calls.Load())
 	})
@@ -172,7 +175,7 @@ func TestCache_refreshThrottleAndJoin(t *testing.T) {
 	c.OnWait = func() { waiting <- struct{}{} }
 	errs := make(chan error, 2)
 	for range 2 {
-		go func() { errs <- c.Refresh(context.Background(), 0, slow) }()
+		go func() { errs <- c.Refresh(context.Background(), 0, time.Now(), slow) }()
 	}
 	<-waiting
 	<-waiting
@@ -182,12 +185,12 @@ func TestCache_refreshThrottleAndJoin(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load(), "the second caller joined the first fetch")
 	assert.Equal(t, "b", c.Get().id)
 
-	require.NoError(t, c.Refresh(context.Background(), 0, slow), "fetched after mark 0")
-	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), slow), ErrThrottled)
+	require.NoError(t, c.Refresh(context.Background(), 0, time.Now(), slow), "fetched after mark 0")
+	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), slow), ErrThrottled)
 	assert.Equal(t, int32(1), calls.Load(), "throttled right after a success")
 	now = now.Add(RefreshInterval)
 	c.OnWait = nil
-	require.NoError(t, c.Refresh(context.Background(), c.Mark(), func(context.Context) (*key, error) {
+	require.NoError(t, c.Refresh(context.Background(), c.Mark(), time.Now(), func(context.Context) (*key, error) {
 		calls.Add(1)
 
 		return &key{"c"}, nil
@@ -213,7 +216,7 @@ func TestCache_hungProviderCallsAreCapped(t *testing.T) {
 	}
 
 	for i := range MaxHungFetches + 3 {
-		err := c.Refresh(context.Background(), c.Mark(), hung)
+		err := c.Refresh(context.Background(), c.Mark(), time.Now(), hung)
 		if i < MaxHungFetches {
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		} else {
@@ -225,7 +228,7 @@ func TestCache_hungProviderCallsAreCapped(t *testing.T) {
 
 	// A failure at the cap opens the normal failure backoff.
 	now = now.Add(-time.Millisecond)
-	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), hung), ErrThrottled)
+	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), hung), ErrThrottled)
 	assert.Equal(t, int32(MaxHungFetches), calls.Load())
 	now = now.Add(time.Millisecond)
 
@@ -233,7 +236,7 @@ func TestCache_hungProviderCallsAreCapped(t *testing.T) {
 	c.OnHungReturn = func() { returned <- struct{}{} }
 	release <- struct{}{}
 	<-returned
-	require.NoError(t, c.Refresh(context.Background(), c.Mark(), func(context.Context) (*key, error) {
+	require.NoError(t, c.Refresh(context.Background(), c.Mark(), time.Now(), func(context.Context) (*key, error) {
 		calls.Add(1)
 
 		return &key{"fresh"}, nil
@@ -257,23 +260,23 @@ func TestCache_load(t *testing.T) {
 		return &key{"a"}, nil
 	}
 
-	_, err := c.Load(context.Background(), failing)
+	_, err := c.Load(context.Background(), time.Now(), failing)
 	require.Error(t, err)
-	_, err = c.Load(context.Background(), ok)
+	_, err = c.Load(context.Background(), time.Now(), ok)
 	require.ErrorIs(t, err, ErrBackoff)
 	assert.Equal(t, int32(1), calls.Load())
 
 	now = now.Add(FailureBackoff)
-	v, err := c.Load(context.Background(), ok)
+	v, err := c.Load(context.Background(), time.Now(), ok)
 	require.NoError(t, err)
 	assert.Equal(t, "a", v.id)
-	v, err = c.Load(context.Background(), failing)
+	v, err = c.Load(context.Background(), time.Now(), failing)
 	require.NoError(t, err, "cached key returned without fetching")
 	assert.Equal(t, "a", v.id)
 	assert.Equal(t, int32(2), calls.Load())
 
 	// The load opened the refresh window.
-	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), ok), ErrThrottled)
+	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), ok), ErrThrottled)
 	assert.Equal(t, int32(2), calls.Load())
 }
 
@@ -298,11 +301,11 @@ func TestCache_refreshRelativeToMark(t *testing.T) {
 	c.OnWait = func() { waiting <- struct{}{} }
 	early := c.Mark()
 	first := make(chan error, 1)
-	go func() { first <- c.Refresh(context.Background(), early, slow) }()
+	go func() { first <- c.Refresh(context.Background(), early, time.Now(), slow) }()
 	<-waiting
 	late := c.Mark()
 	second := make(chan error, 1)
-	go func() { second <- c.Refresh(context.Background(), late, slow) }()
+	go func() { second <- c.Refresh(context.Background(), late, time.Now(), slow) }()
 	<-waiting
 	close(release)
 	require.NoError(t, <-first)
@@ -313,8 +316,8 @@ func TestCache_refreshRelativeToMark(t *testing.T) {
 	// Within the throttle, a caller that arrived before the fetch has a
 	// key recent enough without fetching.
 	c.OnWait = nil
-	require.NoError(t, c.Refresh(context.Background(), early, slow))
-	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), slow), ErrThrottled)
+	require.NoError(t, c.Refresh(context.Background(), early, time.Now(), slow))
+	require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), time.Now(), slow), ErrThrottled)
 	assert.Equal(t, int32(1), calls.Load())
 }
 
@@ -333,13 +336,13 @@ func TestCache_loadJoinsAndStopsOnOwnContext(t *testing.T) {
 	defer cancel()
 	first := make(chan error, 1)
 	go func() {
-		_, err := c.Load(ctx, slow)
+		_, err := c.Load(ctx, time.Now(), slow)
 		first <- err
 	}()
 	<-waiting
 	second := make(chan error, 1)
 	go func() {
-		_, err := c.Load(context.Background(), slow)
+		_, err := c.Load(context.Background(), time.Now(), slow)
 		second <- err
 	}()
 	<-waiting
@@ -397,7 +400,7 @@ func TestCache_fetchBounds(t *testing.T) {
 				if tt.warm {
 					require.NoError(t, c.Warm(ctx, deadlineOf(got)))
 				} else {
-					_, err := c.Load(ctx, deadlineOf(got))
+					_, err := c.Load(ctx, time.Now(), deadlineOf(got))
 					require.NoError(t, err)
 				}
 				assert.Equal(t, tt.want, (<-got).Sub(start))
@@ -443,7 +446,7 @@ func TestCache_requestJoiningWarmIsBounded(t *testing.T) {
 	go func() { warmed <- c.Warm(context.Background(), slow) }()
 	<-waiting
 
-	_, err := c.Load(context.Background(), slow)
+	_, err := c.Load(context.Background(), time.Now(), slow)
 	require.ErrorIs(t, err, context.DeadlineExceeded, "the request gave up at its own bound")
 	select {
 	case err := <-warmed:
@@ -454,4 +457,38 @@ func TestCache_requestJoiningWarmIsBounded(t *testing.T) {
 	close(release)
 	require.NoError(t, <-warmed)
 	assert.Equal(t, "a", c.Get().id)
+}
+
+// A load and a refresh of one request share the time since it arrived; the
+// fetch goes on without it.
+func TestCache_waitCountsFromArrival(t *testing.T) {
+	for name, wait := range map[string]func(c *Cache[key], arrived time.Time, f Fetcher[key]) error{
+		"Load": func(c *Cache[key], arrived time.Time, f Fetcher[key]) error {
+			_, err := c.Load(context.Background(), arrived, f)
+
+			return err
+		},
+		"Refresh": func(c *Cache[key], arrived time.Time, f Fetcher[key]) error {
+			return c.Refresh(context.Background(), 0, arrived, f)
+		},
+	} {
+		for _, age := range []time.Duration{0, 2 * time.Second, RequestWait, time.Minute} {
+			t.Run(name+" "+age.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var c Cache[key]
+					start := time.Now()
+					err := wait(&c, start.Add(-age), func(context.Context) (*key, error) {
+						time.Sleep(10 * time.Second)
+
+						return new(key), nil
+					})
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					assert.Equal(t, max(RequestWait-age, 1), time.Since(start))
+					time.Sleep(10 * time.Second)
+					synctest.Wait()
+					assert.NotNil(t, c.Get())
+				})
+			})
+		}
+	}
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
@@ -27,7 +29,7 @@ const DefaultMaxBodyBytes = 1 << 20
 // request, so a client that hangs up right after OnEvent does not
 // cancel the record; the bound keeps a stuck store from holding the
 // request indefinitely.
-const dedupAddTimeout = 2 * time.Second
+const dedupAddTimeout = dedupclaim.Timeout
 
 // defaultEventTimeout is [WebhookHandlerOptions.EventTimeout] when it
 // is not set.
@@ -58,14 +60,14 @@ type WebhookHandlerOptions struct {
 	// parse the current key, and again (throttled) whenever a signature
 	// fails to verify — the documented way to pick up a rotated key.
 	//
-	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 30 s after a
-	// successful call and 5 s after a failed one. A request waits for a
-	// call at most 3 s, or until its own context ends, and is then
-	// answered 503; the call goes on, for up to 45 s, and its key serves
-	// the next delivery. These calls do not wait for a slot of the
-	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
-	// their retries included; a direct call of the client does.
+	// Fetches are coalesced (one call for a burst of concurrent requests) and
+	// throttled: the next refresh may start 30 s after a successful call and
+	// 5 s after a failed one. A request waits for a call until 3 s after it
+	// arrived, or until its own context ends, and is then answered 503; the
+	// call goes on, for up to 45 s, and its key serves the next delivery.
+	// These calls do not wait for a slot of the client's rate limiter
+	// (monobank.WithRateLimiter) and do not take one, their retries included;
+	// a direct call of the client does.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -80,8 +82,8 @@ type WebhookHandlerOptions struct {
 	// cannot mix two of them. That orders nothing (the later state can still
 	// run first), and other processes do not see it, so the comparison is
 	// still yours, in the database if there are several processes. An event
-	// waits for another of its invoice on its own request and is answered
-	// 503 when that ends; other invoices do not wait.
+	// waits for another of its invoice until 3 s after it arrived, or until its
+	// request ends, and is then answered 503; other invoices do not wait.
 	//
 	// It gets only an event with an invoiceId, a status, an amount and a
 	// ccy; see OnUnparsed.
@@ -122,29 +124,30 @@ type WebhookHandlerOptions struct {
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
-	// EventTimeout bounds the handling of a delivery once the handler
-	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
-	// 0 or a negative value means 30 s.
+	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
 	//
-	// That context, which OnEvent receives, keeps the request's values
-	// but does not end when the request does, so a database write in
-	// OnEvent still finishes, and is recorded by the deduper, when Mono
-	// stops waiting for the answer or the connection drops. Make the
-	// lease of a [ClaimDeduper] longer than EventTimeout plus 2 s. The
-	// timeout only ends the context: an OnEvent that ignores ctx runs
-	// on.
+	// OnEvent's context keeps the request's values but does not end when the
+	// request does, so a database write in OnEvent still finishes, and is
+	// recorded by the deduper, when Mono stops waiting for the answer or the
+	// connection drops. [ClaimDeduper] says how long its lease has to be. The
+	// timeout only ends the context: an OnEvent that ignores ctx runs on.
+	//
+	// The time before OnEvent is not part of it: up to 3 s after the
+	// delivery arrived for the wait for the bank's key and for another
+	// delivery of its invoice (see OnEvent), then 2 s for the deduper's
+	// check (Has or Claim). When one of them takes longer, the answer is
+	// 503. The deduper's record gets 2 s after OnEvent.
 	//
 	// Mono does not say when it redelivers. With Dedup, DedupContext or
 	// the default deduper on several replicas, a redelivery to another
 	// replica can run OnEvent alongside the first for up to EventTimeout;
 	// only DedupClaim prevents that.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish; a server WriteTimeout or Mono hanging up
-	// only means the answer does not arrive. A delivery still waiting
-	// for a concurrent duplicate (see Dedup) waits on its own request and
-	// gets 503 when that ends.
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers],
+	// with a context that lasts 10 s longer than EventTimeout, to let
+	// deliveries finish; a server WriteTimeout or Mono hanging up only means
+	// the answer does not arrive.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler skips deliveries whose body was
@@ -160,9 +163,9 @@ type WebhookHandlerOptions struct {
 	//
 	// Concurrent deliveries of one invoice are serialized
 	// within this WebhookHandler (see OnEvent): the second waits for the
-	// first to finish, then checks Has, so OnEvent runs once for a repeat. If
-	// the second request's context ends while it waits, it is answered 503
-	// (and OnError is called), so Mono delivers it again later. This does not
+	// first to finish, then checks Has, so OnEvent runs once for a repeat.
+	// 3 s after the second arrived, or when its request's context ends, it is
+	// answered 503 (and OnError is called), so Mono delivers it again later. This does not
 	// extend across processes: with several replicas, two of them can still
 	// receive the same event at once and both run OnEvent. Make OnEvent
 	// idempotent, or use DedupClaim, if that matters.
@@ -179,8 +182,9 @@ type WebhookHandlerOptions struct {
 	// is 503 and not 500 because the failure is temporary: nothing is
 	// wrong with the event, only the store cannot answer now. When Add
 	// fails after OnEvent succeeded, the handler still responds 200
-	// and reports the error. Add runs on a context that the request
-	// ending does not cancel, bounded by 2 s.
+	// and reports the error. Has and Add each run on a context that the
+	// request ending does not cancel, bounded by 2 s: a Has that takes
+	// longer has failed.
 	//
 	// After a failed Add the handler remembers the key in memory (the
 	// last 1024 such keys), so later deliveries of it to this handler,
@@ -306,12 +310,12 @@ type WebhookHandlerOptions struct {
 // can be fetched. So right after Warm, a request with a wrong
 // signature gets 503, not 401.
 //
-// The key is loaded lazily: [NewWebhookHandler] does no network I/O,
-// and the first POST that needs the key fetches it (one fetch for
-// concurrent first requests, each waiting at most 3 s, retried no sooner than
+// The key is loaded lazily: [NewWebhookHandler] does no network I/O, and the
+// first POST that needs the key fetches it (one fetch for concurrent first
+// requests, each waiting until 3 s after it arrived, retried no sooner than
 // 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
-// recommended: it fails early when the key cannot be fetched, and it
-// keeps the key fetch out of the first delivery.
+// recommended: it fails early when the key cannot be fetched, and it keeps the
+// key fetch out of the first delivery.
 //
 // Mono redelivers the same body after any non-200 answer. Its docs say
 // "up to 3" on one page and "up to 3 retries" on another and give no
@@ -336,6 +340,8 @@ type WebhookHandler struct {
 	// OnEvent and the Dedup record run as a unit, and two states of an
 	// invoice do not run at once.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -419,7 +425,7 @@ func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookH
 	return h, nil
 }
 
-// eventContext returns the context for the deduper's check and OnEvent:
+// eventContext returns the context for OnEvent:
 // it keeps the request's values, but not its cancellation, so a dropped
 // connection does not stop an event halfway through.
 func (h *WebhookHandler) eventContext(r *http.Request) (context.Context, context.CancelFunc) {
@@ -463,6 +469,26 @@ func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
 	return h.keys.Get()
 }
 
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts 10 s longer than
+// EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *WebhookHandler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "acquiring")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
@@ -480,6 +506,8 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 	// Taken before anything else, so a key fetched from here on counts
 	// as fetched after this request arrived.
 	mark := h.keys.Mark()
+	// The start of the 3 s for every wait of this delivery.
+	arrived := time.Now()
 
 	if h.opts.Keys == nil {
 		// A WebhookHandler{} built without NewWebhookHandler has
@@ -520,7 +548,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
-	key, err := h.keys.Load(r.Context(), h.fetchKey)
+	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: load PubKey: %w", err))
 		http.Error(w, "key not ready", http.StatusServiceUnavailable)
@@ -528,7 +556,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
-	if verr := h.verify(r.Context(), mark, key, body, xSign); verr != nil {
+	if verr := h.verify(r.Context(), mark, arrived, key, body, xSign); verr != nil {
 		// verr already names the package.
 		h.reportError(fmt.Errorf("rejected delivery: %w", verr))
 		if errors.Is(verr, errNotRechecked) {
@@ -540,11 +568,12 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
-	h.handle(w, r, body)
+	defer h.running.Begin()()
+	h.handle(w, r, body, arrived)
 }
 
 // handle answers a verified delivery.
-func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []byte) {
+func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []byte, arrived time.Time) {
 	age := h.checkAge(body)
 	if errors.Is(age, ErrWebhookStale) {
 		// 200: an error answer would only bring the same state again, no
@@ -568,7 +597,7 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 		}
 		key := unparsedKey(body)
 		seen.Serve(w, func(w http.ResponseWriter) {
-			h.deliver(w, r, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
+			h.deliver(w, r, arrived, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
 		})
 
 		return
@@ -579,7 +608,7 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 		h.reportError(fmt.Errorf("age not checked: %w", age))
 	}
 	h.delivered(r, body).Values(*inv).Serve(w, func(w http.ResponseWriter) {
-		h.deliver(w, r, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
+		h.deliver(w, r, arrived, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
 			func(ctx context.Context) error { return h.opts.OnEvent(ctx, inv) })
 	})
 }
@@ -615,15 +644,16 @@ func (h *WebhookHandler) checkAge(body []byte) error {
 // without running it (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two deliveries from both running it.
 //
-// Waiting for the lock runs on the request's context, so a delivery Mono
-// gave up on stops waiting. From the deduper's check on it runs on
-// eventContext: once a delivery holds the key, a dropped connection
-// cannot leave it claimed but neither completed nor released.
-func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey, dkey, name string,
+// Waiting for the lock ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery Mono gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// key, a dropped connection cannot leave it claimed but neither completed nor
+// released.
+func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, lockKey, dkey, name string,
 	run func(ctx context.Context) error,
 ) {
 	dedup := h.dedup
-	unlock, err := h.inflight.Lock(r.Context(), lockKey)
+	unlock, err := h.inflight.LockWithin(r.Context(), lockKey, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same invoice: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
@@ -652,9 +682,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 
 		return
 	}
-	ctx, cancel := h.eventContext(r)
-	defer cancel()
-	token, acquired := h.claim(ctx, w, dedup, dkey)
+	token, acquired := h.claim(r.Context(), w, dedup, dkey)
 	if !acquired {
 		return
 	}
@@ -664,9 +692,12 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 	// after unlock, so it runs first and a waiter here sees it released.
 	defer func() {
 		if !completed {
-			h.releaseClaim(ctx, dedup, dkey, token)
+			h.releaseClaim(r.Context(), dedup, dkey, token)
 		}
 	}()
+	// Made here, so OnEvent has all of EventTimeout.
+	ctx, cancel := h.eventContext(r)
+	defer cancel()
 	if err = run(ctx); err != nil {
 		h.reportError(fmt.Errorf("%s: %w", name, err))
 		// 5xx → Mono retries; the key is released, not recorded, so the
@@ -697,7 +728,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 // the key and runs OnEvent; otherwise it has answered the request.
 func (h *WebhookHandler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenDeduper, key string,
 ) (token string, acquired bool) {
-	st, token, err := dedup.Claim(ctx, key)
+	st, token, err := dedupclaim.Claim(ctx, dedup, key)
 	if err != nil {
 		// Fail closed: a retry from Mono later is better than a second run of a
 		// payment event. 503, because a store that cannot answer now is a
@@ -739,10 +770,12 @@ func (h *WebhookHandler) releaseClaim(ctx context.Context, dedup TokenDeduper, k
 // working. A key fetched after mark (by this request's lazy load or by
 // another request) is not fetched again. A bad signature that could not
 // be checked against such a key wraps errNotRechecked.
-func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.PublicKey, body []byte, xSign string) error {
+func (h *WebhookHandler) verify(ctx context.Context, mark uint64, arrived time.Time, key *ecdsa.PublicKey,
+	body []byte, xSign string,
+) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
-		rerr := h.keys.Refresh(ctx, mark, h.fetchKey)
+		rerr := h.keys.Refresh(ctx, mark, arrived, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh PubKey after bad signature: %w", rerr))
 		}
