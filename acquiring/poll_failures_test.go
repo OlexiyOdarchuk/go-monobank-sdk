@@ -190,6 +190,7 @@ func TestPollInvoice_localFailureEndsIt(t *testing.T) {
 
 // A certificate that does not verify now will not verify after a pause.
 func TestPollInvoice_badCertificateEndsIt(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()

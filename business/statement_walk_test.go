@@ -24,6 +24,9 @@ import (
 // border must come either way, for every page size, order within a second
 // and with or without ids.
 func TestStatementAll_bounds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compares a table, one call after another")
+	}
 	layouts := map[string][]fakeRow{
 		"spread": spread("op", t0-2, 14),
 		"pairs": slices.Concat(rowsAt("p", t0-1, 4), rowsAt("q", t0, 2), rowsAt("r", t0+1, 3),

@@ -243,6 +243,7 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 		"MonoPayKeyDelete": {"key-y", func(ctx context.Context, c *acquiring.Client) error { return c.MonoPayKeyDelete(ctx, "key-y") }},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			for _, body := range []string{
 				``, " \n", `{}`, `null`, `[]`, `"ok"`, `true`, `12`, ` {"status":"ok"} `, `{"errCode":null}`, `{"errCode":""}`, `{"errCode":" "}`,
 				`{"errCode":{}}`,

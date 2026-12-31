@@ -2,6 +2,7 @@ package acquiring_test
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -433,8 +434,13 @@ func TestReconcileStatement_orderOfRows(t *testing.T) {
 	for _, a := range pool {
 		for _, b := range pool {
 			for _, c := range pool {
-				require.Equal(t, reconcileOne(lp, a, b, c).Mismatches, reconcileOne(lp, c, b, a).Mismatches, "%v %v %v", a, b, c)
-				require.Equal(t, reconcileOne(lp, a, b, c).Mismatches, reconcileOne(lp, b, a, c).Mismatches, "%v %v %v", a, b, c)
+				// No testify here: these are some thirty thousand cases.
+				want := reconcileOne(lp, a, b, c).Mismatches
+				for _, rows := range [][]acquiring.StatementInvoice{{c, b, a}, {b, a, c}} {
+					if got := reconcileOne(lp, rows...).Mismatches; !slices.Equal(want, got) {
+						t.Fatalf("%v %v %v: %v, in another order %v", a, b, c, want, got)
+					}
+				}
 			}
 		}
 	}
