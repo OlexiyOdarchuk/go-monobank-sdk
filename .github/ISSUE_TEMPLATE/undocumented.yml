@@ -53,6 +53,11 @@ body:
       label: Shape
       description: The body with every value replaced by its JSON type. Keys the SDK does not read are shown as "?".
       render: json
+  - type: input
+    id: field
+    attributes:
+      label: Name of the new field
+      description: Only for the kind new-field. The report does not have it. Leave it empty if the name itself is personal data, such as an IBAN or a person's name.
   - type: textarea
     id: context
     attributes:

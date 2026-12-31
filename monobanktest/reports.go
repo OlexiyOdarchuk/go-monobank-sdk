@@ -26,8 +26,8 @@ const maxReports = 1024
 // its test. Reports of other tests that run at the same time come into the
 // channel too.
 //
-// The webhook handlers make reports, and the clients of bank, personal,
-// corporate, business and openbanking.
+// The webhook handlers and the clients make reports. A key in a fake body that
+// the SDK's model does not have gives one of the kind [undocumented.NewField].
 func CaptureReports(t testing.TB) <-chan undocumented.Report {
 	t.Helper()
 	reports := make(chan undocumented.Report, maxReports)
