@@ -63,6 +63,19 @@ func redactID(id string) string {
 	return "***"
 }
 
+// maskConsentID keeps the last four characters of a consent id, and nothing of
+// one with eight characters or fewer, as monobank-rs does. An empty id stays
+// empty, so a missing one is still visible.
+func maskConsentID(id string) string {
+	const shown, hiddenAtLeast = 4, 5
+	r := []rune(id)
+	if len(r) < shown+hiddenAtLeast {
+		return redact.Secret(id)
+	}
+
+	return redact.Mask + string(r[len(r)-shown:])
+}
+
 // LogValue implements [slog.LogValuer]. The identifiers name the
 // customer, and IPAddress is their device address, so only their
 // presence and type survive.
@@ -385,10 +398,10 @@ func (p Payment) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogVa
 // LogValue implements [slog.LogValuer]. PSUIPAddress is the
 // customer's own IP — personal data in its own right — and it sits
 // here as a plain field rather than inside [PSU], so it needs its own
-// redaction.
+// redaction. Of the consent id only the end is shown.
 func (o AccountOptions) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("consentId", o.ConsentID),
+		slog.String("consentId", maskConsentID(o.ConsentID)),
 		slog.Bool("psuIPAddressSet", o.PSUIPAddress != ""),
 	)
 }

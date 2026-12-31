@@ -25,7 +25,8 @@ import (
 // reason; the same page three times in a row means that the bank does not
 // follow the offset, and ends the iterator with an error wrapping
 // [monobank.ErrEmptyResponse], whatever hasMore says. The same error ends it
-// after ten pages in a row without a new contact while more are promised, and
+// after ten pages in a row without a new contact while more are promised (one
+// without an id is always yielded, and is new unless an equal one was), and
 // after an empty page with hasMore true.
 //
 // Do not delete contacts inside the loop: the ones after them move up, and the
@@ -71,7 +72,8 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 	pageSize = min(pageSize, maxContactsLimit)
 
 	return func(yield func(Contact, error) bool) {
-		given := make(map[string]struct{}) // the ids yielded
+		given := make(map[string]struct{})      // the ids yielded
+		withoutID := make(map[Contact]struct{}) // the contacts without an id yielded
 		var previous Contacts
 		repeats := 0 // pages in a row that equal the one before them
 		stale := 0   // pages in a row without a new contact
@@ -106,13 +108,20 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 			}
 			stale++
 			for _, contact := range page.Contacts {
-				if !blank(contact.ID) {
+				if blank(contact.ID) {
+					// Two may be alike, so each is given, but one that equals
+					// an earlier one does not show that the walk moves on.
+					if _, dup := withoutID[contact]; !dup {
+						withoutID[contact] = struct{}{}
+						stale = 0
+					}
+				} else {
 					if _, dup := given[contact.ID]; dup {
 						continue
 					}
 					given[contact.ID] = struct{}{}
+					stale = 0
 				}
-				stale = 0
 				if !yield(contact, nil) {
 					return
 				}

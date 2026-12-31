@@ -24,7 +24,7 @@ func TestMaskedView(t *testing.T) {
 		{V: openbanking.CreateConsentResponse{
 			ConsentID: "consent-1", ConsentStatus: openbanking.ConsentReceived,
 			Links: openbanking.ConsentLinks{StartAuthorisation: link("start")},
-		}, Want: "{consentId:consent-1 consentStatus:received startAuthorisationSet:true locationSet:false}"},
+		}, Want: "{consentId:***nt-1 consentStatus:received startAuthorisationSet:true locationSet:false}"},
 		{V: openbanking.CreatePaymentResponse{
 			TransactionStatus: openbanking.StatusReceived, PaymentID: "payment-1",
 			Links: openbanking.PaymentLinks{StartAuthorisation: link("start")},

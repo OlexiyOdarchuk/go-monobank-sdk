@@ -172,7 +172,9 @@ func (c *Client) posTransactionCancel(
 	}
 	req.Header.Set("Accept-Language", lang)
 	if !readBody {
-		return nil, c.sendWrite(req, in.RRN)
+		// The spec has no RRN in the answer, so there is none to compare: it could
+		// be the refund's own.
+		return nil, c.sendWrite(req, askedFor{id: in.RRN})
 	}
 	a, err := c.send(req)
 	if err != nil {
@@ -242,7 +244,7 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, func(o object) (*POSTransactionCancelStatusResponse, error) {
+	return fetch(c, req, askedFor{field: "cancelRef", id: cancelRef}, func(o object) (*POSTransactionCancelStatusResponse, error) {
 		o.asText("cancelRef", "originalTranId", "rrn")
 		out, bad := decode[POSTransactionCancelStatusResponse](o)
 		// The spec requires no field, but without any of these the answer is

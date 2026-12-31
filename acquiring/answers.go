@@ -21,11 +21,13 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // This file reads the 200 answers of the bank. The rule, shared with
-// monobank-rs: an answer to a write needs its id and status, a money row
+// monobank-rs: an answer about another object than the one asked for is an
+// error, wherever it has the id, see [askedFor]. An answer to a write needs its id and status, a money row
 // needs its id, status, amount and currency, where the spec lists them;
 // any other field may be absent or unreadable and is then left empty.
 //
@@ -142,6 +144,66 @@ func withNote(err error, note string) error {
 	}
 }
 
+// errAnotherObject marks the error of an answer about something else than what
+// was asked for. Its fields are as documented, so [report] passes over it.
+var errAnotherObject = errors.New("acquiring: the answer is about another object")
+
+// askedFor is the ID that a call names in its request, to compare with the same
+// ID in the answer. The zero value is for a call that names none.
+type askedFor struct {
+	// field is its name in the answer, "" if there is none to compare.
+	field, id string
+	// rows is the list and part the object of the answer that may have the ID too.
+	rows, part string
+	// secret: the ID may not stand in the text of an error, as it charges a card
+	// or names a customer.
+	secret bool
+	// own: the application made the ID and not the bank. It may be a UUID, which
+	// iOS writes in upper case, so it is compared by [sameid.Equal].
+	own bool
+}
+
+// name is the ID in a form for [mayBeDone].
+func (a askedFor) name() string {
+	if a.secret {
+		return ""
+	}
+
+	return a.id
+}
+
+// check returns an error if o has the ID of something else. An ID of the bank is
+// compared exactly, letter case included. One that did not come is no error here: [object.need] is for those
+// that the spec promises.
+func (a askedFor) check(o object) error {
+	if a.id == "" || a.field == "" {
+		return nil
+	}
+	places := []object{o}
+	var rows []object
+	if raw := o.field(a.rows); a.rows != "" && raw != nil && json.Unmarshal(raw, &rows) == nil {
+		places = append(places, rows...)
+	}
+	var part object
+	if raw := o.field(a.part); a.part != "" && raw != nil && json.Unmarshal(raw, &part) == nil {
+		places = append(places, part)
+	}
+	for _, place := range places {
+		came := place.text(a.field)
+		if blankID(came) || came == a.id || a.own && sameid.Equal(came, a.id) {
+			continue
+		}
+		text := "acquiring: the answer is about another " + a.field + " than the one asked for"
+		if !a.secret {
+			text = "acquiring: the answer has " + a.field + " " + banktext.Line(came) + ", but " + banktext.Line(a.id) + " was asked for"
+		}
+
+		return &answerError{text: text, causes: []error{monobank.ErrEmptyResponse, errAnotherObject}}
+	}
+
+	return nil
+}
+
 // object is a JSON object of an answer with its fields not decoded yet.
 type object map[string]json.RawMessage
 
@@ -199,8 +261,12 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 // of the type that has the names of the body, or err. An answer that broke off
 // is passed over. So is one that the call cannot use and that has an errCode,
 // which err names: it explains why. Such an answer gets here only where the
-// code is data beside the state, see [errcode.Data].
+// code is data beside the state, see [errcode.Data]. One about another object is
+// passed over too.
 func report[T any](a answer, out *T, err error) {
+	if errors.Is(err, errAnotherObject) {
+		return
+	}
 	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ReadFailure(a.body) != (lenient.Failure{})) {
 		return
 	}
@@ -212,25 +278,25 @@ func report[T any](a answer, out *T, err error) {
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
-// same. id is the id of the operation, "" if the request has none. The write is
-// done if the body is empty or one JSON value without an errCode, an errorCode or
-// an errorDescription. Anything else may not be from the bank at all, such as a
-// page of a proxy, or may have had one of these in the part that was cut off:
-// see [jsonfield.Whole].
-func (c *Client) sendWrite(req *http.Request, id string) error {
+// same. The write is done if the body is empty or one JSON value without an
+// errCode, an errorCode or an errorDescription. Anything else may not be from
+// the bank at all, such as a page of a proxy, or may have had one of these in
+// the part that was cut off: see [jsonfield.Whole]. An answer about something
+// else than asked is an error too.
+func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 	a, err := c.send(req, http.StatusNoContent)
 	if err != nil {
-		return noteRefusal(err, operation(id))
+		return noteRefusal(err, operation(asked.name()))
 	}
 	if jsonfield.Whole(a.body) {
-		return nil
+		return mayBeDone(asked.name(), asked.check(firstFields(a.body)))
 	}
 	why := a.cut
 	if why == nil {
 		var value json.RawMessage
 		err := jsonfield.Unmarshal(a.body, &value)
 		if err == nil || len(bytes.TrimSpace(a.body)) == 0 {
-			return nil
+			return nil // nothing, or a value that has no id
 		}
 		why = undecodable(err)
 	}
@@ -239,18 +305,21 @@ func (c *Client) sendWrite(req *http.Request, id string) error {
 		why = both(incomplete("the answer has "+said), why)
 	}
 
-	return mayBeDone(id, why)
+	return mayBeDone(asked.name(), why)
 }
 
-// fetch sends a read. make makes the T, which has the names of the body, of
+// fetch sends a read about asked. make makes the T, which has the names of the body, of
 // the object the bank answered with.
-func fetch[T any](c *Client, req *http.Request, make func(object) (*T, error)) (*T, error) {
+func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object) (*T, error)) (*T, error) {
 	a, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
 	var out *T
 	o, err := parseAnswer(a.body, a.cut)
+	if err == nil {
+		err = asked.check(o)
+	}
 	if err == nil {
 		out, err = make(o)
 	}
@@ -550,10 +619,11 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 }
 
 // readWrite sends a write once and reads its answer into out, of which it
-// needs the fields named. id is the id of the operation if the request had one. If
+// needs the fields named. If
 // the answer cannot be used, the error says that the operation may have
 // been done, and what could be read comes with it.
-func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...string) (*T, error) {
+func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, needs ...string) (*T, error) {
+	id := asked.name()
 	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
@@ -575,6 +645,9 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 	got, bad := decode[T](o)
 	*out = got
 	if err == nil {
+		err = asked.check(o)
+	}
+	if err == nil {
 		err = o.need(bad, needs...)
 	}
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
@@ -585,10 +658,10 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 	return out, mayBeDone(id, err)
 }
 
-// readObject sends a read and reads its answer into out, of which it needs
+// readObject sends a read about asked and reads its answer into out, of which it needs
 // the fields named.
-func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*T, error) {
-	return fetch(c, req, func(o object) (*T, error) {
+func readObject[T any](c *Client, req *http.Request, out *T, asked askedFor, needs ...string) (*T, error) {
+	return fetch(c, req, asked, func(o object) (*T, error) {
 		o.currencyAsNumber()
 		got, bad := decode[T](o)
 		if err := o.need(bad, needs...); err != nil {
@@ -600,13 +673,13 @@ func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*
 	})
 }
 
-// list returns the elements of the list name. A list that the spec does
-// not require may be absent; null is an empty one, as the spec says of the
-// T2P terminals.
+// list returns the elements of the list name. Only one that is not required may
+// be absent: without it an answer does not say that there is nothing. null is
+// an empty list, as the spec says of the T2P terminals.
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
-		if required && !o.has(name) {
+		if required && !o.has(name) && !o.countsNone() {
 			return nil, o.lacks(name)
 		}
 
@@ -620,12 +693,12 @@ func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	return rows, nil
 }
 
-// readList sends a read and reads the list name of its answer. One row of a
+// readList sends a read about asked and reads the list name of its answer. One row of a
 // wrong type fails the call; [readRows] is for the lists of money. model is
 // the body around the rows.
-func readList[T, Row any](c *Client, req *http.Request, name string, required bool, model func([]Row) *T) ([]Row, error) {
+func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name string, required bool, model func([]Row) *T) ([]Row, error) {
 	var out []Row
-	_, err := fetch(c, req, func(o object) (*T, error) {
+	_, err := fetch(c, req, asked, func(o object) (*T, error) {
 		if _, err := o.list(name, required); err != nil {
 			return nil, err
 		}
@@ -825,6 +898,15 @@ func (n pageNumber) total() int {
 	}
 
 	return max(*n.Total, 0)
+}
+
+// countsNone reports whether the answer says itself that its list is empty.
+func (o object) countsNone() bool {
+	var n struct {
+		Items *int `json:"totalItems"`
+	}
+
+	return json.Unmarshal(o.field("pagination"), &n) == nil && n.Items != nil && *n.Items == 0
 }
 
 func (o object) pageNumber() pageNumber {

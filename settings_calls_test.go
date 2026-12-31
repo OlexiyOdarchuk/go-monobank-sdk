@@ -68,10 +68,10 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 			return fails(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m"}))
 		}),
 		"acquiring.SubscriptionEdit": on(func(ctx context.Context, c *acquiring.Client) error {
-			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a", Action: acquiring.SubscriptionCancel})
+			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a1", Action: acquiring.SubscriptionCancel})
 		}),
 		"acquiring.SyncPayment": on(func(ctx context.Context, c *acquiring.Client) error {
-			return fails(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a"}}))
+			return fails(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0642"}}))
 		}),
 		"business.CreateSalaryRegistry": on(func(ctx context.Context, c *business.Client) error {
 			return fails(c.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients}))
@@ -84,6 +84,23 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 				SenderIBAN: iban, Receiver: business.PaymentReceiver{IBAN: iban, EDRPOU: "12345678", Name: "ТОВ"},
 				Destination: "оплата за послуги", Amount: 100, Currency: "980",
 			}))
+		}),
+		"business.Account": on(func(ctx context.Context, c *business.Client) error { return fails(c.Account(ctx, iban)) }),
+		"business.AccountBalances": on(func(ctx context.Context, c *business.Client) error {
+			return fails(c.AccountBalances(ctx, iban, "2026-01-01", "2026-01-31"))
+		}),
+		"business.Statement": on(func(ctx context.Context, c *business.Client) error {
+			return fails(c.Statement(ctx, iban, time.Unix(1, 0), time.Unix(2, 0), "", 0))
+		}),
+		"business.StatementAll": on(func(ctx context.Context, c *business.Client) error {
+			for _, err := range c.StatementAll(ctx, iban, time.Unix(1, 0), time.Unix(2, 0), 0) {
+				return err
+			}
+
+			return nil
+		}),
+		"business.CreateContact": on(func(ctx context.Context, c *business.Client) error {
+			return c.CreateContact(ctx, &business.CreateContactRequest{INN: "3262002039", IBAN: iban})
 		}),
 		"business.SaveWebhook": on(func(ctx context.Context, c *business.Client) error {
 			return c.SaveWebhook(ctx, &business.WebhookRequest{

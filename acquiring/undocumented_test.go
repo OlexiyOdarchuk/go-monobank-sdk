@@ -263,12 +263,12 @@ func TestUndocumented_ErrCodeAsData(t *testing.T) {
 	for name, call := range map[string]func(context.Context, *Client) error{
 		"InvoiceStatus": invoiceStatus,
 		"PaymentDirect": func(ctx context.Context, c *Client) error {
-			_, err := c.PaymentDirect(ctx, &PaymentDirectRequest{Amount: 1})
+			_, err := c.PaymentDirect(ctx, &PaymentDirectRequest{Amount: 1, CardData: CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"}})
 
 			return err
 		},
 		"SyncPayment": func(ctx context.Context, c *Client) error {
-			_, err := c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{}})
+			_, err := c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{Exp: "0642"}})
 
 			return err
 		},
@@ -306,4 +306,25 @@ func TestUndocumented_ErrCodeAsData(t *testing.T) {
 			}
 		}
 	}
+}
+
+// An answer about another object, but with every field as in the docs, shows no
+// undocumented behaviour.
+func TestUndocumented_absentListBesideACountOfZeroIsNotReported(t *testing.T) {
+	warns, reports, err := seen(t, `{"pagination":{"totalItems":0,"itemsPerPage":20,"currentPage":1,"totalPages":0}}`,
+		func(ctx context.Context, c *Client) error {
+			_, err := c.SubscriptionList(ctx, SubscriptionListOptions{DateFrom: time.Unix(1767225600, 0)})
+
+			return err
+		})
+	require.NoError(t, err)
+	assert.Empty(t, warns)
+	assert.Empty(t, reports)
+}
+
+func TestUndocumented_anotherIDIsNotReported(t *testing.T) {
+	warns, reports, err := seen(t, `{"invoiceId":"b","status":"success","amount":1,"ccy":980}`, invoiceStatus)
+	require.ErrorContains(t, err, "invoiceId")
+	assert.Empty(t, warns)
+	assert.Empty(t, reports)
 }

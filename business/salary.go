@@ -66,9 +66,11 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // version.
 //
 // After that the fields the spec requires are checked, also with
-// [ErrInvalidRequest]: RegistryName, SenderIBAN and SalaryRegistryType are
-// not blank; From and To are dates, YYYY-MM-DD, To not before From; there is
-// at least one recipient; and each has an IBAN and a FullName. The spec has no
+// [ErrInvalidRequest]: RegistryName and SalaryRegistryType are not blank;
+// SenderIBAN has the form of an IBAN; From and To are dates, YYYY-MM-DD, To not
+// before From; there is at least one recipient; and each has an IBAN and a
+// FullName. An INN is 10 digits, and no text has a control character, see
+// [ErrInvalidRequest]. The spec has no
 // rule here for a recipient with both an INN and a document, or with neither,
 // so both go to the bank; a blank INN, DocumentType or DocumentNumber, or
 // a document without its type or number and without an INN, is refused.
@@ -109,7 +111,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err := checkNotBlank("registryName", in.RegistryName); err != nil {
 		return nil, err
 	}
-	if err := checkRegistry(in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
+	if err := checkRegistry(in.RegistryName, in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
 		return nil, err
 	}
 	if len(in.Recipients) == 0 {
@@ -223,6 +225,10 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // empty key is [ErrIdempotencyKeyRequired]. The error names the field,
 // never the key.
 //
+// Use one key per batch. To another batch of the registry sent with the key of
+// an earlier one the bank answers with the result of that one, so its
+// recipients are not added and no error says so.
+//
 // After the key, a batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
@@ -230,11 +236,12 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // RegistryReference that is empty or only whitespace is
 // [ErrEmptyRegistryReference]: the spec requires one. Any other is sent
 // as given, with the whitespace around it. Then the other required fields
-// are checked, with [ErrInvalidRequest]: SenderIBAN and SalaryRegistryType
-// are not blank; From and To are dates, YYYY-MM-DD, To not before From; and
+// are checked, with [ErrInvalidRequest]: SenderIBAN has the form of an IBAN;
+// SalaryRegistryType is not blank; From and To are dates, YYYY-MM-DD, To not before From; and
 // each recipient has an IBAN and either an INN or a document (DocumentType
 // and DocumentNumber), not both: the spec says that a row with both is stored
-// with an error and is not paid. One recipient that does not pass stops
+// with an error and is not paid. An INN is 10 digits, and no text has a control
+// character. One recipient that does not pass stops
 // the whole batch: nothing is sent, and the error names the first such row.
 // RegistryName and FullName are optional
 // here. All of them are checked before any request is made. The amount error names the recipient by its
@@ -278,7 +285,10 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if strings.TrimSpace(in.RegistryReference) == "" {
 		return nil, ErrEmptyRegistryReference
 	}
-	if err := checkRegistry(in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
+	if err := checkNoControl("registryReference", in.RegistryReference); err != nil {
+		return nil, err
+	}
+	if err := checkRegistry(in.RegistryName, in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
 		return nil, err
 	}
 	if err := checkRecipients(in.Recipients, true); err != nil {
@@ -319,7 +329,10 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 // FinalizeSalaryRegistry closes a registry uploaded with
 // [Client.SubmitSalaryRegistryBatch]. It moves straight to
 // [RegistryAdded] when every batch is processed and otherwise stays in
-// [RegistryAPILoading] until they are.
+// [RegistryAPILoading] until they are. So when an answer is lost,
+// [Client.SalaryRegistryStatus] does not always tell whether the call arrived:
+// [RegistryAPILoading] is also the state after a finalize that worked, until
+// every batch is processed.
 //
 // A registryReference that is empty or only whitespace is
 // [ErrEmptyRegistryReference], with no request made. Any other is sent

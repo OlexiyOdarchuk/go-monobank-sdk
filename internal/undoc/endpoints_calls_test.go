@@ -117,9 +117,9 @@ type requestLog struct {
 	functions map[string]bool
 }
 
-// parameter is a value the calls give as a path parameter: the id, a time
-// in Unix seconds or the payment product.
-var parameter = regexp.MustCompile(`^(` + callID + `|\d{9,}|` + string(openbanking.InstantCreditTransfers) + `)$`)
+// parameter is a value the calls give as a path parameter: the id, an IBAN, a
+// time in Unix seconds or the payment product.
+var parameter = regexp.MustCompile(`^(` + callID + `|` + iban + `|\d{9,}|` + string(openbanking.InstantCreditTransfers) + `)$`)
 
 func sameShape(where string, r request) error {
 	_, template, _ := strings.Cut(where, " ")
@@ -410,8 +410,8 @@ func calls(csr string) map[string]func(context.Context, any) error {
 				errOf(c.Transactions(ctx, callID, callID, from, time.Time{})))
 		}),
 		"business.Client.Statement": on(func(ctx ctx, c *business.Client) error {
-			return firstError(errOf(c.Statement(ctx, callID, from, time.Now(), "", 0)),
-				errOf(c.Statement(ctx, callID, from, time.Time{}, "", 0)))
+			return firstError(errOf(c.Statement(ctx, iban, from, time.Now(), "", 0)),
+				errOf(c.Statement(ctx, iban, from, time.Time{}, "", 0)))
 		}),
 		"corporate.Client.Auth":       on(func(ctx ctx, c *corporate.Client) error { return errOf(c.Auth(ctx, hook)) }),
 		"corporate.Client.SetWebHook": on(func(ctx ctx, c *corporate.Client) error { return c.SetWebHook(ctx, hook) }),
@@ -432,7 +432,18 @@ func calls(csr string) map[string]func(context.Context, any) error {
 			return errOf(c.UpdateCompany(ctx, &corporate.UpdateCompanyRequest{Logo: png}))
 		}),
 		"business.Client.AccountBalances": on(func(ctx ctx, c *business.Client) error {
-			return errOf(c.AccountBalances(ctx, callID, day, day))
+			return errOf(c.AccountBalances(ctx, iban, day, day))
+		}),
+		"business.Client.Account": on(func(ctx ctx, c *business.Client) error { return errOf(c.Account(ctx, iban)) }),
+		"business.Client.StatementAll": on(func(ctx ctx, c *business.Client) error {
+			for _, err := range c.StatementAll(ctx, iban, from, time.Now(), 0) {
+				return err
+			}
+
+			return nil
+		}),
+		"business.Client.CreateContact": on(func(ctx ctx, c *business.Client) error {
+			return c.CreateContact(ctx, &business.CreateContactRequest{INN: "3096889974", IBAN: iban})
 		}),
 		"business.Client.CreateSalaryRegistry": on(func(ctx ctx, c *business.Client) error {
 			return errOf(c.CreateSalaryRegistry(ctx, callID, &business.CreateSalaryRegistryRequest{
@@ -496,7 +507,7 @@ func calls(csr string) map[string]func(context.Context, any) error {
 		}),
 		"acquiring.Client.SyncPayment": on(func(ctx ctx, c *acquiring.Client) error {
 			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-				Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+				Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0130"},
 			}))
 		}),
 		"acquiring.Client.WalletPayment": on(func(ctx ctx, c *acquiring.Client) error {

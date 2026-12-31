@@ -274,9 +274,9 @@ be enough: an error that only matches `ErrEmptyResponse` may come from the appli
 A write that finds the id of what it made beside such a field returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
 in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
-`business.CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when a field beside the id
-does not decode, or when the answer broke off after the id (`ReadPart`, which the root client calls);
-their timestamps, and that of the status, are read leniently and never an error.
+`business.PreparePayment`, `CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when the
+answer broke off after the id (`ReadPart`, which the root client calls), and the last two when a field
+beside the id does not decode; the timestamps of a registry, and that of the status, are read leniently and never an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -467,7 +467,10 @@ older was hidden.
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
 three times in a row is `monobank.ErrEmptyResponse`, and so are ten pages in a row without a new
-contact while more are promised, as in `acquiring`, and an empty page with `hasMore` true.
+contact while more are promised, as in `acquiring`, and an empty page with `hasMore` true. A contact
+without an id is always given, but counts as new only if an equal one was not given before: two such
+pages that take turns would otherwise never end the walk. An answer without `contacts`, or a
+recipient search without `recipients`, is the same error and not an empty list.
 
 `acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
 `totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`
@@ -570,7 +573,10 @@ one.
   the structs that embed it. A write needs its id and status (or the page's URL), a row of
   money its id, status, amount and currency, as far as the spec requires them there; any
   other field may be absent or unreadable and stays empty. A missing field matches
-  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  `monobank.ErrEmptyResponse`. So does an answer about another object than the one asked for,
+  wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs; ids of
+  the bank exactly, `externalPaymentId`, which the application makes, by `internal/sameid`), and one without its list, except for the list of
+  terminals, which the spec lets be absent, and one beside a `totalItems` of 0. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
   is an `APIError` from the root client, but for the `errCode` of the four answers that have it as
@@ -628,7 +634,7 @@ one.
   over 200 characters (`ErrInvalidCompanyName`). `X-Callback` and the monoKEP `callbackUrl`
   are checked like a webhook address and must be ASCII. `AllowInsecureCallback`, for tests and
   debugging, lets http through for both; monobank-rs has no such switch. `business.PreparePayment`
-  blank IBANs, receiver code and name, payer id, destination and reference, a currency other
+  blank receiver code and name, payer id, destination and reference, a currency other
   than `980` and an idempotency key with whitespace at its ends or control characters (the
   spec leaves the rest of the key to the client). The salary registry calls of `business`
   refuse a missing required field. `SubmitSalaryRegistryBatch` and the recipient search refuse
@@ -636,7 +642,16 @@ one.
   stores a row with both with an error and does not pay it, and the search answers 400, as it
   does without a registry. The spec has no such rule for `CreateSalaryRegistry` and
   `CreateContact`, so there only a blank value or half a document is refused. One bad row
-  stops the whole registry or batch before it is sent.
+  stops the whole registry or batch before it is sent. Every IBAN of a `business` request, those in a
+  path too, has the form of one (29 characters for `UA`; the check digits are the bank's to verify),
+  and an `inn` is 10 digits, as the spec says for the recipient search. The spec gives the receiver's
+  code and name no form, so only the two swapped are refused: a name of nothing but 8 to 10 digits, or
+  a code without a digit that is not all Latin letters, as a passport number may be. Control
+  characters are refused in names, codes and references; the purpose of a payment and the attributes
+  of a payslip may have line breaks and tabs. `additionalInfo` follows its pattern `.{6,130}`, which
+  takes a tab. Values that only look something up, delete payslips or finalize a registry are not
+  checked for control characters: they may name what was made before the check (#678, as in
+  monobank-rs but for `additionalInfo`, the attributes and the lookups).
   `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
@@ -690,7 +705,8 @@ one.
   payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
-  `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
+  `WalletPayment` and `SyncPayment`, their required fields, the form of a card's number (12 to 19
+  digits), expiry (`mmyy`), CVV (3 or 4 digits) and ECI (1 to 3 digits, may be empty), the form of a subscription's
   interval, its only action, the page of a list, a blank monopay key or email, the two
   languages of a POS refund. An initiation kind the SDK does not know goes out.
   `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
@@ -975,8 +991,9 @@ map, are compared exactly. The reason has the names of the model, and "?" for an
 as it came and the event with the last value, so what it selects does not depend on this.
 
 A verified body of `business` is read by a table of fields over `internal/eventjson`, not
-`encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
-`OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
+`encoding/json`: a missing `reverse` must not read as `false`. A blank id, `currencyCode` or status
+cannot be read either, and the first of them in this order is the reason; an unknown currency code is
+given as it came. What cannot be read goes to `OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
 the application may keep it.
 
 Unlike in the other handlers deduplication cannot be switched off (there is no `NoDedup`).

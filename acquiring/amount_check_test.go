@@ -42,7 +42,7 @@ var amountCalls = map[string]func(*acquiring.Client, int64) error{
 	},
 	"SyncPayment": func(c *acquiring.Client, a int64) error {
 		_, err := c.SyncPayment(context.Background(), &acquiring.SyncPaymentRequest{
-			Amount: a, Currency: 980, CardData: &acquiring.SyncCardData{},
+			Amount: a, Currency: 980, CardData: docsSyncCard(),
 		})
 		return err
 	},

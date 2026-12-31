@@ -210,8 +210,11 @@ func TestPreparePayment_blankRequiredFields(t *testing.T) {
 				set(&in, blank)
 				assertRefused(t, in, name)
 			}
+			if strings.HasSuffix(name, "ban") {
+				return // see TestRequestValues_iban
+			}
 			in := limitsRequest()
-			set(&in, " a b ")
+			set(&in, " a 1 ")
 			assertSentUnchanged(t, in)
 		})
 	}

@@ -71,7 +71,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("create consent: %s", sanitizeLogValue(err.Error()))
 	}
-	fmt.Println("consent:", sanitizeLogValue(consentID))
 
 	if err := authorise(ctx, cli, consentID); err != nil {
 		log.Fatalf("authorise consent: %s", sanitizeLogValue(err.Error()))
@@ -110,6 +109,8 @@ func createConsent(ctx context.Context, cli *openbanking.Client, iban string) (s
 	if err != nil {
 		return "", err
 	}
+	// Printed as a whole, the answer shows only the end of the consent id.
+	fmt.Println("consent created:", sanitizeLogValue(fmt.Sprint(out)))
 	return out.ConsentID, nil
 }
 

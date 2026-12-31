@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // ErrCode is the machine-readable error identifier the acquiring API
@@ -43,7 +45,9 @@ const (
 	// asking for extended details of a successful payment.
 	CodeHoldInvoiceNotFinalized ErrCode = "HOLD_INVOICE_NOT_FINALIZED"
 	// CodeWrongCancelAmount: a cancel carried a wrong amount, or the
-	// payment has already been cancelled.
+	// payment has already been cancelled. It does not tell which, so it does
+	// not prove that the money was returned: see CancelList of
+	// [Client.InvoiceStatus].
 	CodeWrongCancelAmount ErrCode = "WRONG_CANCEL_AMOUNT"
 	// CodeTokenNotFound: the card token given in the request was not
 	// found.
@@ -129,6 +133,12 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("acquiring: HTTP %d", e.StatusCode)
 	}
 }
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
 
 // Unwrap exposes the underlying *[monobank.APIError] so the standard
 // sentinels (monobank.ErrUnauthorized, ErrNotFound,

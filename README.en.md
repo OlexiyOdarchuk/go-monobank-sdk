@@ -478,7 +478,11 @@ duplicating the operation. An empty key is refused locally with
 For the salary registry calls (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
 the key must be a UUID, and so must the `id` of `SalaryRegistryStatus` and a
 non-empty `RegistryID` of `SearchSalaryRegistryRecipients`: any other value is
-refused locally (`ErrInvalidRequest`) and no request is sent.
+refused locally (`ErrInvalidRequest`) and no request is sent. So are an account that
+has not the form of an IBAN (29 characters for `UA`), a tax number that is not 10
+digits, control characters, and a receiver's code and name that are swapped.
+`AdditionalInfo` is an exception: its pattern in the spec allows control characters
+other than a line break, so they are sent as they are.
 
 ### Payment webhooks
 
@@ -723,7 +727,8 @@ lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
 cancelled, but not whether the refund was made. Do not refund again until the
 bank confirms the outcome.
 
-A 200 without a field the call needs is an error too, and `errors.Is` finds
+A 200 without a field or a list the call needs, or about another invoice,
+subscription or key than the one asked for, is an error too, and `errors.Is` finds
 `monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
 it says that the operation may have been done: that is a lost response, and the
 same rules apply. So it does for an answer that broke off in the middle or says of an
@@ -1070,7 +1075,8 @@ What is covered:
   `corporate` mask requests and responses alike: phones and emails are
   hidden in full, the names of goods, of the store and of the merchant are
   reduced to whether they are set, lists of goods and `sendIds` to their
-  number. A webhook event (`webhook.Response`,
+  number; of a consent id in `openbanking` only the last 4 characters are
+  shown, and nothing of one shorter than 9. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
@@ -1546,7 +1552,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
-// Set LocalPayment.Status: without it a hold or failure row passes as a match.
+// Set LocalPayment.Status: without it a failure row passes as a match.
 // Refunds are always checked: without LocalPayment.Refunded every one in cancelList is a
 // "refund" mismatch.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }

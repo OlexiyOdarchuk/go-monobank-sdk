@@ -28,7 +28,7 @@ func TestRequestCurrency_range(t *testing.T) {
 			return errOf(c.SubscriptionCreate(t.Context(), &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m", Currency: ccy}))
 		}},
 		"PaymentDirectRequest": {true, func(c *acquiring.Client, ccy currency.Code) error {
-			return errOf(c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{Amount: 100, Currency: ccy}))
+			return errOf(c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{Amount: 100, Currency: ccy, CardData: docsCard()}))
 		}},
 		"WalletPaymentRequest": {false, func(c *acquiring.Client, ccy currency.Code) error {
 			return errOf(c.WalletPayment(t.Context(), &acquiring.WalletPaymentRequest{
@@ -37,7 +37,7 @@ func TestRequestCurrency_range(t *testing.T) {
 		}},
 		"SyncPaymentRequest": {false, func(c *acquiring.Client, ccy currency.Code) error {
 			return errOf(c.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-				Amount: 100, Currency: ccy, ApplePay: &acquiring.ApplePayPayload{},
+				Amount: 100, Currency: ccy, ApplePay: applePay(),
 			}))
 		}},
 	} {

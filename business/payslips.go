@@ -61,6 +61,9 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 		if strings.TrimSpace(e.Identification) == "" {
 			return fmt.Errorf("%w: employee %d: identification is empty or blank", ErrInvalidRequest, i+1)
 		}
+		if err := checkNoControl(fmt.Sprintf("employee %d: identification", i+1), e.Identification); err != nil {
+			return err
+		}
 		if len(e.Attributes) == 0 {
 			return fmt.Errorf("%w: employee %d: attributes must not be empty", ErrInvalidRequest, i+1)
 		}
@@ -73,6 +76,13 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 			if a.SortOrder < 0 {
 				return fmt.Errorf("%w: employee %d, attribute %d: sortOrder must not be negative",
 					ErrInvalidRequest, i+1, j+1)
+			}
+			for _, f := range []struct{ name, value string }{
+				{"attributeName", a.AttributeName}, {"value", a.Value}, {"attributeSuffix", a.AttributeSuffix},
+			} {
+				if err := checkText(fmt.Sprintf("employee %d, attribute %d: %s", i+1, j+1, f.name), f.value); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -96,6 +106,8 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 //   - Attributes of an employee: at least 1
 //   - AttributeName of an attribute: at least 1 character
 //   - SortOrder of an attribute: 0 or more
+//   - no control characters; AttributeName, Value and AttributeSuffix may have
+//     line breaks and tabs
 //
 // The error names the field and, for a row, its position in the list
 // counting from 1 (the employee, and the attribute); it never repeats a

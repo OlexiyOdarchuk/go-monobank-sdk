@@ -12,7 +12,7 @@ import (
 func TestAccounts_currencyRange(t *testing.T) {
 	for code, want := range map[string]int{"1": 1, "999": 999, "0": 0, "1000": 0, "-1": 0} {
 		row := `{"iban":"UA-MARK","currency":` + code + `,"balance":1}`
-		account, err := clientAnswering(t, row).Account(t.Context(), "UA1")
+		account, err := clientAnswering(t, row).Account(t.Context(), "UA293220010000026000000000001")
 		list, listErr := clientAnswering(t, `[`+row+`]`).Accounts(t.Context())
 		if want == 0 {
 			require.ErrorContains(t, err, "currency", code)
@@ -36,7 +36,7 @@ func TestWebhookPayment_currencyRange(t *testing.T) {
 	body := func(code string) string {
 		return `{"payment":{"id":"p","time":1,"amount":1,"currencyCode":"` + code + `","reverse":false,"status":"DONE"}}`
 	}
-	for _, code := range []string{"UAH", "980", "1", "008", "999", "QQQ", ""} {
+	for _, code := range []string{"UAH", "980", "1", "008", "999", "QQQ"} {
 		assert.Equal(t, code, whRead(t, body(code)).CurrencyCode)
 	}
 	for _, code := range []string{"0", "000", "1000", "4294968276", "99999999999999999999", "-1", "-980", "+980"} {

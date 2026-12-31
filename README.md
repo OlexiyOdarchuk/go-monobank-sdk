@@ -472,7 +472,10 @@ if err != nil { return err }
 Для зарплатних реєстрів (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
 ключ має бути UUID, а `id` у `SalaryRegistryStatus` і непорожній `RegistryID` у
 `SearchSalaryRegistryRecipients` теж: інше значення відхиляється локально
-(`ErrInvalidRequest`), запит не надсилається.
+(`ErrInvalidRequest`), запит не надсилається. Так само відхиляються IBAN не за
+формою (для `UA` — 29 символів), ІПН не з 10 цифр, керівні символи та код і назва
+отримувача, переплутані місцями. Виняток — `AdditionalInfo`: його шаблон у специфікації
+дозволяє керівні символи, крім переносу рядка, тож вони надсилаються як є.
 
 ### Вебхуки про платежі
 
@@ -711,8 +714,8 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 підписку скасовано, але не показує, чи зроблено повернення. Не робіть
 повернення ще раз, доки банк не підтвердить результат.
 
-Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
-`monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
+Відповідь 200 без потрібного поля чи списку або про інший рахунок, підписку чи ключ, ніж
+просили, теж дає помилку, `errors.Is` знаходить у ній `monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
 каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
 Так само, якщо відповідь обірвалася посередині або каже про помилку (див. нижче). `Statement`,
 `SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
@@ -1040,7 +1043,8 @@ fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] 
   платежів, суми, статуси й валюти видно. `installment`, `openbanking` і
   `corporate` маскують і запити, і відповіді: телефони та email
   приховано цілком, назви товарів, магазину й торгової точки → ознака наявності,
-  списки товарів і `sendIds` → кількість. Подія вебхука (`webhook.Response`,
+  списки товарів і `sendIds` → кількість; від ID згоди в `openbanking` видно лише останні 4
+  символи, а коротший за 9 символів приховано. Подія вебхука (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
@@ -1508,7 +1512,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
-// Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
+// Задайте LocalPayment.Status: без нього рядок failure вважається збігом.
 // Повернення звіряються завжди: без LocalPayment.Refunded кожне з cancelList — розбіжність
 // "refund".
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }

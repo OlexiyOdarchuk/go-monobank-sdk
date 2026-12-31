@@ -169,11 +169,11 @@ func TestCurrency_notACode(t *testing.T) {
 func TestCurrency_notNeededByTheCall(t *testing.T) {
 	refund := invoice + `,"cancelList":[{"status":"success","amount":1`
 	sync := func(ctx context.Context, c *Client) (*SyncPaymentResponse, error) {
-		return c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{}})
+		return c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{Exp: "0642"}})
 	}
 	for name, tt := range map[string]currencyOf{
 		"PaymentDirect": {openInvoice, `}`, "", func(ctx context.Context, c *Client) (currency.Code, error) {
-			out, err := c.PaymentDirect(ctx, &PaymentDirectRequest{Amount: 1})
+			out, err := c.PaymentDirect(ctx, &PaymentDirectRequest{Amount: 1, CardData: CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"}})
 			if err != nil {
 				return -1, err
 			}

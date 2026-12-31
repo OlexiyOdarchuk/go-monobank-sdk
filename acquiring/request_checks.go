@@ -1,6 +1,7 @@
 package acquiring
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,8 +74,14 @@ var (
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
 	//     AToken, a Currency that is not 1 to 999, or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
-	//     GooglePay, or a Currency that is not 1 to 999;
-	//   - [Client.PaymentDirect]: a Currency that is neither 0 nor 1 to 999;
+	//     GooglePay, a Currency that is not 1 to 999, an Exp of any of the
+	//     three as for [Client.PaymentDirect], an EciIndicator of any of them
+	//     that is not empty and not 1 to 3 digits, or a PAN or a CVV that is
+	//     not empty in CardData as for [Client.PaymentDirect];
+	//   - [Client.PaymentDirect]: a Currency that is neither 0 nor 1 to 999, a
+	//     CardData.PAN other than 12 to 19 digits, an Exp other than 4 digits as
+	//     MMYY with a month from 01 to 12, or a CVV other than 3 or 4 digits.
+	//     Whether the card has expired is for the bank to say;
 	//   - [Client.CreateInvoice]: a Currency that is neither 0 nor 1 to 999,
 	//     or a negative Validity;
 	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
@@ -215,9 +222,78 @@ func checkSyncPayment(in *SyncPaymentRequest) error {
 		return invalid("SyncPaymentRequest.Currency is required")
 	case !ccy.Valid(in.Currency):
 		return invalidCurrency("SyncPaymentRequest")
+	case in.ApplePay != nil:
+		return cmp.Or(checkExpiry("SyncPaymentRequest.ApplePay.Exp", in.ApplePay.Exp),
+			checkECI("SyncPaymentRequest.ApplePay.EciIndicator", in.ApplePay.EciIndicator))
+	case in.GooglePay != nil:
+		return cmp.Or(checkExpiry("SyncPaymentRequest.GooglePay.Exp", in.GooglePay.Exp),
+			checkECI("SyncPaymentRequest.GooglePay.EciIndicator", in.GooglePay.EciIndicator))
+	}
+	card := in.CardData
+	err := cmp.Or(checkCard("SyncPaymentRequest.CardData", card.PAN, card.Exp),
+		checkECI("SyncPaymentRequest.CardData.EciIndicator", card.EciIndicator))
+	if err != nil || card.CVV == "" {
+		return err // the spec does not require the CVV here
+	}
+
+	return checkCVV("SyncPaymentRequest.CardData.CVV", card.CVV)
+}
+
+// checkECI notices another value, such as the expiry, in the place of the
+// indicator. The spec only shows "02". It requires the field too, but whether
+// it may be empty is left to the bank.
+func checkECI(field, eci string) error {
+	if eci != "" && !isDigits(eci, 1, 3) {
+		return invalid(field + " must be 1 to 3 digits")
 	}
 
 	return nil
+}
+
+// checkCardData checks the form of the card of payment-direct.
+func checkCardData(card CardData) error {
+	if err := checkCard("PaymentDirectRequest.CardData", card.PAN, card.Exp); err != nil {
+		return err
+	}
+
+	return checkCVV("PaymentDirectRequest.CardData.CVV", card.CVV)
+}
+
+// checkCard checks the number and the expiry of the card in owner. The spec
+// gives the number no length: 12 to 19 digits are those of ISO/IEC 7812 that
+// cards have. The check digit is not looked at, since the spec asks for it only
+// in test mode.
+func checkCard(owner, pan, exp string) error {
+	if !isDigits(pan, 12, 19) {
+		return invalid(owner + ".PAN must be 12 to 19 digits and nothing else")
+	}
+
+	return checkExpiry(owner+".Exp", exp)
+}
+
+// checkExpiry checks for "mmyy", the only form in the spec. A date in the past
+// is left to the bank, as the test mode takes one.
+func checkExpiry(field, exp string) error {
+	if !isDigits(exp, 4, 4) || exp[:2] < "01" || exp[:2] > "12" {
+		return invalid(field + " must be MMYY, four digits with a month from 01 to 12")
+	}
+
+	return nil
+}
+
+// checkCVV takes 3 digits, as the docs describe the code, and 4, since they
+// also say that the test mode takes any.
+func checkCVV(field, cvv string) error {
+	if !isDigits(cvv, 3, 4) {
+		return invalid(field + " must be 3 or 4 digits")
+	}
+
+	return nil
+}
+
+// isDigits reports whether s is from least to most ASCII digits.
+func isDigits(s string, least, most int) bool {
+	return len(s) >= least && len(s) <= most && strings.Trim(s, "0123456789") == ""
 }
 
 // checkInterval accepts the form the spec gives, {number}{unit}, with the

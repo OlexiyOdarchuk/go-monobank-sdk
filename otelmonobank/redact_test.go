@@ -25,7 +25,7 @@ import (
 // and so are the timestamps.
 const (
 	accID     = "acc-MARK-1"
-	iban      = "UA00MARK0000000000000000000"
+	iban      = "UA00MARK000000000000000000000"
 	payID     = "pay-MARK-2"
 	regID     = "f00dcafe-4b1d-4bad-8bad-0123456789ab"
 	contactID = "d00dfeed-4b1d-4bad-8bad-0123456789ab"
@@ -116,7 +116,7 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 				return errOf(c.Transactions(ctx, accID, from, time.Time{}))
 			})},
 		{"business statement", "/ext/v1/statement/{account}/{from}/{to}", bizCall(func(c *business.Client) error {
-			return errOf(c.Statement(ctx, accID, from, to, "", 0))
+			return errOf(c.Statement(ctx, iban, from, to, "", 0))
 		})},
 		{"business account", "/ext/v1/accounts/{iban}", bizCall(func(c *business.Client) error {
 			return errOf(c.Account(ctx, iban))
