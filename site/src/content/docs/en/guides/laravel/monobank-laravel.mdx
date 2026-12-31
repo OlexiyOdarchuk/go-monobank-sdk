@@ -1,9 +1,72 @@
 ---
-title: "Laravel Go"
-description: "The separate laravelmonobank module requires Go 1.27. Register the package, set credentials only for the APIs in use and check webhook routes."
+title: "monobank in a Laravel Go application"
+description: "How to add monobank to Laravel Go: the laravelmonobank package, variables in .env, clients in handlers and ready webhook routes."
+sidebar:
+  order: 1
+  label: "Setup"
 counterpart: guides/laravel/monobank-laravel
 ---
 
-The separate `laravelmonobank` module requires Go 1.27. Register the package, set credentials only for the APIs in use and check webhook routes.
+import NextRelease from '~/components/NextRelease.astro';
 
-[Setup and environment variables](https://github.com/OlexiyOdarchuk/go/blob/main/laravelmonobank/README.en.md)
+**What it is for:** a [Laravel Go](https://github.com/laravel/go-framework) application gets monobank clients from `.env`
+and ready addresses for webhooks.
+
+**What you need:** Go 1.27 and Laravel Go 0.7. The package `laravelmonobank` is a separate module:
+
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank
+```
+
+<NextRelease />
+
+## 1. Register the package
+
+```go
+// bootstrap/app.go
+laravel.Options{
+	Packages: []laravel.Package{laravelmonobank.New()},
+}
+```
+
+## 2. Add the variables
+
+Set only the ones you need:
+
+| Variable | What it is for |
+|---|---|
+| `MONOBANK_PERSONAL_TOKEN` | Your own accounts |
+| `MONOBANK_ACQUIRING_TOKEN` | Card payments |
+| `MONOBANK_ACQUIRING_TEST_TOKEN` | Card payments in test mode, instead of the one above |
+| `MONOBANK_BUSINESS_TOKEN` | Company accounts |
+| `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET` | Installments |
+
+## 3. Take a client in a handler
+
+```go
+client, err := laravelmonobank.From(r).Personal()
+if err != nil {
+	return err // the variable is not set
+}
+info, err := client.ClientInfo(r.Context())
+```
+
+`Acquiring()`, `Business()` and `Installment()` work in the same way.
+
+## 4. Receive webhooks
+
+Set `OnEvent` in the settings of the package, and the route appears by itself, outside the CSRF check. The address of the
+webhooks of the personal API and acquiring needs a secret of at least 32 characters:
+`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` or `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`. `PersonalWebhookPath()` returns
+the path to give to the bank.
+
+The [README of the package](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/laravelmonobank/README.en.md)
+describes all routes and settings, with an example for corp-api.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The application does not start | A variable is empty, a secret is too short, or only half of a pair is set. The message names the variable. |
+| `laravelmonobank.ErrNotConfigured` | The variables of this API are not set. |
+| A handler answers `502` | The bank's answer could not be used. The log has the details. |

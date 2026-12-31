@@ -1,13 +1,67 @@
 ---
-title: "Bank errors"
-description: "Check the HTTP status and error type first. For 401 check the token. For 429 wait until the next permitted request. The bank may change the error text."
+title: "monobank error codes: 401, 403, 429, TMR, WRONG_CANCEL_AMOUNT"
+description: "What monobank API errors mean by status and by code, for the personal API, acquiring and corp-api, and what to do about them."
+sidebar:
+  order: 2
+  label: "Error codes"
 counterpart: solutions/error-codes
 ---
 
-import Example from '~/components/Example.astro';
+Find your status or code in the tables. Check these in the program too: the bank can change the text of an
+error.
 
-Check the HTTP status and error type first. For 401 check the token. For 429 wait until the next permitted request. The bank may change the error text.
+## By HTTP status
 
-<Example example="example_test.go#ExampleAPIError" />
+| Status | Check in Go | What to do |
+|---|---|---|
+| `400` | `*monobank.APIError` | Correct the request. The reason is in `ErrorDescription`. |
+| `400` with `VPN_BLOCKED` | `apiErr.IsVPNBlocked()` | Turn the VPN off or change the network. |
+| `401` | `monobank.ErrUnauthorized` | Check the token. For the providers API: whether the customer gave access. |
+| `403` | `monobank.ErrForbidden` | Check the token and its rights. |
+| `403` with an HTML page | `apiErr.IsEdgeBlock()` | Stop the requests. The address is usually blocked for about a day. |
+| `404` | `monobank.ErrNotFound` | Check the id. |
+| `429` | `monobank.ErrTooManyRequests` | Wait. See [Rate limits](/go/en/solutions/rate-limits/). |
+| `5xx` | `*monobank.APIError` | A failure at the bank. [Check](/go/en/solutions/errors-and-retries/#if-the-outcome-is-unknown) a change before you repeat it. |
 
-<Example example="example_test.go#ExampleErrUnauthorized" />
+Take the fields `StatusCode`, `ErrorCode`, `ErrorDescription` and `TraceID` with `errors.As`. Give `TraceID` to the bank's
+support if you write to them.
+
+## Acquiring
+
+`acquiring.Code(err)` returns the code. The most frequent ones have ready checks, such as `acquiring.IsNotFound(err)`.
+
+| Code | What it means |
+|---|---|
+| `BAD_REQUEST`, `1001` | The request is wrong |
+| `INVALID_MERCHANT_PAYM_INFO` | A mistake in the order's data, `MerchantPaymInfo` |
+| `FORBIDDEN` | The token is wrong |
+| `NOT_FOUND`, `1004` | There is no such invoice or other object |
+| `TMR` | Too many requests |
+| `ORDER_IN_PROGRESS` | The amount on the QR desk is being paid now |
+| `HOLD_INVOICE_NOT_FINALIZED` | The money is reserved but not taken yet |
+| `WRONG_CANCEL_AMOUNT` | The amount of the refund is wrong, or the money is already refunded. Check `CancelList`. |
+| `CANCEL_NOT_AVAILABLE` | This payment cannot be refunded |
+| `TOKEN_NOT_FOUND` | There is no such saved card |
+| `INTERNAL_ERROR` | A failure at the bank |
+
+## corp-api
+
+The code is in the field `ErrorCode` of `*monobank.APIError`.
+
+| Code | What it means |
+|---|---|
+| `VALIDATION_ERROR` | A field is empty or has a wrong form |
+| `BAD_REQUEST` | The request is wrong |
+| `WEBHOOK_TOKEN_UNREACHABLE` | The bank did not reach your token address |
+| `WEBHOOK_TOKEN_UNAUTHORIZED` | Your token address answered `401` or `403` |
+| `WEBHOOK_TOKEN_INVALID_RESPONSE` | The answer of your address has no `access_token` |
+
+The packages `acquiring` (`Code…`) and `business` (`ErrCode…`) have constants for these codes.
+
+## Providers API, installments and Open Banking
+
+- `corporate.AuthReasonOf(err)` explains a `401`: the customer has not answered yet, declined, or took the access back.
+- `*installment.APIError` has the status and the bank's text.
+- `openbanking.Messages(err)` returns all messages of the answer.
+
+The bank can add new codes, so always keep a branch for an unknown one.

@@ -1,11 +1,37 @@
 ---
-title: "Reconcile payments"
-description: "Compare local records and the statement over the same window. Investigate discrepancies before sending another request."
-counterpart: guides/acquiring/testing
+title: "Reconcile payments: compare orders with the acquiring statement"
+description: "How to find payments missing from your database, orders without a payment and different amounts: the monobank acquiring statement compared in Go."
+sidebar:
+  order: 6
+  label: "Reconciliation"
+counterpart: guides/acquiring/reconcile
 ---
 
 import Example from '~/components/Example.astro';
 
-Compare local records and the statement over the same window. Investigate discrepancies before sending another request.
+**What it is for:** checking once a day that all payments of the bank are in your database, and the other way round.
 
-<Example example="acquiring/example_test.go#ExampleReconcileStatement" />
+## Compare the two sides
+
+<Example example="examples/site/acquiring_test.go#reconcile" />
+
+The key in `orders` is `InvoiceID`, and the value has the amount and the status from your database:
+`{Amount: total, Status: acquiring.StatusSuccess}`. If money was refunded, set `Refunded` too.
+
+## Read the result
+
+| Field | What it means | What to do |
+|---|---|---|
+| `OnlyRemote` | The bank knows the payment, your database does not | Check the status: only `success` is paid. Find the order by `Reference`. |
+| `OnlyLocal` | It is in your database but not in the statement | Perhaps another period. Ask `InvoiceStatus`. |
+| `Mismatches` | Both have it, but something differs | `Reason` names it: the amount, the currency, the status, a refund or a second payment. |
+
+If everything matches, `Clean()` returns `true`.
+
+## If something goes wrong
+
+- **An error together with rows.** Some rows could not be read, so the statement is not complete. Do not compare
+  it; ask again.
+- **A different currency.** The bank may settle an invoice in euros or dollars in hryvnias. Check such payments by
+  hand.
+- **Refunds made in the cabinet.** They are in `CancelList` of the row. Its status stays `success`.

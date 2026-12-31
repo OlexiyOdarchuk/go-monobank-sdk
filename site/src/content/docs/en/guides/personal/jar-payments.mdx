@@ -1,11 +1,76 @@
 ---
-title: "Jar payment link"
-description: "Build a link with an amount and comment. Opening the link does not confirm receipt of funds."
+title: "Take payments into a monobank jar: tickets and fairs for a fundraiser"
+description: "How to take payments into a monobank jar for a charity: a link with the amount and a code, a webhook or the statement, a relay key instead of the token."
+sidebar:
+  order: 5
+  label: "Payments into a jar"
 counterpart: guides/personal/jar-payments
 ---
 
 import Example from '~/components/Example.astro';
+import TwoWays from '~/components/TwoWays.astro';
 
-Build a link with an amount and comment. Opening the link does not confirm receipt of funds.
+**What it is for:** you hold a charity concert, a fair or an auction, the money goes to the cause, and the
+program has to know who paid for what.
 
-<Example example="jar/example_test.go#ExamplePayLink" />
+<TwoWays />
+
+:::caution[A jar is only for fundraising]
+Selling goods or services through a jar is not officially provided for: the National Bank of Ukraine
+regulates taking payments. If it is not a fundraiser, take payments
+[through acquiring](/go/en/guides/acquiring/accept-payment/).
+:::
+
+## How it works
+
+1. For every ticket you make a short random code, such as `k7qf3m9t`.
+2. The participant gets a link that already has the amount, and the code in the comment.
+3. They pay, and the bank sends an event to your [webhook](/go/en/guides/personal/webhooks/).
+4. The program finds the code in the comment, checks the amount and hands out the ticket.
+
+**What you need:** the [personal token](https://api.monobank.ua/) of the jar's owner, the id of the jar from
+`ClientInfo().Jars`, and an `https` address for the webhook.
+
+## The link and the check of a donation
+
+<Example example="examples/site/jar_test.go#ticket" />
+
+Give the method `onEvent` to `webhook.Options.OnEvent`. The handler skips repeated deliveries of one event
+itself. It remembers them in the memory of the process, so mark a paid ticket in your own database.
+
+Keep in mind:
+
+- `payLink` needs the short id from the link, and an event has the long one from `ClientInfo`.
+  They are different values.
+- The participant can change the amount and the comment on the page. Trust only the event or the statement.
+- The code can come back in capital letters, so compare it without regard to case.
+- The page takes from 10 to 29,999 UAH. It does not fill in another amount, and the field stays empty.
+- The bank does not document the amount and the comment in the link. Check one link by hand before
+  the event.
+
+## Without a webhook
+
+If you have no public address, read the [statement](/go/en/guides/personal/statements/) of the jar once a minute or
+less often and check every operation in the same way. Remember the ones you have handled by `Transaction.ID`.
+
+## Do not want to give the program your token?
+
+The token opens all accounts of its owner. A ticket desk only has to know about donations to one jar. Then the
+owner of the jar runs a [relay](/go/en/guides/personal/webhook-relay/) with their own token and issues the
+desk a key of its own:
+
+<Example example="examples/site/jar_test.go#relay-key" />
+
+With this key the program gets only the money that comes to this jar. It sees the event as the bank sent
+it: the amount, the comment, often the payer's name, and the balance of the jar after the donation. Keep that in mind
+when you give a key. `RevokeKey` takes the access back at any time.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| A donation without a code or with a mistake in it | Show it to a person, who finds the participant by the amount and the time. |
+| The amount is less than the price | Do not hand out the ticket automatically. Ask to add the rest and check by hand. |
+| Two donations with one code | Hand out one ticket and show the second donation to a person. |
+| No events come | Check the address in `ClientInfo().WebHookURL`, and find what you missed in the statement. |
+| `jar.ErrInvalidPayLink` | The amount is not in hryvnias or not above zero, or the comment is empty or longer than 160 characters. |

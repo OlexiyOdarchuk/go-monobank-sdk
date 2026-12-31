@@ -1,13 +1,50 @@
 ---
-title: "Protect customer data"
-description: "Load tokens at startup from a secret manager. Keep full webhook URLs, headers and response bodies out of logs. The fmt masks do not apply to JSON."
+title: "Security: monobank tokens, personal data and checking webhooks"
+description: "Where to keep a monobank token, what the SDK hides in logs and what it does not, and how to check that the bank sent an event."
+sidebar:
+  order: 6
+  label: "Security and privacy"
 counterpart: solutions/security
 ---
 
 import Example from '~/components/Example.astro';
 
-Load tokens at startup from a secret manager. Keep full webhook URLs, headers and response bodies out of logs. The `fmt` masks do not apply to JSON.
+## Tokens and keys
 
-Check the signature on the original bytes before parsing JSON. Even whitespace changes alter the signed data.
+- Keep them in environment variables or a secret store. Add the `.env` file to `.gitignore`.
+- Every API has its own token. Do not give a program one that it does not need.
+- If a token got to a wrong place, create a new one: a personal one at [api.monobank.ua](https://api.monobank.ua/), the others in
+  the web cabinet.
+- Give a program that only needs events a [relay key](/go/en/guides/personal/webhook-relay/) and not the token.
+
+## Logs
+
+The types of the SDK hide names, IBANs, card numbers and tokens when you print them with `fmt` or `slog`. There are
+exceptions:
+
+- `json.Marshal` writes everything in full. So does the JSON handler of `slog` with a list of operations, so log their
+  number, or the elements one by one.
+- A single field, such as `tx.Description`, is printed as it is.
+- Your proxy may log the address of a webhook with its random part. Turn that off for its path.
+
+## Webhooks
+
+The ready handlers of the SDK check the signature of every event themselves. If you write your own, check the signature of
+the body **before** you parse the JSON, over exactly the bytes that came:
 
 <Example example="webhook/example_test.go#ExampleVerify" />
+
+A signature means that the bank sent the event. Whether it is about your order is for you to check: the account, the amount, the
+currency, the id.
+
+| Event | Handler |
+|---|---|
+| Operations on a card | [`webhook.NewHandler`](/go/en/guides/personal/webhooks/) |
+| A payment in acquiring | [`acquiring.NewWebhookHandler`](/go/en/guides/acquiring/webhooks/) |
+| Company payments | [`business.NewWebhookHandler`](/go/en/guides/business/webhook/) |
+| Installments | [`installment.NewCallbackHandler`](/go/en/guides/installment/lifecycle/) |
+
+## Reports
+
+The SDK sends nothing to its developers until you turn that on. Report a security problem of the SDK itself as
+[SECURITY.md](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/SECURITY.md) says, not in a public issue.

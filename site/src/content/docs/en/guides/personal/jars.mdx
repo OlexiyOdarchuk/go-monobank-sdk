@@ -1,11 +1,40 @@
 ---
-title: "Jar progress"
-description: "Set JAR_CLIENT_ID from the share link. Cache the long ID for subsequent refreshes to avoid repeating the lookup."
+title: "How much a monobank jar has collected: the balance by its link in Go"
+description: "How to show on a site how much a monobank jar has collected, by its public link and without a token, and why to keep the long id."
+sidebar:
+  order: 4
+  label: "Jar balance"
 counterpart: guides/personal/jars
 ---
 
 import Example from '~/components/Example.astro';
 
-Set `JAR_CLIENT_ID` from the share link. Cache the long ID for subsequent refreshes to avoid repeating the lookup.
+**What it is for:** showing on a fundraiser's site how much has been collected. You need no token, only
+the link to the jar.
 
-<Example example="examples/jar/main.go" />
+## Get the amount by the link
+
+<Example example="examples/site/jar_test.go#collected" />
+
+Create the client like this: `client, err := jar.New()`.
+
+## If the amount has to be refreshed
+
+The answer of `ByShortID` has the field `LongJarID`. Keep it and ask `ByLongID` from then on: its limits
+are softer. With the amount it returns the title, the goal, the owner's name and whether the jar is
+closed. Show all visitors one kept copy, and do not make a request for every page view.
+
+The full program is
+[`examples/jar`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/jar/main.go).
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `jar.ErrInvalidShareLink` | This is not a link to a jar. It has to look like `https://send.monobank.ua/jar/...`. |
+| `jar.ErrNotFound` | There is no jar with this id. |
+| `*jar.APIError` with the `ErrCode` `7014` | There is no such jar, or the service does not answer now. Try later. |
+| `jar.ErrRateLimited` | Too many requests. Show the last known amount. |
+
+The public balance does not say who paid and for what. To recognise one donation, see
+[Payments into a jar](/go/en/guides/personal/jar-payments/).

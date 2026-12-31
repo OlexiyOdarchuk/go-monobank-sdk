@@ -1,11 +1,52 @@
 ---
-title: "Payment webhooks"
-description: "Deploy both endpoints first. The bank requests a token during SaveWebhook. Distinguish repeated deliveries from reversals."
+title: "The corp-api webhook: incoming money on a company account in Go"
+description: "How to learn at once about money that came to a legal entity's monobank account: two addresses for the bank, the signature, repeats and reversals."
+sidebar:
+  order: 3
+  label: "Company webhook"
 counterpart: guides/business/webhook
 ---
 
 import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
 
-Deploy both endpoints first. The bank requests a token during `SaveWebhook`. Distinguish repeated deliveries from reversals.
+**What it is for:** seeing that a client has paid an invoice as soon as the money is on the company's account.
 
-<Example example="examples/business-webhook/main.go" />
+<NextRelease />
+
+**What you need:** a corp-api token, two `https` addresses and two different secrets of at least 32 random
+bytes each (`openssl rand -hex 32`).
+
+## 1. Serve two addresses
+
+The bank first takes a temporary token at the first address, then sends the events to the second one.
+
+<Example example="examples/site/business_test.go#webhook" />
+
+Put both handlers on one server. The whole program:
+[`examples/business-webhook`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/business-webhook/main.go).
+
+In the function `paid` store the payment and return `nil`. The bank waits 15 seconds for the answer and does not repeat an
+event after `200`.
+
+## 2. Register them with the bank
+
+When the server is running, call `client.SaveWebhook` with a `business.WebhookRequest`: `Login`, `TokenSecret` and
+`SigningSecret` are the same as in the handlers, and `TokenURL` and `HookURL` lead to them. The bank checks the
+first address at once, so give the call about 20 seconds.
+
+## When the money has really come
+
+Only when the type of the event is `payment.incoming`, the status is `DONE` and `Reverse` is `false`. The same
+payment can come as `PENDING` first. The amount in the webhook is written in hryvnias, so take it from
+`AmountMoney()`.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `WEBHOOK_TOKEN_UNREACHABLE` | The bank did not reach `TokenURL`. Check that the address opens from the internet and does not redirect. |
+| `WEBHOOK_TOKEN_UNAUTHORIZED` | The login or the secret in the handler is not the one given to `SaveWebhook`. |
+| `WEBHOOK_TOKEN_INVALID_RESPONSE` | Something other than `TokenHandler` answers at `TokenURL`. |
+| `SaveWebhook` did not answer in time | The new settings may have been saved. Call it again with the same data: that is safe. |
+| The server answered with an error | The bank makes up to 5 attempts, about 4–5 minutes apart. Find what you missed in the [statement](/go/en/guides/business/statement/). |

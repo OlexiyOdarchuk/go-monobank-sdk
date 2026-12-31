@@ -1,18 +1,43 @@
 ---
-title: "Choose an API"
-description: "Choose a package by account owner and credential."
+title: "Which monobank API you need for your task"
+description: "The monobank APIs compared: personal, acquiring, corp-api for companies, providers, installments and Open Banking. What each can do and how to get access."
+sidebar:
+  order: 3
+  label: "Which API you need"
 counterpart: start/choosing-an-api
 ---
 
-Choose a package by account owner and credential.
+import TwoWays from '~/components/TwoWays.astro';
 
-| Task | Package | Access |
+Find your task in the table and open the guide.
+
+| I want to | Guide | What you need to get |
 |---|---|---|
-| [Rates](/go/en/guides/personal/rates/) | `bank` | Public |
-| [Jars](/go/en/guides/personal/jars/) | `jar` | Public |
-| [My accounts](/go/en/guides/personal/client-info/) | `personal` | Personal token |
-| [Customer data](/go/en/guides/corporate/client-access/) | `corporate` | Provider key and approval |
-| [Company accounts](/go/en/guides/business/statement/) | `business` | Business token |
-| [Card checkout](/go/en/guides/acquiring/testing/) | `acquiring` | Merchant token |
-| [Installment](/go/en/guides/installment/order/) | `installment` | Store ID and secret |
-| [Open Banking](/go/en/guides/openbanking/accounts/) | `openbanking` | Certificate and consent |
+| Show exchange rates | [Exchange rates](/go/en/guides/personal/rates/) | Nothing |
+| Show how much a jar has collected | [Jar balance](/go/en/guides/personal/jars/) | A link to the jar |
+| See my balance | [Accounts and balance](/go/en/guides/personal/client-info/) | A [personal token](https://api.monobank.ua/) |
+| Export my statement | [Statement](/go/en/guides/personal/statements/) | A personal token |
+| Learn about new operations at once | [Webhook](/go/en/guides/personal/webhooks/) | A personal token and an `https` address |
+| Take card payments on a site | [Payments for a business](/go/en/guides/acquiring/accept-payment/) | An acquiring token |
+| See a company's accounts and statement | [Company statement](/go/en/guides/business/statement/) | A [corp-api token](https://web.monobank.ua/?modal=tokens) |
+| Prepare payments from a company account | [Company payments](/go/en/guides/business/payments/) | A corp-api token |
+| Sell in installments | [Installment order](/go/en/guides/installment/order/) | A store id and a secret |
+| Read other people's accounts with their consent | [Access to a customer's accounts](/go/en/guides/corporate/client-access/) | Registration as a provider |
+| Have a document signed | [Signing in the app](/go/en/guides/corporate/signature/) | Registration as a provider |
+| Work as a licensed provider | [Open Banking](/go/en/guides/openbanking/accounts/) | A QWAC certificate |
+
+## How to take payments
+
+<TwoWays />
+
+A jar is for fundraising. Selling goods and services through it is not officially provided for:
+the National Bank of Ukraine regulates taking payments. For ordinary trade there is acquiring.
+
+## Which token fits
+
+- A **personal token** opens only its owner's accounts. It does not fit a service that other people
+  use: for that there is the [providers API](/go/en/guides/corporate/client-access/).
+- An **acquiring token** sees the payments of one merchant and not your accounts.
+- A **corp-api token** opens a company's accounts. It does not fit acquiring.
+- To try acquiring, use a personal token from [api.monobank.ua](https://api.monobank.ua/): no money
+  is taken then. See [Testing](/go/en/guides/acquiring/testing/).

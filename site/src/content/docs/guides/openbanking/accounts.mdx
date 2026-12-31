@@ -1,11 +1,50 @@
 ---
-title: "Згода та доступ до рахунків"
-description: "На тестовому сервері потрібні сертифікат QWAC і ключ. Спочатку перевірте mTLS, потім створіть згоду й дочекайтеся авторизації."
+title: "Open Banking monobank на Go: згода клієнта, рахунки й баланс"
+description: "Як ліцензованому надавачу підключитися до Open Banking monobank із сертифікатом QWAC, отримати згоду клієнта й прочитати його рахунки."
+sidebar:
+  order: 1
+  label: "Згода й рахунки"
 counterpart: guides/openbanking/accounts
 ---
 
 import Example from '~/components/Example.astro';
 
-На тестовому сервері потрібні сертифікат QWAC і ключ. Спочатку перевірте mTLS, потім створіть згоду й дочекайтеся авторизації.
+**Для чого:** ліцензований надавач платіжних послуг читає рахунки клієнта з його згоди.
 
-<Example example="examples/openbanking/main.go" />
+**Що потрібно:** сертифікат QWAC і приватний ключ. Токена немає: банк упізнає вас за сертифікатом. Без
+ліцензії розгляньте [API провайдерів](/go/guides/corporate/client-access/).
+
+## 1. Створіть клієнт
+
+<Example example="examples/site/openbanking_test.go#client" />
+
+Приклад працює з тестовим сервером банку. Тестовий сертифікат видає сам банк: подайте запит через
+`openbanking.NewSandbox().RequestTestCertificate`, а рішення дізнайтеся через
+`TestCertificateStatus`.
+
+## 2. Отримайте згоду клієнта
+
+<Example example="examples/site/openbanking_test.go#consent" />
+
+`customerIP` це адреса клієнта, а не вашого сервера. Банк вимагає її.
+
+## 3. Прочитайте рахунки
+
+<Example example="examples/site/openbanking_test.go#accounts" />
+
+Операції за рахунком віддає `TransactionsAll`. `FrequencyPerDay` у згоді обмежує, скільки разів на
+добу ви читаєте дані без клієнта, тож рахуйте запити самі.
+
+Повна програма:
+[`examples/openbanking`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/openbanking/main.go).
+
+## Якщо щось пішло не так
+
+| Що сталося | Що зробити |
+|---|---|
+| Помилка TLS замість відповіді | Банк не прийняв сертифікат. Додайте проміжні сертифікати до `CertPEM` і перевірте, чи він для цього середовища. |
+| Згоду відхилено або вона закінчилася | `ConsentStatus` каже, що сталося. Попросіть нову згоду. |
+| `openbanking.ErrUnreadableRow` | Один рахунок не вдалося прочитати, решта прийшли разом із помилкою. |
+| Банк відмовив | Усі причини віддає `openbanking.Messages(err)`. |
+
+Коли клієнт відмовляється від сервісу, відкличте згоду через `RevokeConsent`.

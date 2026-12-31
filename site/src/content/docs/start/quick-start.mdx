@@ -1,18 +1,67 @@
 ---
-title: "Перший запит"
-description: "Отримайте курси валют без токена. Потрібні Go 1.26 і доступ до мережі."
+title: "Швидкий старт: перший запит до monobank на Go"
+description: "Як встановити go-monobank-sdk, отримати курси валют без токена, а потім узяти персональний токен і прочитати власні рахунки та баланс."
+sidebar:
+  order: 2
+  label: "Швидкий старт"
 counterpart: start/quick-start
 ---
 
 import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
 
-Отримайте курси валют без токена. Потрібні Go 1.26 і доступ до мережі.
+За кілька хвилин ви отримаєте курси валют, а потім і власний баланс. Потрібен Go 1.26 або новіший.
+
+<NextRelease />
+
+## 1. Встановіть SDK
 
 ```sh
-go mod init example.org/rates
-go get github.com/OlexiyOdarchuk/go/v2@latest
+mkdir monobank-demo && cd monobank-demo
+go mod init example.org/monobank-demo
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ```
 
-Збережіть програму в `main.go` і виконайте `go run .`. Кешуйте результат щонайменше на п’ять хвилин.
+## 2. Запитайте курси валют
+
+Токен для цього не потрібен. Збережіть код у `main.go`:
 
 <Example example="examples/rates/main.go" />
+
+```sh
+go run .
+```
+
+Програма надрукує, скільки курсів надіслав банк. Банк оновлює їх раз на п’ять хвилин, тож не
+питайте частіше. Як перерахувати суму, показано в посібнику
+[Курси валют](/go/guides/personal/rates/).
+
+## 3. Прочитайте свої рахунки
+
+1. Відкрийте [api.monobank.ua](https://api.monobank.ua/) і увійдіть через застосунок monobank.
+2. Скопіюйте токен. Він відкриває ваш баланс і виписку, тож бережіть його як пароль.
+3. Передайте його програмі через змінну середовища:
+
+```sh
+export MONO_TOKEN=...   # лише в терміналі, не в коді й не в git
+```
+
+Додайте до програми цю функцію. Викличте її з `personal.New(os.Getenv("MONO_TOKEN"))` і
+`os.Stdout`:
+
+<Example example="examples/site/personal_test.go#accounts" />
+
+## Якщо не вийшло
+
+| Що ви бачите | Що зробити |
+|---|---|
+| `403` або `401` | Токен скопійовано не повністю або його замінено новим. Візьміть токен ще раз. |
+| `429` | Рахунки можна читати раз на 60 секунд. Зачекайте хвилину. |
+| `400` і `VPN_BLOCKED` | Вимкніть VPN або спробуйте з іншої мережі. |
+| Помилка мережі | SDK уже повторив запит. Перевірте з’єднання й спробуйте пізніше. |
+
+## Далі
+
+- [Який API потрібен](/go/start/choosing-an-api/) саме для вашої задачі.
+- [Виписка за будь-який період](/go/guides/personal/statements/).
+- [Повідомлення про нові операції](/go/guides/personal/webhooks/) без постійних запитів.

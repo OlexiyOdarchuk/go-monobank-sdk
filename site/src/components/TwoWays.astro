@@ -1,0 +1,15 @@
+---
+// The two ways to take money, next to each other, so that a reader of one guide sees the other.
+// The texts are in two-ways.mjs, which build-llms.mjs reads too.
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { sitePath } from '~theme/here.mjs';
+import { twoWays } from '../../two-ways.mjs';
+
+const locale = Astro.currentLocale === 'en' ? 'en' : 'uk';
+---
+
+<CardGrid>
+  {twoWays[locale].map((way) => (
+    <LinkCard title={way.title} href={sitePath(way.slug, locale)} description={way.description} />
+  ))}
+</CardGrid>

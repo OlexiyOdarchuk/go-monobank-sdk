@@ -1,11 +1,44 @@
 ---
-title: "Виписка компанії"
-description: "Візьміть бізнес-токен на web.monobank.ua. Програма читає залишки й до 50 операцій за сім днів."
+title: "Виписка й баланс рахунку компанії monobank на Go"
+description: "Як програмою прочитати баланс рахунків юридичної особи, вивантажити виписку за довільний період і порахувати надходження через corp-api."
+sidebar:
+  order: 1
+  label: "Виписка компанії"
 counterpart: guides/business/statement
 ---
 
 import Example from '~/components/Example.astro';
 
-Візьміть бізнес-токен на [web.monobank.ua](https://web.monobank.ua/?modal=tokens). Програма читає залишки й до 50 операцій за сім днів.
+**Для чого:** перенести операції компанії до обліку або показати залишок.
 
-<Example example="examples/business/main.go" />
+**Що потрібно:** токен corp-api з [вебкабінету](https://web.monobank.ua/?modal=tokens).
+
+## Порахуйте надходження за період
+
+<Example example="examples/site/business_test.go#statement" />
+
+Клієнт створюється так: `business.New(token)`. Рахунок задається номером IBAN. Період може бути
+будь-яким: SDK сам читає сторінку за сторінкою й віддає операції від найстарішої.
+
+На що зважати:
+
+- суми в копійках, витрати зі знаком мінус;
+- `Status` може бути ще не `DONE`: гроші в дорозі;
+- `Reverse` позначає повернену операцію.
+
+## Дізнайтеся баланс
+
+`client.Accounts(ctx)` повертає рахунки компанії. Баланс беріть через `account.BalanceMoney()`, а не
+з поля `Balance`, бо воно має тип `float64`. Приклад:
+[`examples/business`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/business/main.go).
+
+## Якщо щось пішло не так
+
+| Що ви бачите | Що зробити |
+|---|---|
+| `monobank.ErrUnauthorized` або `ErrForbidden` | Токен неправильний або не має потрібних прав. Персональний сюди не підходить. |
+| `business.ErrInvalidRequest` | Рахунок має бути повним IBAN без пробілів. |
+| `bank.ErrInvalidTimeRange` | Кінець періоду раніше за початок. |
+| Помилка посеред виписки | Сума неповна. Почніть із часу останньої отриманої операції. |
+
+Щоб дізнаватися про надходження одразу, підключіть [вебхук](/go/guides/business/webhook/).

@@ -217,6 +217,13 @@ site-search button[data-open-modal] {
   /* Limits, amounts and sizes line up in a column. */
   font-variant-numeric: tabular-nums;
 }
+/* Go names are long: on a phone they break instead of widening the page. */
+@media (max-width: 50rem) {
+  .sl-markdown-content :is(td, th) :is(code, a),
+  .sl-markdown-content :is(td, th) {
+    overflow-wrap: anywhere;
+  }
+}
 
 .sl-markdown-content :is(th, td) {
   padding: 0.5rem 0.75rem;

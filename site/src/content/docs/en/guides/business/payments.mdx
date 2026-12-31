@@ -1,11 +1,43 @@
 ---
-title: "Prepare a payment"
-description: "Persist the idempotency key with the order before making the request. If it times out, reuse that key for the identical request. Generate a fresh key for a new payment."
+title: "Prepare a payment from a company's monobank account in Go"
+description: "How a program prepares a payment to an IBAN through corp-api for a person to sign in the app, and does not make it twice when an answer is lost."
+sidebar:
+  order: 2
+  label: "Company payments"
 counterpart: guides/business/payments
 ---
 
 import Example from '~/components/Example.astro';
 
-Persist the idempotency key with the order before making the request. If it times out, reuse that key for the identical request. Generate a fresh key for a new payment.
+**What it is for:** the program fills in a payment for an invoice, and a person only checks and signs it. No
+money moves without the signature.
 
-<Example example="business/example_test.go#ExampleClient_PreparePayment" />
+**What you need:** a corp-api token from the [web cabinet](https://web.monobank.ua/?modal=tokens), and the receiver's
+IBAN, company code (ЄДРПОУ) and name.
+
+## Prepare a payment
+
+<Example example="examples/site/business_test.go#payment" />
+
+Fill in `PaymentRequest`: the amount in kopiykas, `Currency` is `"980"`, and `ExternalReference` is your own number of the
+payment. Make the key with `business.NewIdempotencyKey()` and store it with the payment **before** the first call. A
+repeat with the same key makes no second payment, a new key does.
+
+## Learn whether it is signed
+
+`client.PaymentState(ctx, id)` returns one of these states:
+
+- `DRAFT`: the payment waits for a signature;
+- `IN_STATEMENT`: it is done, and the operation is in the [statement](/go/en/guides/business/statement/);
+- `DECLINED`: it was declined.
+
+To avoid asking for the state, use the [webhook](/go/en/guides/business/webhook/).
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The answer was lost, and the payment is not found | Call `preparePayment` again with the same key and `ExternalReference`. |
+| `400` | Check the IBAN, the receiver's code and the purpose. The reason is in `ErrorDescription`. |
+| `monobank.ErrTooManyRequests` | Wait as long as `RetryAfter` of `*monobank.APIError` says. |
+| The person declined the payment | For the corrected payment take a new key and a new `ExternalReference`. |

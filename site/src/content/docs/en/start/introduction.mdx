@@ -1,9 +1,52 @@
 ---
-title: "How the SDK fits together"
-description: "Create one client per credential and environment. Pass the caller’s context to I/O methods."
+title: "monobank SDK for Go: what it is and how it works"
+description: "What go-monobank-sdk can do, which packages it has, how to create a client, where to keep the token, and what to read first."
+sidebar:
+  order: 1
+  label: "Introduction"
 counterpart: start/introduction
 ---
 
-Create one client per credential and environment. Pass the caller’s context to I/O methods.
+import NextRelease from '~/components/NextRelease.astro';
 
-The `bank`, `personal` and `corporate` packages share account and transaction types. The `jar` and `installment` clients have their own HTTP options. [Check error handling](/go/en/solutions/errors-and-retries/).
+go-monobank-sdk lets a Go program work with monobank: read accounts and statements, take payments, get
+messages about new operations. You call a method. The library builds the request, signs it when needed,
+repeats it after a failure and checks the answer.
+
+The project is unofficial: monobank and Universal Bank did not make it and do not support it.
+
+<NextRelease />
+
+## What is in it
+
+The bank has several APIs, and each has its own package. Import only the one you need.
+
+| What you want to do | Package | What gives access |
+|---|---|---|
+| Get exchange rates | `bank` | Nothing |
+| See how much a jar has collected | `jar` | Nothing |
+| Read your own accounts and statements | `personal` | A personal token |
+| Take card payments | `acquiring` | An acquiring token |
+| Work with a company account | `business` | A corp-api token |
+| Sell in installments | `installment` | A store id and a secret |
+| Read customers' accounts with their consent | `corporate` | A provider's key |
+| Work through Open Banking | `openbanking` | A QWAC certificate |
+
+Not sure which one? See [Which API you need](/go/en/start/choosing-an-api/).
+
+## How to use it
+
+1. **Create a client once**, when the program starts, and pass it to the code that needs it. Several
+   goroutines can use one client.
+2. **Pass a `context.Context`** to every call. It limits the time and cancels the request.
+3. **Check the error.** The bank can refuse, and it can also not answer.
+   [Errors and retries](/go/en/solutions/errors-and-retries/) says what to do in each case.
+4. **Do not count money in `float64`.** Amounts come as `money.Money`: a whole number of kopiykas and a
+   currency. See [Money and currencies](/go/en/solutions/money-and-currencies/).
+
+Keep tokens in environment variables or a secret store, not in the code.
+
+## Next
+
+Start with the [quick start](/go/en/start/quick-start/): the first request needs no token. To write
+tests without the bank, use the [fake server](/go/en/start/testkit/).

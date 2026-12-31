@@ -7,12 +7,13 @@
 // understood; anything else fails the build, so a new component cannot silently turn into
 // junk in the text:
 //
-//   - `import` lines are dropped;
+//   - `import` lines and one-line {/* comments */} are dropped;
 //   - <Example example="path/file.go#region" /> becomes a go code block, the same text
 //     the page shows (lib/regions.mjs);
 //   - <Only site="rust">...</Only> keeps the block when it is for sites.current;
 //   - <EndpointMap /> lists each HTTP method and path with its SDK links;
 //   - <NextRelease /> becomes the note about the next release (release.mjs), if there is one;
+//   - <TwoWays /> becomes two links (two-ways.mjs);
 //   - <figure>...</figure> (pictures) is dropped;
 //   - <a href={sitePath('slug')}>text</a> (a page of this site) and
 //     <a href={pageUrl('go', 'en')}>text</a> (a page of either site) become Markdown links;
@@ -27,6 +28,7 @@ import { note } from '../release.mjs';
 import llms from '../llms.config.mjs';
 import { extract, parseReference } from '../lib/regions.mjs';
 import { pageUrl, sites } from '../theme/sites.mjs';
+import { twoWays } from '../two-ways.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(site, '..');
@@ -70,6 +72,9 @@ function toMarkdown(id, body, url, endpoints) {
     return `- ${row.api} ${bank}: ${go.join(', ')}`;
   }).join('\n'));
   text = text.replace(/^<NextRelease \/>$/gm, note.en ? `> ${note.en}` : '');
+  text = text.replace(/^<TwoWays \/>$/gm, twoWays.en.map((way) =>
+    `- [${way.title}](${pageUrl(sites.current, 'en', way.slug)}): ${way.description}`).join('\n'));
+  text = text.replace(/^\{\/\*.*\*\/\}\n/gm, '');
   text = text.replace(/<figure[\s\S]*?<\/figure>\n?/g, '');
   const helpers = { sitePath: (slug, locale) => pageUrl(sites.current, locale, slug), pageUrl };
   text = text.replace(/<a href=\{(\w+)\(([^)]*)\)\}>([^<]*)<\/a>/g, (_, name, args, label) => {

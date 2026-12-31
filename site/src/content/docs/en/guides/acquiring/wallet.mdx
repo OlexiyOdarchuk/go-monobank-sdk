@@ -1,13 +1,42 @@
 ---
-title: "Saved cards"
-description: "Ask the bank to enable tokenization. With customer consent, set SaveCardData.SaveCard when creating the invoice. Wait for created and store the returned WalletID. It may differ from the ID you supplied."
-counterpart: guides/acquiring/testing
+title: "Saved card: one-click payments through monobank"
+description: "How to save a buyer's card with their consent in monobank acquiring and take the next payment without typing the number."
+sidebar:
+  order: 7
+  label: "Saved cards"
+counterpart: guides/acquiring/saved-cards
 ---
 
 import Example from '~/components/Example.astro';
 
-Ask the bank to enable tokenization. With customer consent, set `SaveCardData.SaveCard` when creating the invoice. Wait for `created` and store the returned `WalletID`. It may differ from the ID you supplied.
+**What it is for:** a regular buyer pays without typing the card again.
 
-For a later purchase pass the selected card’s `CardToken` to `WalletPayment`. Use `client` as the `InitiationKind` for a customer-initiated charge. Keep tokens on the server.
+**What you need:** ask monobank support to turn on tokenization for your merchant, and ask the buyer for
+consent.
 
-<Example example="acquiring/docsite_example_test.go#ExampleClient_Wallet" />
+## 1. Save the card during a payment
+
+<Example example="examples/site/acquiring_test.go#save-card" />
+
+Call `savedWallet` when the [webhook](/go/en/guides/acquiring/webhooks/) about the payment comes. Keep the `WalletID` that the
+bank returned: if the card was saved before, it is not the one you sent.
+
+## 2. Take the next payment
+
+<Example example="examples/site/acquiring_test.go#pay-saved" />
+
+If the answer has `TDSUrl`, send the buyer there to confirm the payment. `InitClient` means that the buyer pays
+themselves. When the shop starts the charge, use `InitMerchant`.
+
+`DeleteCard` removes a card.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| `monobank.MayHaveBeenDone(err)` after `WalletPayment` | The money may have been taken. Do not repeat it: find the payment in the statement by `Reference`. |
+| The status is `failure` | The reason is in `FailureReason`. Offer another card. |
+| The status is `processing` | Wait for the webhook or ask `InvoiceStatus`. |
+| `savedWallet` returns an empty string | The card is not saved yet. Wait for the status `created`. |
+
+A card token lets you take money. Keep it only on the server.

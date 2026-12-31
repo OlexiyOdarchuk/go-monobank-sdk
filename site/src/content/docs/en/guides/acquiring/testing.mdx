@@ -1,11 +1,62 @@
 ---
-title: "Test checkout"
-description: "Use a merchant test token in MONO_ACQUIRING_TOKEN. The program creates a 1 UAH invoice. Save its ID with your order. Check payment status on the server."
+title: "Test a monobank acquiring payment without taking money"
+description: "How to get a test token for monobank acquiring, which card to type on the payment page, and what not to do with a test token."
+sidebar:
+  order: 2
+  label: "Testing"
 counterpart: guides/acquiring/testing
 ---
 
 import Example from '~/components/Example.astro';
 
-Use a merchant test token in `MONO_ACQUIRING_TOKEN`. The program creates a 1 UAH invoice. Save its ID with your order. Check payment status on the server.
+**What it is for:** going the whole way of a payment, from the invoice to the webhook, without spending money.
 
-<Example example="examples/acquiring/main.go" />
+## Get a test token
+
+Create a token at [api.monobank.ua](https://api.monobank.ua/). For acquiring it works as a test one. Tell the
+client about it:
+
+<Example example="examples/site/acquiring_test.go#test-mode" />
+
+In `ModeTest` the client does not send the calls that do not work with a test token or change it for
+good. Such a call returns `acquiring.ErrTestMode`.
+
+## Make a payment
+
+```sh
+git clone https://github.com/OlexiyOdarchuk/go-monobank-sdk
+cd go-monobank-sdk
+MONO_ACQUIRING_TOKEN=... go run ./examples/acquiring
+```
+
+The program creates an invoice for 1 hryvnia and prints the address of the payment page. Open it and type any card
+number with a right check digit, such as `4444 4444 4444 4448`, a date in the future and any CVV. Do not type
+your real card. The program shows how the status changes.
+
+Webhooks come with a test token too. The bank needs an address that can be reached from the internet, so use a tunnel
+to try them on your computer. A [test](/go/en/start/testkit/) checks the handler without a tunnel.
+
+{/* The text of acquiring.ErrTestMode links here with the anchors #split-payments and #receipts. Keep the names of both sections. */}
+
+## Split payments
+
+Do not create invoices with `SplitReceiverID` and do not ask for the receivers with a test token. Developers report
+that every later invoice then needs a basket, and a new test token does not undo it. The bank does not
+document this.
+
+If you have a test token to spare, allow such calls with the option `acquiring.WithSplitOnTestToken()`.
+
+## Receipts
+
+`Receipt` does not work with a test token: the bank's documentation says so. Check this step with a
+[test without the bank](/go/en/start/testkit/), or with a real payment of a small amount that you then refund.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `acquiring.ErrTestMode` | The call was not sent. The text of the error and the sections above say why. |
+| An invoice needs `basketOrder` | This token has already been used for split calls. Add a basket to every invoice. |
+| No webhook comes | Check that the address opens from the internet and starts with `https`. |
+
+Before you go live, put the real token in and remove `WithMode`.

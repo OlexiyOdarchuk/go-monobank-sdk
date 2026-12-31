@@ -1,16 +1,78 @@
 ---
-title: "monobank для Go"
-description: "Неофіційний Go SDK для персональних рахунків, бізнесу, платежів і відкритого банкінгу."
+title: "go-monobank-sdk: monobank API для Go"
+description: "Неофіційний SDK для роботи з monobank на Go: виписки, оплата карткою й на банку, вебхуки, рахунки компанії, Покупка частинами, Open Banking."
+template: splash
+hero:
+  title: go-monobank-sdk
+  tagline: "Працюйте з monobank зі своєї програми на Go: читайте виписки, приймайте оплату, отримуйте повідомлення про платежі. Неофіційний SDK для всіх публічних API банку."
+  image:
+    light: ~/assets/brand/go-courier-bare-light.svg
+    dark: ~/assets/brand/go-courier-bare-dark.svg
+    alt: "Гофер Go несе платіжну картку"
+  actions:
+    - text: Перший запит за 5 хвилин
+      link: /go/start/quick-start/
+      variant: primary
+    - text: Який API потрібен
+      link: /go/start/choosing-an-api/
+      variant: secondary
 ---
 
-Неофіційний Go SDK для персональних рахунків, бізнесу, платежів і відкритого банкінгу.
+import { CardGrid, Card, LinkCard } from '@astrojs/starlight/components';
+import TwoWays from '~/components/TwoWays.astro';
 
-[Перший запит без токена](/go/start/quick-start/) · [Вибрати API](/go/start/choosing-an-api/) · [Карта методів](/go/endpoints/)
+## Встановлення
 
-## З чого почати
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
+```
 
-- [Прочитати виписку](/go/guides/personal/statements/) і розрізнити валюту рахунку та покупки.
-- [Отримати подію про платіж](/go/guides/business/webhook/) з перевіркою підпису.
-- [Створити рахунок на оплату](/go/guides/acquiring/testing/) з тестовим токеном.
+Курси валют банк віддає без токена, тож перший запит можна зробити одразу. Далі за
+[швидким стартом](/go/start/quick-start/): токен, рахунки, баланс.
 
-[Довідник Go](https://pkg.go.dev/github.com/OlexiyOdarchuk/go/v2) · [Agent Skill](/go/use-with-ai/)
+## Приймати оплату
+
+<TwoWays />
+
+## Що ще можна зробити
+
+<CardGrid>
+  <LinkCard title="Прочитати рахунки й баланс" href="/go/guides/personal/client-info/" description="Свої рахунки, картки й банки за персональним токеном." />
+  <LinkCard title="Вивантажити виписку" href="/go/guides/personal/statements/" description="За будь-який період: SDK сам ділить його на частини за лімітами банку." />
+  <LinkCard title="Дізнаватися про нові операції" href="/go/guides/personal/webhooks/" description="Вебхук із перевіркою підпису замість постійних запитів." />
+  <LinkCard title="Роздати події кільком програмам" href="/go/guides/personal/webhook-relay/" description="Relay: один вебхук, кілька отримувачів, у кожного свій фільтр і ключ." />
+  <LinkCard title="Показати курс валют" href="/go/guides/personal/rates/" description="Без токена, з точним перерахунком суми." />
+  <LinkCard title="Показати, скільки зібрала банка" href="/go/guides/personal/jars/" description="За посиланням на банку, без токена." />
+  <LinkCard title="Прочитати виписку компанії" href="/go/guides/business/statement/" description="Залишки й операції юридичної особи через corp-api." />
+  <LinkCard title="Готувати платежі компанії" href="/go/guides/business/payments/" description="Програма заповнює платіж, людина підписує його." />
+  <LinkCard title="Продавати частинами" href="/go/guides/installment/order/" description="Покупка частинами: від замовлення до видачі товару." />
+  <LinkCard title="Читати рахунки клієнтів" href="/go/guides/corporate/client-access/" description="API провайдерів: клієнт погоджується у своєму застосунку." />
+  <LinkCard title="Підписати документ" href="/go/guides/corporate/signature/" description="Електронний підпис monoКЕП у застосунку monobank." />
+  <LinkCard title="Підключити Open Banking" href="/go/guides/openbanking/accounts/" description="Для ліцензованих надавачів: згода, рахунки, платежі." />
+</CardGrid>
+
+## Що SDK бере на себе
+
+<CardGrid>
+  <Card title="Збої та повтори" icon="warning">
+    Читання повторюється саме, а платіж надсилається один раз. Помилка каже, чи банк міг його виконати.
+    [Помилки й повтори](/go/solutions/errors-and-retries/).
+  </Card>
+  <Card title="Гроші" icon="list-format">
+    Суми в копійках разом із валютою, без `float64`.
+    [Гроші та валюти](/go/solutions/money-and-currencies/).
+  </Card>
+  <Card title="Токени й дані" icon="padlock">
+    Імена, IBAN і токени не потрапляють у журнал через `fmt` чи `slog`.
+    [Безпека](/go/solutions/security/).
+  </Card>
+  <Card title="Тести без банку" icon="approve-check">
+    Підставний сервер відповідає замість банку й підписує вебхуки.
+    [Як тестувати](/go/start/testkit/).
+  </Card>
+</CardGrid>
+
+Усі методи з посиланнями на документацію банку зібрано в [карті API](/go/endpoints/). Пишете з
+асистентом? Дайте йому [Agent Skill](/go/use-with-ai/).
+
+Цей SDK неофіційний: monobank та Universal Bank його не створювали, не перевіряли й не підтримують.

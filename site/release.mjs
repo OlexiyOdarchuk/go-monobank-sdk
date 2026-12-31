@@ -26,6 +26,6 @@ export const newMethods = new Set(release.ahead ? [
 ] : []);
 
 export const note = release.ahead ? {
-  uk: `Сайт описує гілку main. Частина функцій, як-от relay для вебхуків, з’явиться в наступному випуску після ${release.version}.`,
-  en: `This site describes the main branch. Some functions, such as the webhook relay, come with the next release after ${release.version}.`,
+  uk: `Сайт описує гілку main. Частина функцій, як-от relay для вебхуків, з’явиться в наступному випуску після ${release.version}. Спробувати їх уже зараз: go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`,
+  en: `This site describes the main branch. Some functions, such as the webhook relay, come with the next release after ${release.version}. To try them now: go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`,
 } : {};

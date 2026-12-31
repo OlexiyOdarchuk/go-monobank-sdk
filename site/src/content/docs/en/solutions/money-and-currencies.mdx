@@ -1,11 +1,42 @@
 ---
-title: "Money and currencies"
-description: "Keep integer minor units. Sum amounts separately for each currency."
+title: "Money in Go without float64: kopiykas, currencies and rounding"
+description: "How a program for monobank stores, adds and shows amounts without the errors of float64, and does not mix hryvnias with dollars."
+sidebar:
+  order: 4
+  label: "Money and currencies"
 counterpart: solutions/money-and-currencies
 ---
 
 import Example from '~/components/Example.astro';
 
-Keep integer minor units. Sum amounts separately for each currency.
+`0.1 + 0.2` in `float64` is not `0.3`. So the SDK keeps money as `money.Money`: a whole number of kopiykas (`Minor`) and
+the code of the currency (`Code`).
 
-<Example example="examples/skill/money_test.go" />
+## Calculate an amount
+
+<Example example="examples/site/errors_test.go#money" />
+
+- `money.New(42_00, currency.UAH)` is 42 hryvnias. The first number is always in kopiykas.
+- `ParseMajor` reads text typed by a person, and refuses extra digits instead of rounding.
+- `Add` and `Sub` return an error if the currencies differ. Keep a separate total for each currency.
+- `String()` gives `42.00 UAH`.
+
+The number of minor units depends on the currency: the yen has none, and the Kuwaiti dinar is divided by 1000. `money` takes that into
+account.
+
+## The currency in different APIs
+
+| Where | How it is written |
+|---|---|
+| Personal API, acquiring, corp-api statement | Kopiykas, a whole number |
+| corp-api webhook | Hryvnias with a point: take `AmountMoney()` |
+| Installments | `installment.Money`: `installment.NewMoney(2499, 99)` |
+| Open Banking | A string: `"100.02"` |
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `money: cannot add UAH + 0` | The operation of a statement has no account currency. Call [SetAccountCurrency](/go/en/guides/personal/statements/#which-currency-an-amount-is-in). |
+| `bank.ErrNoRate` | There is no rate for this pair. See [Exchange rates](/go/en/guides/personal/rates/). |
+| The amount is 100 times bigger or smaller | Somewhere hryvnias were passed as kopiykas. `CreateInvoiceRequest.Amount` is in kopiykas too. |

@@ -1,13 +1,40 @@
 ---
-title: "Capture and refunds"
-description: "Check the hold before capturing it. Persist a stable ExtRef in the refund record. If the response is lost, check CancelList. A missing entry leaves the outcome unknown."
-counterpart: guides/acquiring/testing
+title: "Hold: reserve money on a card and take it later"
+description: "How to reserve an amount on a buyer's card with monobank acquiring, take all or a part of it when the goods are ready, or release it."
+sidebar:
+  order: 4
+  label: "Hold"
+counterpart: guides/acquiring/holds
 ---
 
 import Example from '~/components/Example.astro';
 
-Check the hold before capturing it. Persist a stable `ExtRef` in the refund record. If the response is lost, check `CancelList`. A missing entry leaves the outcome unknown.
+**What it is for:** the final amount is known later, or the goods may turn out to be missing. The money is reserved on the card
+and is taken when you confirm it.
 
-<Example example="acquiring/example_test.go#ExampleClient_FinalizeInvoicePartial" />
+## 1. Create an invoice with a hold
 
-<Example example="acquiring/example_test.go#ExampleNewWebhookHandler" />
+Create it as for an [ordinary payment](/go/en/guides/acquiring/accept-payment/) and add
+`PaymentType: acquiring.PaymentHold`. When the buyer pays, the status is `hold`: the money is not yours yet.
+
+## 2. Take the amount or release it
+
+<Example example="examples/site/acquiring_test.go#hold" />
+
+- `FinalizeInvoicePartial` takes the part you name, and the bank gives the rest back to the buyer.
+- `FinalizeInvoice` takes the whole reserved amount. Name it in `Amount` too.
+- `CancelInvoice` releases the whole reserve.
+
+An answer without an error means that the request was accepted. The result comes to the
+[webhook](/go/en/guides/acquiring/webhooks/): the status becomes `success`.
+
+If the shop issues fiscal checks and takes another amount, say in `Items` what it is for.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| `monobank.MayHaveBeenDone(err)` | Do not repeat it. Wait and read `InvoiceStatus`: the money may have been taken. The status `hold` right after a failure proves nothing yet. |
+| `acquiring.ErrInvalidAmount` | The amount is zero or negative. Nothing was sent. |
+| The status is `expired` | The money was not taken in time, and the reserve is gone. Ask the buyer to pay again. |
+| Money already taken has to go back | That is an ordinary [refund](/go/en/guides/acquiring/accept-payment/#3-refund-the-money-if-needed). |

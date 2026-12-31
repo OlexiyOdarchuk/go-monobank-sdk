@@ -1,11 +1,35 @@
 ---
-title: "Credit transfer"
-description: "Initialize cli with a client certificate as in the accounts guide. Supply the amount as a decimal string in InstructedAmount. Check the payment status after creation."
+title: "A payment through monobank Open Banking in Go"
+description: "How a licensed provider makes a transfer from a customer's account, gets their confirmation and learns whether the money has left."
+sidebar:
+  order: 2
+  label: "Payment"
 counterpart: guides/openbanking/payment
 ---
 
 import Example from '~/components/Example.astro';
 
-Initialize `cli` with a client certificate as in the accounts guide. Supply the amount as a decimal string in `InstructedAmount`. Check the payment status after creation.
+**What it is for:** a customer pays from their account to an IBAN, and you create the payment and show its state.
 
-<Example example="openbanking/example_test.go#ExampleClient_CreatePayment" />
+**What you need:** a [client with a QWAC certificate](/go/en/guides/openbanking/accounts/#1-create-a-client).
+
+## Create a payment and check its state
+
+<Example example="examples/site/openbanking_test.go#payment" />
+
+The amount is a string in hryvnias with a point: `"100.02"`. Write an IBAN without spaces. `CreditTransfers` is an ordinary
+transfer, `InstantCreditTransfers` an instant one.
+
+Send the customer to the link you got. If it is empty, the customer confirms the payment in the bank's app.
+
+Ask for the state until `status.TransactionStatus.IsFinal()` returns `true`. The money has left when `IsDebited()`
+returns `true`.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| `monobank.MayHaveBeenDone(err)` after `CreatePayment` | The payment may be registered. Do not create it again automatically. No money moves without the customer's confirmation. |
+| `openbanking.AcceptedError` | The bank accepted the payment, but the answer is not complete. Take `PaymentID` from the result if it is there. |
+| `openbanking.ErrInvalidRequest` | Nothing was sent. The text names the field to correct. |
+| The customer has changed their mind | `CancelPayment` cancels a payment that is not done yet. |

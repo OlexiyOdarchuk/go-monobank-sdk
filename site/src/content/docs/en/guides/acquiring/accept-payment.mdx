@@ -1,0 +1,60 @@
+---
+title: "Take card payments in Go: acquiring for a FOP or a company"
+description: "How a FOP (sole trader) or a company takes payments on a site with monobank acquiring: an invoice, the payment page, the status and a refund."
+sidebar:
+  order: 1
+  label: "Card payments"
+counterpart: guides/acquiring/accept-payment
+---
+
+import Example from '~/components/Example.astro';
+import TwoWays from '~/components/TwoWays.astro';
+
+**What it is for:** selling goods or services on a site. The buyer pays on a monobank page, and the program learns
+that the order is paid.
+
+<TwoWays />
+
+**What you need:** an account of a FOP (a Ukrainian sole trader) or a company, acquiring turned on, and its token from the
+[web cabinet](https://web.monobank.ua/). To try it, a [test token](/go/en/guides/acquiring/testing/) is enough: it takes
+no money.
+
+## 1. Create an invoice
+
+<Example example="examples/site/acquiring_test.go#invoice" />
+
+Create the client like this: `acquiring.New(token)`. Send the buyer to `PageURL` and keep `InvoiceID` with the
+order.
+
+`Reference` has to be new for every attempt to pay. With it you find the payment in the statement if an
+answer is lost.
+
+## 2. Wait for the payment
+
+The bank sends a message to `WebHookURL`. [Payment messages](/go/en/guides/acquiring/webhooks/) shows how to receive
+it. If no message came, ask for the status yourself:
+
+<Example example="examples/site/acquiring_test.go#poll" />
+
+Hand over the goods only when `InvoiceID`, the amount and the currency match the order and the status is
+`success`. A buyer who came back to `RedirectURL` does not confirm a payment.
+
+## 3. Refund the money if needed
+
+<Example example="examples/site/acquiring_test.go#refund" />
+
+To refund the whole amount, call `CancelInvoice`. Money can take several days, so the answer
+`processing` means that the refund was accepted. The result is in `CancelList` of the invoice.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| `CreateInvoice` got no answer | Create a new invoice with a new `Reference`: the buyer has not seen the page of the old one. |
+| The buyer did not pay | An invoice lives for 24 hours, or as long as `Validity` says. To close it earlier, call `RemoveInvoice`. |
+| The status is `failure` | The reason is in `FailureReason` and `ErrCode`. Before a new invoice, close the old one with `RemoveInvoice` and check its status again. |
+| A refund got no answer | Do not repeat it. Look for your `ExtRef` in `CancelList`; if it is not there, check later or in the cabinet. |
+| `acquiring.IsForbidden(err)` | The token is wrong. Acquiring needs its own token, not a personal one. |
+
+Next: [reserving an amount](/go/en/guides/acquiring/holds/), [receipts](/go/en/guides/acquiring/receipts/),
+[comparing with the statement](/go/en/guides/acquiring/reconcile/).

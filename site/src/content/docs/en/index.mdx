@@ -1,16 +1,78 @@
 ---
-title: "monobank for Go"
-description: "An unofficial Go SDK for personal accounts, business banking, payments and Open Banking."
+title: "go-monobank-sdk: the monobank API for Go"
+description: "An unofficial SDK for working with monobank in Go: statements, payments by card and into a jar, webhooks, company accounts, installments, Open Banking."
+template: splash
+hero:
+  title: go-monobank-sdk
+  tagline: "Work with monobank from your Go program: read statements, take payments, get messages about new operations. An unofficial SDK for every public API of the bank."
+  image:
+    light: ~/assets/brand/go-courier-bare-light.svg
+    dark: ~/assets/brand/go-courier-bare-dark.svg
+    alt: "The Go gopher carrying a payment card"
+  actions:
+    - text: First request in 5 minutes
+      link: /go/en/start/quick-start/
+      variant: primary
+    - text: Which API you need
+      link: /go/en/start/choosing-an-api/
+      variant: secondary
 ---
 
-An unofficial Go SDK for personal accounts, business banking, payments and Open Banking.
+import { CardGrid, Card, LinkCard } from '@astrojs/starlight/components';
+import TwoWays from '~/components/TwoWays.astro';
 
-[First request without a token](/go/en/start/quick-start/) · [Choose an API](/go/en/start/choosing-an-api/) · [Endpoint map](/go/en/endpoints/)
+## Install
 
-## Start with a task
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
+```
 
-- [Read a statement](/go/en/guides/personal/statements/) and distinguish account and purchase currencies.
-- [Receive payment events](/go/en/guides/business/webhook/) with signature checks.
-- [Create a checkout invoice](/go/en/guides/acquiring/testing/) with a test token.
+Exchange rates need no token, so you can make the first request at once. Then follow the
+[quick start](/go/en/start/quick-start/): a token, the accounts, the balance.
 
-[Go reference](https://pkg.go.dev/github.com/OlexiyOdarchuk/go/v2) · [Agent Skill](/go/en/use-with-ai/)
+## Take payments
+
+<TwoWays />
+
+## What else you can do
+
+<CardGrid>
+  <LinkCard title="Read accounts and balance" href="/go/en/guides/personal/client-info/" description="Your own accounts, cards and jars with a personal token." />
+  <LinkCard title="Export a statement" href="/go/en/guides/personal/statements/" description="For any period: the SDK divides it by the limits of the bank." />
+  <LinkCard title="Learn about new operations" href="/go/en/guides/personal/webhooks/" description="A webhook with a checked signature instead of constant requests." />
+  <LinkCard title="Give events to several programs" href="/go/en/guides/personal/webhook-relay/" description="A relay: one webhook, several receivers, each with its own filter and key." />
+  <LinkCard title="Show exchange rates" href="/go/en/guides/personal/rates/" description="Without a token, with an exact conversion." />
+  <LinkCard title="Show how much a jar has collected" href="/go/en/guides/personal/jars/" description="By the link to the jar, without a token." />
+  <LinkCard title="Read a company's statement" href="/go/en/guides/business/statement/" description="Balances and operations of a legal entity through corp-api." />
+  <LinkCard title="Prepare company payments" href="/go/en/guides/business/payments/" description="The program fills in a payment, a person signs it." />
+  <LinkCard title="Sell in installments" href="/go/en/guides/installment/order/" description="From the order to handing over the goods." />
+  <LinkCard title="Read customers' accounts" href="/go/en/guides/corporate/client-access/" description="The providers API: the customer agrees in their app." />
+  <LinkCard title="Have a document signed" href="/go/en/guides/corporate/signature/" description="An electronic signature (monoКЕП) in the monobank app." />
+  <LinkCard title="Connect to Open Banking" href="/go/en/guides/openbanking/accounts/" description="For licensed providers: consent, accounts, payments." />
+</CardGrid>
+
+## What the SDK takes care of
+
+<CardGrid>
+  <Card title="Failures and retries" icon="warning">
+    Reading is repeated for you, a payment is sent once. The error tells whether the bank may have done it.
+    [Errors and retries](/go/en/solutions/errors-and-retries/).
+  </Card>
+  <Card title="Money" icon="list-format">
+    Amounts in kopiykas together with the currency, without `float64`.
+    [Money and currencies](/go/en/solutions/money-and-currencies/).
+  </Card>
+  <Card title="Tokens and data" icon="padlock">
+    Names, IBANs and tokens stay out of the log when printed with `fmt` or `slog`.
+    [Security](/go/en/solutions/security/).
+  </Card>
+  <Card title="Tests without the bank" icon="approve-check">
+    A fake server answers instead of the bank and signs webhooks.
+    [How to test](/go/en/start/testkit/).
+  </Card>
+</CardGrid>
+
+The [API map](/go/en/endpoints/) lists all methods with links to the bank's documentation. Do you write with an
+assistant? Give it the [Agent Skill](/go/en/use-with-ai/).
+
+This SDK is unofficial: monobank and Universal Bank did not make, check or endorse it.

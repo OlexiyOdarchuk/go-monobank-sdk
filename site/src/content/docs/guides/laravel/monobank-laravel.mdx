@@ -1,9 +1,72 @@
 ---
-title: "Laravel Go"
-description: "Окремий модуль laravelmonobank потребує Go 1.27. Зареєструйте пакет у застосунку, задайте облікові дані лише потрібних API й перевірте маршрути вебхуків."
+title: "monobank у застосунку на Laravel Go"
+description: "Як підключити monobank до Laravel Go: пакет laravelmonobank, змінні в .env, клієнти в обробниках і готові маршрути вебхуків."
+sidebar:
+  order: 1
+  label: "Підключення"
 counterpart: guides/laravel/monobank-laravel
 ---
 
-Окремий модуль `laravelmonobank` потребує Go 1.27. Зареєструйте пакет у застосунку, задайте облікові дані лише потрібних API й перевірте маршрути вебхуків.
+import NextRelease from '~/components/NextRelease.astro';
 
-[Підключення та змінні оточення](https://github.com/OlexiyOdarchuk/go/tree/main/laravelmonobank)
+**Для чого:** застосунок на [Laravel Go](https://github.com/laravel/go-framework) отримує клієнти
+monobank з `.env` і готові адреси для вебхуків.
+
+**Що потрібно:** Go 1.27 і Laravel Go 0.7. Пакет `laravelmonobank` є окремим модулем:
+
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank
+```
+
+<NextRelease />
+
+## 1. Зареєструйте пакет
+
+```go
+// bootstrap/app.go
+laravel.Options{
+	Packages: []laravel.Package{laravelmonobank.New()},
+}
+```
+
+## 2. Додайте змінні
+
+Задайте лише ті, що потрібні:
+
+| Змінна | Для чого |
+|---|---|
+| `MONOBANK_PERSONAL_TOKEN` | Власні рахунки |
+| `MONOBANK_ACQUIRING_TOKEN` | Оплата карткою |
+| `MONOBANK_ACQUIRING_TEST_TOKEN` | Оплата карткою в тестовому режимі, замість попередньої |
+| `MONOBANK_BUSINESS_TOKEN` | Рахунки компанії |
+| `MONOBANK_INSTALLMENT_STORE_ID` і `MONOBANK_INSTALLMENT_SECRET` | Покупка частинами |
+
+## 3. Візьміть клієнт в обробнику
+
+```go
+client, err := laravelmonobank.From(r).Personal()
+if err != nil {
+	return err // the variable is not set
+}
+info, err := client.ClientInfo(r.Context())
+```
+
+Так само працюють `Acquiring()`, `Business()` та `Installment()`.
+
+## 4. Приймайте вебхуки
+
+Задайте `OnEvent` у налаштуваннях пакета, і маршрут з’явиться сам, поза перевіркою CSRF. Для адреси
+вебхуків персонального API та еквайрингу потрібен секрет, щонайменше 32 символи:
+`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` або `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`. Адресу для банку
+повертає `PersonalWebhookPath()`.
+
+Усі маршрути, налаштування й приклад для corp-api описано в
+[README пакета](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/laravelmonobank/README.md).
+
+## Якщо щось пішло не так
+
+| Що сталося | Що зробити |
+|---|---|
+| Застосунок не стартує | Змінна порожня, секрет закороткий або задано лише половину пари. Назва змінної є в повідомленні. |
+| `laravelmonobank.ErrNotConfigured` | Для цього API не задано змінних. |
+| Обробник відповідає `502` | Відповідь банку не вдалося використати. Подробиці є в журналі. |

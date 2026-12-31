@@ -1,13 +1,16 @@
 ---
-title: "Endpoint map"
-description: "Find an HTTP method and route. Each Go method links to godoc."
+title: "monobank API map: every route and its Go method"
+description: "Which go-monobank-sdk method makes the request you need: a table of the monobank API routes with links to the bank's docs and the Go reference."
+sidebar:
+  label: "API map"
 counterpart: endpoints
 ---
 
-Find an HTTP method and route. Each Go method links to godoc.
-
 import EndpointMap from '~/components/EndpointMap.astro';
 
-[JSON](/go/endpoints-go.json)
+Do you know the route from the bank's documentation? Find it here and open the SDK method that calls it.
+A route links to the bank's documentation, a method name to the Go reference.
+
+The same data is in a [JSON file](/go/endpoints-go.json).
 
 <EndpointMap />

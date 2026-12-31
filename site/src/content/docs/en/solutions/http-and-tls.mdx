@@ -1,11 +1,54 @@
 ---
-title: "HTTP and deadlines"
-description: "Reuse a client across requests. Give each operation a context deadline that includes retries and rate limiter waits. Keep certificate verification enabled on custom transports. Tracing is available in the separate otelmonobank module."
+title: "Timeouts, proxy, logs and tracing of a monobank client in Go"
+description: "How to set up the HTTP client of go-monobank-sdk: a timeout, a proxy, retries, a request log without tokens, OpenTelemetry and the response size."
+sidebar:
+  order: 5
+  label: "HTTP, timeouts and logs"
 counterpart: solutions/http-and-tls
 ---
 
 import Example from '~/components/Example.astro';
 
-Reuse a client across requests. Give each operation a context deadline that includes retries and rate limiter waits. Keep certificate verification enabled on custom transports. Tracing is available in the separate `otelmonobank` module.
+The defaults fit most programs. This page is for those who need their own.
 
-<Example example="examples/rates/main.go" />
+## Set up the client
+
+<Example example="examples/site/errors_test.go#http" />
+
+| What | Default | How to change it |
+|---|---|---|
+| Time of one attempt | 60 seconds, up to 10 of them to connect | `WithHTTPClient` |
+| Attempts | 3 | `WithRetry` |
+| Size of an answer | Up to 64 MiB | `WithMaxResponseSize` |
+| Log | Off | `WithLogger` |
+| Proxy | From the variables `HTTP_PROXY` and `HTTPS_PROXY` | An `http.Transport` of your own |
+
+The timeout is for each attempt. To limit the whole call with its pauses, pass a context with a deadline.
+
+Create a client once: it keeps its connections open. Call `Close()` when you are done.
+
+The log gets the method, the route, the status and the time. It has no token, ids or bodies.
+
+The packages `jar` and `installment` have options of their own with the same names: `jar.WithHTTPClient`,
+`installment.WithRetry`.
+
+## Tracing
+
+There is a separate module for OpenTelemetry:
+
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/otelmonobank
+```
+
+The [reference](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/otelmonobank) shows how to use it.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `context deadline exceeded` | The bank did not answer in time, or there was no time left for the repeats. For a change [check the outcome](/go/en/solutions/errors-and-retries/#if-the-outcome-is-unknown) first. |
+| `monobank.ErrInsecureBaseURL` | The address of a server has to start with `https`. Without it only your own computer is allowed. |
+| `monobank.ErrResponseTooLarge` | The answer is over the limit. Ask for a shorter period or change `WithMaxResponseSize`. |
+| `x509: certificate signed by unknown authority` | The system has no root certificates. In a container install `ca-certificates`. |
+
+Do not turn the check of certificates off.
