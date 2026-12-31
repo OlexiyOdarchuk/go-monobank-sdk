@@ -183,11 +183,11 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //   - nil error: read the response Status. processing means the refund
 //     was accepted and is not finished, success that it is done,
 //     failure that it failed.
-//   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
+//   - an [*monobank.APIError] with a 4xx status other than 408:
 //     the bank refused this attempt; WRONG_CANCEL_AMOUNT also covers a
 //     payment that was already cancelled. The refusal says nothing
 //     about an earlier attempt whose answer was lost.
-//   - any other error, a timeout, a 408, a 429 or a 5xx included: the
+//   - any other error, a timeout, a 408 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically; a refund that is
 //     under way may not be listed yet. Check it later with
 //     [Client.InvoiceStatus].
@@ -235,9 +235,9 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
-//   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
+//   - an [*monobank.APIError] with a 4xx status other than 408:
 //     the bank refused.
-//   - any other error, a timeout, a 408, a 429 or a 5xx included: the
+//   - any other error, a timeout, a 408 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically. An invoice still
 //     in status hold right after the error does not prove the request
 //     was lost, since an accepted request is processed later; wait and
@@ -283,7 +283,7 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 //     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.CancelInvoice], including what
-//     to do after a timeout, a 408, a 429 or a 5xx.
+//     to do after a timeout, a 408 or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequest) (*CancelResponse, error) {
@@ -313,7 +313,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 //     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.FinalizeInvoice], including
-//     what to do after a timeout, a 408, a 429 or a 5xx.
+//     what to do after a timeout, a 408 or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error) {
@@ -406,8 +406,8 @@ func moveMoney[T any](ctx context.Context, c *Client, path string, in any, out *
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries]:
 // if the bank invalidated the invoice and only the answer was lost, a
-// repeat could report that as a failure. After a timeout, a 408, a 429 or
-// a 5xx read [Client.InvoiceStatus]; the docs name no status for an
+// repeat could report that as a failure. After a timeout, a 408 or a 5xx
+// read [Client.InvoiceStatus]; the docs name no status for an
 // invalidated invoice.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--remove
 //

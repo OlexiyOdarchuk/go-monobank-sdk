@@ -48,7 +48,7 @@ type QRCartIdentifierResponse struct {
 // store_order_id was already used — even for a cancelled cart — or
 // the QR code already has an active cart).
 //
-// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// An [*APIError] with a 4xx status other than 408 means the bank
 // refused this request. After any other error from the request the outcome
 // is unknown, and the cart may be attached to the QR code. That includes a
 // timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and

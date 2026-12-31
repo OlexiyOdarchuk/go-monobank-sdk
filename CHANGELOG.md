@@ -702,8 +702,9 @@
   `monobank.NotSent` дає `true`, примітки немає. `*monobank.APIError`, `*installment.APIError` і
   `*url.Error` тоді всередині обгортки: діставайте їх через `errors.As`, а не приведенням типу.
   `os.IsTimeout(err)` і `err.(net.Error)` для такої помилки тепер дають `false`: беріть
-  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. `acquiring.Client.Receipt`
-  з адресою пошти так само каже, що лист могли надіслати.
+  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
+  теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
+  могли надіслати.
 - **Увага: 200 з `errCode` і без даних — помилка кожного виклику, що читає чи змінює (#633).**
   Наприклад, `{"errCode": "X", "list": []}` — уже не порожня виписка. `errText`, номер трасування,
   `null`, порожні рядок, список чи обʼєкт даними не вважаються. Це `*monobank.APIError` зі статусом
