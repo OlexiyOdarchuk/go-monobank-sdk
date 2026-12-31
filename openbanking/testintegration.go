@@ -82,6 +82,14 @@ type CertificateStatusResponse struct {
 	RejectReason string `json:"rejectReason,omitempty"`
 }
 
+func (r *CertificateStatusResponse) lacks() (string, error) {
+	if r.Status == CertApproved && isBlank(r.Certificate) {
+		return "certificate", noField("certificate")
+	}
+
+	return "", nil
+}
+
 // RequestTestCertificate files an application for a test QWAC.
 //
 // Sandbox only. This is the one pair of operations in the API that
@@ -109,7 +117,8 @@ type CertificateStatusResponse struct {
 // counted in characters, is [ErrInvalidRequest], nothing sent; the first
 // such field is named. Blank is empty or whitespace only. That whitespace
 // counts as empty is the SDK's own rule. A CSRPEM that is not a certificate
-// request is refused in the same way.
+// request, or whose key is not ECDSA, which the spec asks for, is refused in
+// the same way.
 //
 // Per the spec the issued test certificate carries the PSD2 roles
 // PSP_AI and PSP_PI, is valid for two years, and works against
@@ -124,7 +133,7 @@ func (c *Client) RequestTestCertificate(
 	if err := in.check(); err != nil {
 		return nil, err
 	}
-	csr, err := csrBase64(in.CSRPEM)
+	csr, err := csrBase64(in.CSRPEM, true)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +171,8 @@ func notProduction(base *url.URL) error {
 
 // csrBase64 returns csr as the spec asks for it: the base64 of the PEM. csr is
 // the PEM or its base64, and one that is already right is returned as it is.
-func csrBase64(csr string) (string, error) {
+// onlyECDSA refuses one with a key of another algorithm.
+func csrBase64(csr string, onlyECDSA bool) (string, error) {
 	const begin = "-----BEGIN "
 	text, encoded := csr, false
 	if !strings.Contains(csr, begin) {
@@ -183,8 +193,12 @@ func csrBase64(csr string) (string, error) {
 		block.Type != "CERTIFICATE REQUEST" && block.Type != "NEW CERTIFICATE REQUEST" {
 		return "", errNotCSR
 	}
-	if _, err := x509.ParseCertificateRequest(block.Bytes); err != nil {
+	request, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
 		return "", errNotCSR
+	}
+	if onlyECDSA && request.PublicKeyAlgorithm != x509.ECDSA {
+		return "", refuse("csrPem", "must have an ECDSA key")
 	}
 	switch {
 	case start != 0 || !isBlank(string(rest)):
@@ -212,12 +226,16 @@ var errNotCSR = refuse("csrPem", "must be one PEM block with a certificate reque
 // [CertificateRequest.CSRPEM].
 //
 // A CSR that is empty or only whitespace is [ErrEmptyID], nothing sent.
-// That whitespace counts as empty is the SDK's own rule.
+// That whitespace counts as empty is the SDK's own rule. The algorithm of the
+// key is not checked here.
+//
+// [CertApproved] without a certificate is an error wrapping
+// [monobank.ErrEmptyResponse].
 func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*CertificateStatusResponse, error) {
 	if isBlank(csrPEM) {
 		return nil, ErrEmptyID
 	}
-	csr, err := csrBase64(csrPEM)
+	csr, err := csrBase64(csrPEM, false)
 	if err != nil {
 		return nil, err
 	}

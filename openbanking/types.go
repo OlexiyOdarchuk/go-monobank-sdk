@@ -538,11 +538,11 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 	}
 	r := transactionWire{
 		TransactionID: lenient.Text(t.TransactionID), BookingDate: lenientDate(t.BookingDate),
-		TransactionAmount: lenientObject[amountWire]{&amountWire{
+		TransactionAmount: lenientObject[amountWire]{value: &amountWire{
 			lenient.Text(t.TransactionAmount.Currency), lenient.Text(t.TransactionAmount.Value),
 		}},
 		Creditor: partyToWire(t.Creditor), Debtor: partyToWire(t.Debtor),
-		CardTransaction: lenientObject[CardTransactionDetails]{t.CardTransaction},
+		CardTransaction: lenientObject[CardTransactionDetails]{value: t.CardTransaction},
 		Remittance:      t.RemittanceInformationUnstructured,
 	}
 	if err := json.Unmarshal(data, &r); err != nil {

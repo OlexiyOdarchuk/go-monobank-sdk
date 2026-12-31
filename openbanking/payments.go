@@ -178,7 +178,9 @@ func (c *Client) CreatePayment(
 	opts.PSU.apply(req.Header)
 	setIfNotEmpty(req.Header, HeaderTPPRedirectURI, opts.TPPRedirectURI)
 
-	return create[CreatePaymentResponse](c, req, "CreatePayment", "paymentId", "transactionStatus")
+	out, err := create[createPaymentWire](c, req, "CreatePayment", "paymentId", "transactionStatus")
+
+	return out.response(), err
 }
 
 // Payment reads back a payment: its status, amount and both parties.
@@ -288,7 +290,9 @@ func (c *Client) StartPaymentAuthorisation(
 	}
 	setIfNotEmpty(req.Header, HeaderTPPSCAApproachPreference, string(opts.SCAApproachPreference))
 
-	return create[StartAuthorisationResponse](c, req, "StartPaymentAuthorisation", "authorisationId", "scaStatus")
+	out, err := create[startAuthorisationWire](c, req, "StartPaymentAuthorisation", "authorisationId", "scaStatus")
+
+	return out.response(), err
 }
 
 // PaymentAuthorisations lists the ids of the authorisation processes
