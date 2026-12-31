@@ -32,12 +32,12 @@ var ErrStatementOverflow = errors.New("bank: statement has too many transactions
 var ErrInvalidTimeRange = errors.New("bank: invalid statement time range")
 
 // ErrStatementRowsUnreadable is matched by [errors.Is] when a statement of
-// personal or corporate has rows with an amount or a currency code that is
-// there but cannot be read. Such a row is not given, because it would look
-// like one of 0; the text names its time and the field. All the other rows
-// come with the error: the range helpers read the rest of the range and give
-// this error at the end. An error that matches only this one leaves nothing
-// else out.
+// personal or corporate has rows that cannot be read: one that is no object, has
+// no id, time or amount, or has one of these, another amount or a currency code
+// of a wrong form. Such a row is not given, because 0 or an empty id would look
+// like data. All the other rows come. There is a [monobank.RowError] for each
+// lost row, which matches this error too; if [errors.As] finds none, more than
+// such rows is missing, because the range was not read to its end.
 var ErrStatementRowsUnreadable = errors.New("bank: some rows of the statement cannot be read")
 
 // StatementOverflowError reports a second that holds

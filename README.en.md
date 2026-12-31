@@ -430,7 +430,7 @@ Every HTTP request counts, the SDK's automatic retries included. To read all pag
 Only a `nil` `ExpiresAt` means no expiry. One that is not `nil` but `IsZero()` means that the
 end is not known: `ExpiresAtText` holds the text that could not be read, or is empty when the
 bank did not send the field.
-`ErrGrantsUnreadable` says that a row was left out; the other grants are read.
+`ErrGrantsUnreadable` says that a row was left out; the other grants are read, and `GrantsIter` goes on.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
@@ -1251,6 +1251,17 @@ cannot be used). It is `true` also when the last answer is a plain 400 and the a
 attempt was lost. Look for the payment first, then decide whether to repeat. It is `false` for reads
 and refusals, and never `true` together with `NotSent`. Ask it of the error the method returned, not
 of an `*APIError` taken out with `errors.As`, nor of a copy of its text.
+
+A row of a list that cannot be read is a `*monobank.RowError` with its number, and the other
+rows come. An iterator goes on after it, so `continue` reads the rest:
+
+```go
+var row *monobank.RowError
+if errors.As(err, &row) {
+    log.Print(err) // the list is not complete
+    continue
+}
+```
 
 `apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
 from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.

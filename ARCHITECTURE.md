@@ -156,10 +156,18 @@ bank may have done the work and that the order has to be read before a repeat. A
 `RejectOrder` about another order are that error too. Ids are compared by `internal/sameid`: two
 UUIDs without regard to case, any other text exactly.
 
-A list whose rows stand alone keeps the readable ones: `openbanking.Accounts` and `Balances`
-(`ErrUnreadableRow`), the operations of `installment.DailyReport` and the returns of `OrderData`
-(`ErrIncompleteResponse`) come beside an error that names the others by position. A row is lost
-only for what it is read for, its id or its money, so that a sum nobody sent is never 0.00.
+One rule holds for the rows of every list (#677; `internal/rowerr`, shared with monobank-rs). A row
+that cannot be read is left out, and the others are given. A call returns them beside an error that
+wraps one `monobank.RowError`, with the index of the row, for each lost one; an iterator yields each
+RowError by itself and goes on. `errors.As` finds a RowError only if nothing but such rows is missing:
+an error that ends a walk or a page early hides those before it (`rowerr.End`) and keeps only their
+text and sentinels (`ErrStatementRowsUnreadable`, `ErrGrantsUnreadable`, `ErrUnreadableRow`,
+`ErrIncompleteResponse`). So a caller who stops at any error loses nothing without knowing, and one who
+goes on after a RowError knows that the list is not complete. The offset, the size of a page and the
+search for repeated pages count the lost rows too, by their text. A row is lost only for what it is
+read for, its id or its money, so that a sum nobody sent is never 0.00. Still an error of the whole
+call are the accounts, jars and clients of `ClientInfo`, the signers of a signature, the nested lists
+of the payslip answers and the ids of `openbanking.PaymentAuthorisations`.
 
 A `corporate` answer without the id, link or status the call is made for is an error that
 wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
@@ -180,7 +188,8 @@ the zero time too, with no text: only null means "no expiry" (agreed with monoba
 A page of grants is read row by row. A number in a text field is kept as text
 and a value of another type is left empty; a row that is
 not an object, null included, is left out and reported by `ErrGrantsUnreadable` beside the rest
-of the page, and `GrantsIter` goes on and reports it last. The lenient decoding of `GrantInfo`,
+of the page, and `GrantsIter` reports it after the page and goes on. A `nextCursor` that cannot be
+read ends the walk. The lenient decoding of `GrantInfo`,
 `MonoIDInfo` and `Signer` is in unexported types: a public `UnmarshalJSON` would be promoted
 into a struct that embeds the type and drop the struct's other fields.
 
@@ -443,18 +452,18 @@ an order the corporate spec says not to rely on, so a full page moves `to` to it
 row by `time`. That one second comes again on the next page, and the drain skips one
 row for each it has given: an equal one, else one with the same id and amount (a hold may
 have settled), else one with the same id and an amount of the same sign (it may have settled
-at another amount), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
+at another amount; 0 goes with either sign), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
 without an id are compared whole, so a hold without one can come twice. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
 `bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
 stops the drain with an error too. The statement calls themselves refuse a `null` answer and
-a row without `id`, `time` or `amount` (`internal/statement.Page`); `bank.Transaction` does
-not, because webhooks decode it as well. A row with an amount, a balance or a currency code that
-cannot be read is left out, because 0 would look like data, and the other rows come with
-`bank.ErrStatementRowsUnreadable`; a row whose `id` or `time` cannot be read is an error of the whole
-page, as it has no place in the walk. For the walk a stand-in keeps the place of a row that is left
-out, so a full page still counts 500, and `Range` gives the error at its end. An open-ended `to` is
+leave out a row without `id`, `time` or `amount`, or with one of these, another amount or a currency
+code that cannot be read (`internal/statement.Page`, `bank.ErrStatementRowsUnreadable`);
+`bank.Transaction` does not, because webhooks decode it as well. For the walk a stand-in keeps the
+place of a lost row, so a full page still counts 500, and `Range` gives its error there. A row without
+a readable time has its place at the end of the window, before the other rows of its page; a full page
+in which no row has a time ends the walk with an error. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -472,7 +481,8 @@ that is not oldest first, or a row outside the period, ends the walk with
 `business.ErrStatementOrder`: the documented order of the iterator is oldest first, so it
 does not page a bank that answers the other way round. A largest page within one second does
 not show the order, so before it is reported as an overflow the walk checks once that nothing
-older was hidden.
+older was hidden. A row that cannot be read or has no time gives its `monobank.RowError` before the
+operations of its page; a full page of nothing else ends the walk.
 
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
@@ -488,7 +498,9 @@ than the one asked for is `monobank.ErrEmptyResponse` (the first one given settl
 bank counts from 0), unless it is the last page in answer to one past the end: that ends the
 walk, as a page without rows and with a `totalPages` below the page asked for does. Rows with such
 a `totalPages` and the `currentPage` asked for contradict each other, and that is the same error,
-also in the first answer of a walk. The same error ends it when more
+also in the first answer of a walk. Without a `currentPage` such a `totalPages` is that error only if
+a row is new (#677): neither given before nor, for a charge without a readable date or a lost row,
+one of the page before, which a bank may give once more. The same error ends it when more
 pages are promised but, in answers without `currentPage`, the same page came three times in a
 row, or ten pages in a row had no new row. A row that an earlier page has given is not given
 again: a subscription by its id, a charge, which has none, by the moment of `chargedAt` with the
@@ -519,8 +531,8 @@ one.
 - A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
   rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
   the SDK does not know is read. In an answer 0 is no currency, as if none had come, and another number is a
-  value that cannot be read: an error of the call in `bank.Client.Rates`, `business.Accounts` and
-  `jar.ByLongID`; a row left out and reported in the statements of `personal` and `corporate` and in the
+  value that cannot be read: an error of the call in `jar.ByLongID`; a row left out and reported in
+  `bank.Client.Rates`, `business.Accounts`, the statements of `personal` and `corporate` and the
   lists of `acquiring`; code 0 in the accounts and jars of `ClientInfo`, `personal.PaymentStatus`,
   `jar.ByShortID`, the statement of `business`, the T2P status and the answers to a payment, which stay
   useful without it. A webhook event with such a number goes to `OnUnparsed`. The filter of the relay
@@ -600,9 +612,9 @@ one.
   data. A write without a body in the spec needs nothing: an empty body or any whole JSON value
   without one of these is a success, and anything else (an HTML page, a body that broke off, which
   could have held one) is an error that says the same (decision of 2026-12-31, shared with
-  monobank-rs). A bad row of `Statement`, `SubscriptionList`,
-  `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
-  others are returned next to an error, so that the answer is not taken for a complete one.
+  monobank-rs). A bad row of any list, or of the refund history in `InvoiceStatus`, is left out, and
+  the others are returned next to an error, so that the answer is not taken for a complete one.
+  `ReconcileStatement` cannot see such rows, so a statement with an error must not go to it.
   `PollInvoice` waits out a 408, a 429, a 5xx but 501 and 505, and a request without a whole answer
   until its deadline; any other error ends it. When the context ends it, the error also wraps the failure
   of the last finished poll, if that one failed (decision of 2026-12-31).

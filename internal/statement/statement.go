@@ -47,8 +47,8 @@ const futureSlack = int64(time.Hour / time.Second)
 //
 // For a row that cannot be read yield gets a [monobank.RowError], in the place
 // that the time of the row gives it, or before the other rows of its page if
-// that time cannot be read or is outside the window; the walk goes on. So a caller who stops at any error
-// has not passed over a row. Such a row without a time can come on two pages, and
+// that time cannot be read or is outside the window; the walk goes on. So a
+// caller who stops at any error has not passed over a row. Such a row without a time can come on two pages, and
 // is then reported twice. A full page without any time ends the walk, as
 // nothing tells what is left of the window.
 func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,

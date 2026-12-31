@@ -242,12 +242,11 @@ func checkPeriod(from, to time.Time) error {
 // bank's clock.
 //
 // An answer of null, not a list, is an error wrapping
-// [monobank.ErrEmptyResponse]. A row without id, time or amount is an error
-// that names its place in the answer. A
-// row whose id or time cannot be read is an error too. One with an amount
-// or a currency code that cannot be read is left out, and the other rows come
-// with an error matching [bank.ErrStatementRowsUnreadable]. Another field of an
-// unexpected JSON type reads as absent.
+// [monobank.ErrEmptyResponse]. A row without id, time or amount is left out,
+// and so is one in which one of these, another amount or the currency code cannot
+// be read. The other rows come with an error that has a [monobank.RowError] for
+// each lost one and matches [bank.ErrStatementRowsUnreadable]. Another field of
+// an unexpected JSON type reads as absent.
 //
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
@@ -311,10 +310,10 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 // rows newer than that hour are not returned, and there is no error, even
 // when to comes from elsewhere (a webhook, a database, the last row).
 //
-// The rows that cannot be read are left out, and an error matching
-// [bank.ErrStatementRowsUnreadable] comes at the end, after the rest of the
-// range. If the error matches nothing else, no other row is missing, and there
-// is no need to call again.
+// The rows that cannot be read, see [Client.Transactions], are left out, and the
+// rest of the range is read. The error then matches
+// [bank.ErrStatementRowsUnreadable]. If [errors.As] finds a [monobank.RowError]
+// in it, nothing but such rows is missing, and there is no need to call again.
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]

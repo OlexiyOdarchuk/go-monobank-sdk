@@ -62,7 +62,7 @@ import (
 //
 // An operation that cannot be read, or has no amount or no time, gives a
 // [monobank.RowError] before the operations of its page, and the iterator goes
-// on. At the second where two pages meet it may be reported twice. A loop that
+// on. Near the second where two pages meet it may be reported twice. A loop that
 // stops there, as the one above, can start again from the last operation it got
 // and has not passed over one. When no operation of a full page has a time, an
 // error wrapping [ErrStatementOrder] ends the iterator. So does an operation

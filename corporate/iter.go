@@ -27,8 +27,14 @@ import (
 // over the sequence starts and fixed for that range. Bounds are counted as in
 // [Client.TransactionsRange]; if from is not after 1970-01-01 UTC or to is before from, the
 // iterator yields one error, which matches [bank.ErrInvalidTimeRange], and
-// stops. An error for rows that cannot be read,
-// [bank.ErrStatementRowsUnreadable], is the last thing it yields.
+// stops.
+//
+// A row that cannot be read, see [Client.Transactions], gives a
+// [monobank.RowError] in the place of the row, or before the rows of its page if
+// its time cannot be read, and the iterator goes on. Two pages can hold the same
+// row without a time, which is then reported twice. The loop above stops at such
+// an error and has not passed over a row; to read the rest, go on after it. Any
+// other error is the last thing the iterator yields.
 func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
