@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -170,7 +169,6 @@ func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out ProviderInfo
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err

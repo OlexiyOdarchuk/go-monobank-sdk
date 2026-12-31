@@ -731,8 +731,10 @@ leave out a row without a field it needs (ID, status, amount, currency) and retu
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
-A 200 with an `errCode` and no data is a refusal by the bank: `acquiring.Code(err)` gives
-the code. For a charge, a refund or another write the outcome is still unknown after it, and
+A 200 with an `errCode` is an error, also with data beside it: `acquiring.Code(err)` gives the
+code, and if the id of what was made is there too, the result comes with the error. The
+exceptions are `InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment`, where the
+`ErrCode` of the answer tells why a payment failed. For a charge, a refund or another write the outcome is still unknown after it, and
 the rules above apply: it does not allow a new attempt.
 
 Before you decide that an order is paid or unpaid:
@@ -1537,8 +1539,8 @@ stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Refunds are checked only with LocalPayment.Refunded set; when there were none,
-// Refunded: &money.Money{} reports every one in cancelList.
+// Refunds are always checked: without LocalPayment.Refunded every one in cancelList is a
+// "refund" mismatch.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or
@@ -1557,6 +1559,7 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
     }
     if e, ok := acquiring.AsAPIError(err); ok { log.Println(e.Code, e.Text) }
 }
+// For a write look at StatusCode first: after a 200 with the code TMR it may have been done.
 
 // 5. Subscription lifecycle classifier that drives grace logic.
 // Keep access during grace only for subscribers who have paid at least once.

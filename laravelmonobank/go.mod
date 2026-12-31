@@ -44,9 +44,9 @@ require (
 )
 
 // Builds against the root module in this repository, which has
-// acquiring.ModeTest and handlers that deduplicate by default; v2.3.0
-// has neither. Consumers of this module do not
-// see the replace (Go ignores it outside the main module), so before
-// laravelmonobank is tagged, the require above must name a released
-// root version that has both.
+// acquiring.ModeTest, business.WebhookHandler and handlers that
+// deduplicate by default; v2.3.0 has none of them. Consumers of this module
+// do not see the replace (Go ignores it outside the main module), so before
+// laravelmonobank is tagged, the require above must name a released root
+// version that has them all.
 replace github.com/OlexiyOdarchuk/go-monobank-sdk/v2 => ../

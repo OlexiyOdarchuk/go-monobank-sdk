@@ -54,7 +54,7 @@ func Balance(r *web.Request) *web.Response {
   Покупки частинами, задані обидві змінні еквайрингу, `MONOBANK_ACQUIRING_TOKEN`
   дорівнює `MONOBANK_PERSONAL_TOKEN` (тестовий токен на місці бойового: оплати не
   списують гроші), секрет шляху вебхука коротший за 32 символи, або маршрут вебхука
-  змонтовано без `OnEvent`, секрету чи його змінних.
+  змонтовано без `OnEvent`, секрету, його змінних чи обов'язкових опцій.
   Повідомлення називає змінну й ніколи її значення. На старті пакет не звертається до
   банку.
 - Будь-яке поле `Config` можна змінити в коді: `laravelmonobank.New(func(cfg
@@ -71,6 +71,7 @@ func Balance(r *web.Request) *web.Response {
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<секрет>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<секрет>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/business` | немає | `business.WebhookHandler` | `monobank.webhooks.business` |
 | `POST /webhooks/monobank/installment` | немає | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 ```go
@@ -93,11 +94,13 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 помилки, що надсилаються сторонньому сервісу, і в рядки журналу, які пишуться під час
 запиту: тримайте їх закритими, як `.env`.
 
-Тіло JSON Laravel читає ще до обробника SDK, тож для нього діє лише межа Laravel:
-`SERVER_BODY_TIMEOUT`, скільки часу тіло може не надсилати нових даних (типово 60 с, 0
-вимикає), а не загальний час. Тіло, яке обробник читає сам, обмежує ще й `BodyTimeout` в
-опціях вебхука, для всього тіла: 0 означає 10 с, від'ємне значення вимикає власну межу
-обробника. Діє та межа, що спливає раніше.
+Тіло читає сам обробник SDK, і JSON теж, ще до того, як його розбирав би Laravel. Тому підписане
+тіло, яке не є правильним JSON, потрапляє в `OnUnparsed` (у Покупки частинами його нема: банк
+отримує 400, а причину дізнається `OnError`), і на запит із правильною адресою відповідає
+обробник. Розмір тіла обмежує `MaxBodyBytes` в опціях вебхука (типово 1 МіБ), а читання всього
+тіла — `BodyTimeout`: 0 означає 10 с, від'ємне значення вимикає власну межу обробника. Діє й
+`SERVER_BODY_TIMEOUT` Laravel, скільки часу тіло може не надсилати нових даних (типово 60 с, 0
+вимикає); спрацьовує та межа, що настає раніше.
 
 Шлях для `personal.Client.SetWebHook` чи `WebHookURL` рахунку дають
 `laravelmonobank.From(ctx).PersonalWebhookPath()` і `AcquiringWebhookPath()`. Вони
@@ -119,6 +122,66 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 
 Повну адресу з хостом дає й `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute,
 secret)`.
+
+Вебхук платежів corp-api монтується, коли задано `cfg.BusinessWebhook.OnEvent`; разом із
+ним обов'язкові `SigningSecrets`, `Tokens` і `OnUnparsed`. Коли задано лише частину з цих
+чотирьох, застосунок не стартує. Секрету в адресі немає: обробник звіряє Bearer-токен,
+який видав ваш застосунок, і підпис HMAC. `MONOBANK_BUSINESS_TOKEN` маршруту не потрібен.
+
+Адресу, за якою банк отримує токени, пакет не монтує: її обслуговує застосунок, найпростіше
+через `business.NewTokenHandler`. Обидві частини зручно тримати у власному пакеті Laravel,
+який читає секрети з `.env` і сам додає `laravelmonobank`.
+
+У `laravel.Options.Packages` додайте `Payments{}`, а `laravelmonobank.New(…)`, якщо він там уже
+є, приберіть і перенесіть його налаштування у функцію нижче. Laravel виконує пакет кожного типу
+лише раз і другий мовчки пропускає: маршруту corp-api тоді не буде, і банк отримає 404.
+
+```go
+// app/payments/package.go
+type Payments struct{}
+
+func (Payments) Register(app *laravel.Registrar) error {
+	env := app.Env()
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{
+			Login:       env.String("PAYMENTS_LOGIN"),
+			TokenSecret: env.String("PAYMENTS_TOKEN_SECRET"), // щонайменше 32 байти
+		}},
+		OnError: reportError,
+	})
+	if err != nil {
+		return err
+	}
+	app.Bare(func(route *routing.Router, _ *config.Config) {
+		route.Post("/webhooks/monobank/business/token", web.WrapHandler(tokens))
+	})
+	app.Packages(laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+		cfg.BusinessWebhook = business.WebhookHandlerOptions{
+			SigningSecrets: []string{env.String("PAYMENTS_SIGNING_SECRET")},
+			Tokens:         tokens.Tokens,
+			OnEvent:        savePayment,
+			OnUnparsed:     saveUnparsed,
+			OnError:        reportError,
+		}
+	}))
+
+	return nil
+}
+```
+
+- Логін і обидва секрети — ті самі тексти, що в `Login`, `TokenSecret` і `SigningSecret`
+  виклику `business.Client.SaveWebhook`. `HookURL` дає `urls.Route(ctx,
+  laravelmonobank.BusinessWebhookRoute)`, а `TokenURL` — адреса вашого маршруту токенів.
+  Банк звертається по токен, поки триває `SaveWebhook`, тож спершу запустіть
+  застосунок з обома маршрутами.
+- Маршрут токенів має бути «голим» (`app.Bare`), як у прикладі: у групі `web` CSRF відповів би
+  банку 403.
+- Збережіть подію в `OnEvent`, а підписане тіло, яке SDK не прочитав, в `OnUnparsed` і лише
+  тоді поверніть `nil`: після 200 банк подію не повторює. Які платежі вважати отриманими,
+  описує godoc `business.WebhookEvent`.
+- Помилка `Tokens` чи дедуплікатора дає банку 503, помилка `OnEvent` чи `OnUnparsed` — 500.
+  Причину отримує лише `OnError`, пакет її в журнал не пише. Вона містить текст помилки
+  вашого сховища, тож перед записом у журнал перевірте, що в ньому немає токенів.
 
 Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
 адресу маршруту передайте в `result_callback` замовлення (її дає
@@ -159,6 +222,76 @@ callback підписано секретом самого магазину, то
   не покриває часу, тож перед дією читайте стан через `OrderState`. Специфікація не
   каже, чи банк повторює callback після помилки: стан замовлення, callback якого не
   прийшов чи не вдався, перевіряйте опитуванням (`OrderState`).
+
+## Зупинка
+
+Під власним сервером Laravel (`laravel.Run`, `App.Serve`) робити нічого не треба, крім одного:
+задайте `SERVER_SHUTDOWN_TIMEOUT`, довший за `EventTimeout` вебхуків. Типові 20 с менші за
+типові 30 с `EventTimeout`, тож Laravel завершив би програму, поки `OnEvent` ще працює.
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=45
+```
+
+Прийнята подія триває щонайбільше `EventTimeout` і ще 7 с: до 3 с очікування, 2 с перевірки
+дедуплікатора і 2 с запису; з relay ще 4 с на його `Record`. З типовим `EventTimeout` це
+37 с, з relay 41 с. `OnEvent`, який не зважає на свій `ctx`, може тривати довше. Час на
+зупинку контейнера задайте ще на кілька секунд більшим.
+
+Коли застосунок стоїть за власним `http.Server`, після його `Shutdown` викличте
+`Monobank.WaitForHandlers`: по HTTP/2 `Shutdown` не чекає на подію, з'єднання якої банк уже
+закрив. Він чекає на всі змонтовані маршрути, а коли `ctx` закінчився раніше, помилка називає
+обробники, що ще працюють. Порядок такий (`mono` — результат `laravelmonobank.New`, `events` —
+ваш relay, якщо він є, з окремим контекстом):
+
+```go
+relayErr := events.Shutdown(relayCtx)
+ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+defer cancel()
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
+	app.Close()) // закриває базу, тож останнім
+```
+
+Relay зупиняє застосунок. Якщо ви самі викликаєте `App.Serve`, зупиніть relay після нього і
+перед `app.Close()`:
+
+```go
+err := app.Serve(ctx, ":8080")
+relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+```
+
+Ці 10 с додаються до `SERVER_SHUTDOWN_TIMEOUT`: врахуйте їх у часі на зупинку контейнера.
+
+`laravel.Run` закриває застосунок сам, тож під ним викличте `Relay.Shutdown` у власному `Tick`:
+
+```go
+laravel.Options{
+	Ticks: []laravel.Tick{{
+		Name:          "relay:stop",
+		Every:         math.MaxInt64, // лише під час зупинки
+		RunOnShutdown: true,
+		Run: func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			return events.Shutdown(ctx)
+		},
+	}},
+}
+```
+
+Власна межа тут потрібна: `ctx` цього `Tick` не має дедлайну, тож із недоступною ціллю
+зупинка тривала б увесь `SERVER_SHUTDOWN_TIMEOUT`. `Tick` виконується в межах цього часу, після
+сервера. Якщо наприкінці його ще працює ваша робота з `laravel.Background`, Laravel не
+запускає `Tick` зовсім, і черга relay губиться без повідомлення. Так само вона губиться, коли
+relay ніхто не зупиняє.
+
+В обох випадках першим зупиняється сервер, а relay до того приймає події й далі. Потім relay
+досилає чергу; що не встиг, відкидає і повідомляє в `OnError` relay. Банк ці події вже не
+повторить, бо отримав 200. Запит `GET /relay/v1/events/next`, що чекає на подію, затримує
+зупинку сервера до 25 с.
 
 ## Версії
 

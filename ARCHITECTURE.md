@@ -42,7 +42,7 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
-internal/errcode       the errCode of a success: refusals, error texts      internal
+internal/errcode       which success is an error for its errCode      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
@@ -218,16 +218,22 @@ The error of a call that changes something says once that the operation may have
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
 adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
-A whole success with a non-empty `errCode` and nothing in its other keys is a refusal of any
-call, read or write, in every package (#633, agreed with monobank-rs on 2026-12-31).
-`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, and a list or an
-object with nothing but these in it do not count. `Client.Do` returns it as an `APIError` with the status of the
-answer, `installment` as `ErrIncompleteResponse` with the code in the text. With a value in
-another key the model reads the answer, and if a field that must be there is missing, the error
-names the `errCode`. An answer without a required field that has an `errCode` is an error: such a
-method marks its call with `errcode.WithoutRequiredField`, and the lists that acquiring does not
-require do the same check in `object.list`. A method that returns only an error reads nothing, so
-there an `errCode` is enough too. `jar` is stricter: any non-empty `errCode` in a 200 is an error.
+A whole success with a non-empty `errCode` is an error of every call, read or write, whatever
+stands beside it (#633, agreed with monobank-rs on 2026-12-31). `Client.Do` returns it as an
+`APIError` with the status of the answer, `installment` as `ErrIncompleteResponse` with the code in
+the text. `internal/errcode` has the rule and the marks of a call: each package sends its requests
+with `Strict`, and `Data` is for the four answers in which the code tells why a payment failed
+(`InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment` in `acquiring`). There it is an
+error only with nothing else beside it, which `lenient.Refusal` finds out: `errText`, a trace id,
+`null`, a blank string, and a list or an object with nothing but these in it do not count. The same
+holds for a caller's own `Client.Do` into something that can show the code (`errcode.Shown`); into a
+model that cannot, any `errCode` is an error, and a decoding error of one that can names the code.
+An error status that the caller expects is the caller's to read. `jar` has a rule of its own: any
+non-empty `errCode` in a 200 is an error.
+
+A write that finds the id of what it made beside the `errCode` returns the result with the error, so
+that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
+in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -473,8 +479,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
-  JSON value came before that. An `errCode` with no data beside it is an
-  `APIError` from the root client. A write without a body in the spec fails only on an `errCode`
+  JSON value came before that. An `errCode` is an `APIError` from
+  the root client, but for the four answers that have it as data. A write without a body in the spec fails only on an `errCode`
   in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
@@ -673,10 +679,10 @@ A deadline set by middleware is replaced. A method a receiver does not take is a
 with `Allow`; only the personal one takes `GET` and `HEAD`, as only its spec describes a
 check with `GET`. Where the deadline cannot be set, the body is read without it and the
 server's own
-timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
-JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
-how long a body may go without new data. When the handler reads the body, the earlier of the
-two ends the read.
+timeouts apply. The routes of `laravelmonobank` are mounted with `Router.Handle`, so the handler
+reads the body there too, before Laravel parses it: a signed body Laravel would refuse with its
+own 400 reaches the handler, and its answers and limits hold. Laravel's `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data, applies as well; the earlier of the two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
@@ -876,6 +882,11 @@ how long it repeats. Events are serialized by payment id, not by key, so `PENDIN
 and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
 function still finishes and is recorded.
 
+`laravelmonobank` mounts this receiver as a bare POST route when its `OnEvent` is set. The
+path is public, as the handler checks the token and the signature
+itself. The application serves the token endpoint and supplies `Tokens`; an error of its
+functions goes only to `OnError`, never to Laravel's log.
+
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
 goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label
@@ -943,6 +954,9 @@ left or `ctx` ends. A delivery counts from the moment its signature is verified 
 function has returned or panicked and the result is recorded; a request whose signature does
 not verify never counts. It stops nothing, and a delivery that arrives meanwhile is waited for
 too. The goroutine that builds a report of undocumented behaviour is not counted.
+`laravelmonobank.Monobank.WaitForHandlers` does it for the routes the package mounted, in turn
+within one `ctx`. Laravel's own server does not need it, as it speaks HTTP/1 only and its stop
+waits for the handlers up to `SERVER_SHUTDOWN_TIMEOUT`; the package adds no shutdown tick.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
@@ -1417,9 +1431,10 @@ field that did not come, puts an `undocopt.Answer` into the call's context (`Wat
 `Decoded` the result: its error is an `undoc.FieldError`, which names the field the call could not
 use, so the report is about that one and not about an optional field that is odd too. A missing
 field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
-sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. So
-is a missing or unreadable field in an answer with an `errCode`, which explains it: `Missing` and
-`Named` add the code to the error instead. No report changes the result of a call, its error, its
+sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
+answer with an `errCode` is an error before it is decoded, so nothing is reported of its fields.
+Four calls of `acquiring` have the code as data beside the state; when such an answer cannot be
+used, the package passes it over itself. No report changes the result of a call, its error, its
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
 `internal/undoc` compares them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.

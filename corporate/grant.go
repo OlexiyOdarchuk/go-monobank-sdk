@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -56,7 +55,6 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out GrantRevokeResponse
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err

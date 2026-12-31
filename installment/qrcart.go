@@ -78,6 +78,9 @@ type QRCartIdentifierResponse struct {
 //     largest int32 ([ErrInvalidProductCount]), or a Sum below 0.01
 //     UAH ([ErrBelowMinimum]).
 //
+// An answer with an errCode is an error. If it has the id too, the result comes
+// with the error: something may have been created.
+//
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
 	if err := checkQRCart(in); err != nil {
@@ -86,6 +89,10 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	var out QRCartIdentifierResponse
 	ctx, seen := undocopt.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
+		if hasErrCode(err) && !isBlank(out.ID) {
+			return &out, mayBeDone(err)
+		}
+
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.ID) {

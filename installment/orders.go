@@ -82,6 +82,9 @@ import (
 // The spec documents 201 for a new order and names no status for a repeated
 // store_order_id, so a 200 with an order_id is a success too.
 //
+// An answer with an errCode is an error. If it has the order_id too, the result comes
+// with the error: something may have been created.
+//
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if err := checkOrder(in); err != nil {
@@ -106,6 +109,10 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
+		if hasErrCode(err) && !isBlank(out.OrderID) {
+			return &CreateOrderResponse{OrderID: out.OrderID}, mayBeDone(err)
+		}
+
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.OrderID) {

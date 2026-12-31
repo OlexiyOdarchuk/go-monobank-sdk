@@ -718,8 +718,10 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 потрібного поля (ID, статусу, суми, валюти) й повертають решту разом із помилкою; так
 само `InvoiceStatus` з історією повернень. Така відповідь неповна.
 
-Відповідь 200, у якій є `errCode` і немає даних, — це відмова банку: код дає
-`acquiring.Code(err)`. Але для списання, повернення чи іншого запису результат після неї
+Відповідь 200 з `errCode` — це помилка, навіть якщо поруч є дані: код дає
+`acquiring.Code(err)`, а якщо поруч є ID створеного, то разом із помилкою приходить і
+результат. Виняток — `InvoiceStatus`, `SyncPayment`, `PaymentDirect` і `WalletPayment`: там
+`ErrCode` у відповіді пояснює невдалу оплату. Але для списання, повернення чи іншого запису результат після неї
 лишається невідомим, і діють правила вище: нову спробу вона не дозволяє.
 
 Перш ніж вирішити, що замовлення оплачене або не оплачене:
@@ -1500,8 +1502,8 @@ stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
-// Повернення звіряються лише із заданим LocalPayment.Refunded; якщо повернень не було,
-// Refunded: &money.Money{} покаже кожне з cancelList.
+// Повернення звіряються завжди: без LocalPayment.Refunded кожне з cancelList — розбіжність
+// "refund".
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або
@@ -1520,6 +1522,7 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
     }
     if e, ok := acquiring.AsAPIError(err); ok { log.Println(e.Code, e.Text) }
 }
+// Для запису спершу дивіться на StatusCode: після 200 з кодом TMR операція могла виконатися.
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
 // Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.
