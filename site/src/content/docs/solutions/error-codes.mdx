@@ -1,13 +1,13 @@
 ---
 title: "Відповіді банку"
 description: "Спершу перевірте HTTP-статус і тип помилки. Для 401 перевірте токен. Для 429 зачекайте до наступного дозволеного запиту. Текст повідомлення банку може змінитися."
-counterpart: "solutions/error-codes"
+counterpart: solutions/error-codes
 ---
 
 import Example from '~/components/Example.astro';
 
 Спершу перевірте HTTP-статус і тип помилки. Для 401 перевірте токен. Для 429 зачекайте до наступного дозволеного запиту. Текст повідомлення банку може змінитися.
 
-<Example file="example_test.go" region="ExampleAPIError" />
+<Example example="example_test.go#ExampleAPIError" />
 
-<Example file="example_test.go" region="ExampleErrUnauthorized" />
+<Example example="example_test.go#ExampleErrUnauthorized" />

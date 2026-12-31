@@ -1,11 +1,11 @@
 ---
 title: "Prepare a payment"
 description: "Persist the idempotency key with the order before making the request. If it times out, reuse that key for the identical request. Generate a fresh key for a new payment."
-counterpart: "guides/business/payments"
+counterpart: guides/business/payments
 ---
 
 import Example from '~/components/Example.astro';
 
 Persist the idempotency key with the order before making the request. If it times out, reuse that key for the identical request. Generate a fresh key for a new payment.
 
-<Example file="business/example_test.go" region="ExampleClient_PreparePayment" />
+<Example example="business/example_test.go#ExampleClient_PreparePayment" />

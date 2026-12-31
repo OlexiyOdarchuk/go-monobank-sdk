@@ -1,11 +1,11 @@
 ---
 title: "Invoice notifications"
 description: "Accept signed notifications only. Match the invoice ID, currency, amount and status against the order before shipping. Compare modification times because notifications can arrive out of order."
-counterpart: "guides/acquiring/testing"
+counterpart: guides/acquiring/testing
 ---
 
 import Example from '~/components/Example.astro';
 
 Accept signed notifications only. Match the invoice ID, currency, amount and status against the order before shipping. Compare modification times because notifications can arrive out of order.
 
-<Example file="acquiring/example_test.go" region="ExampleNewWebhookHandler" />
+<Example example="acquiring/example_test.go#ExampleNewWebhookHandler" />

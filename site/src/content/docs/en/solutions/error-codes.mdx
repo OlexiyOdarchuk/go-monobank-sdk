@@ -1,13 +1,13 @@
 ---
 title: "Bank errors"
 description: "Check the HTTP status and error type first. For 401 check the token. For 429 wait until the next permitted request. The bank may change the error text."
-counterpart: "solutions/error-codes"
+counterpart: solutions/error-codes
 ---
 
 import Example from '~/components/Example.astro';
 
 Check the HTTP status and error type first. For 401 check the token. For 429 wait until the next permitted request. The bank may change the error text.
 
-<Example file="example_test.go" region="ExampleAPIError" />
+<Example example="example_test.go#ExampleAPIError" />
 
-<Example file="example_test.go" region="ExampleErrUnauthorized" />
+<Example example="example_test.go#ExampleErrUnauthorized" />

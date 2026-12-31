@@ -1,7 +1,7 @@
 ---
 title: "Захист даних"
 description: "Завантажуйте токени під час запуску з менеджера секретів. Не передавайте повні URL вебхуків, заголовки та тіла відповідей у логи. Маскування fmt не поширюється на JSON."
-counterpart: "solutions/security"
+counterpart: solutions/security
 ---
 
 import Example from '~/components/Example.astro';
@@ -10,4 +10,4 @@ import Example from '~/components/Example.astro';
 
 Підпис перевіряйте на вихідних байтах до розбору JSON. Зміна пробілів також змінює підписані дані.
 
-<Example file="webhook/example_test.go" region="ExampleVerify" />
+<Example example="webhook/example_test.go#ExampleVerify" />

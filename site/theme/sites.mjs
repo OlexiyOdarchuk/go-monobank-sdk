@@ -1,5 +1,11 @@
-// Theme adapted from OlexiyOdarchuk/monobank-rs at 7c73aa9cac50805fa9581486b3cb7c07e6b422e5.
-// Go uses its GitHub Pages project path. Rust uses the shared domain.
+// The two sister sites. This folder is a copy of site/theme of OlexiyOdarchuk/monobank-rs at
+// 3b112a1c9bb3555d32bf51dc7b24b2a0222f7a3a. Changed here: `current`, the accent in tokens.css
+// and its limit in contrast.mjs, and starlight.css, which has no styles for the animations of
+// the Rust site and one for the picture on the "Rust and Go" card.
+//
+// One host, two paths (decided 2026-12-16): https://monobank.ishawyha.dev/rust/ and /go/.
+// An edge Worker on that host serves the shared hub page and robots.txt at `/` and proxies
+// each path to the GitHub Pages build of its repository, so the pages work only behind it.
 // Every address the site writes (canonical, hreflang, sitemap, og:image, JSON-LD, the
 // Rust | Go switch, llms.txt) is built from the values below.
 import { localeFolder } from './locales.mjs';
@@ -18,8 +24,8 @@ export const sites = {
   go: {
     name: 'Go',
     title: 'go-monobank-sdk',
-    origin: 'https://olexiyodarchuk.github.io',
-    base: '/go-monobank-sdk/',
+    origin: 'https://monobank.ishawyha.dev',
+    base: '/go/',
     repo: 'https://github.com/OlexiyOdarchuk/go-monobank-sdk',
     license: ['MIT'],
   },
@@ -41,7 +47,7 @@ export function pageUrl(key, locale, path = '') {
 
 /**
  * A link from the current site to a page of one site, for the switch: just the path when
- * both sites are on the same host, so the link stays
+ * both sites are on the same host (they are, under `/rust/` and `/go/`), so the link stays
  * on the host it was opened on; the full address otherwise.
  */
 export function linkTo(key, locale, path = '') {

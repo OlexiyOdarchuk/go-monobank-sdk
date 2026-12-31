@@ -1,0 +1,19 @@
+---
+// Text for one of the two sites. The pages that both sites have say the same thing from
+// each side:
+//
+//     <Only site="rust">monobank-rs is a rewrite of go-monobank-sdk.</Only>
+//     <Only site="go">go-monobank-sdk is the original.</Only>
+//
+// Only the block for `sites.current` is rendered. scripts/build-llms.mjs applies the same
+// rule when it writes llms.txt.
+import { sites } from '../../theme/sites.mjs';
+
+interface Props {
+  site: 'rust' | 'go';
+}
+
+const { site } = Astro.props;
+---
+
+{site === sites.current && <slot />}

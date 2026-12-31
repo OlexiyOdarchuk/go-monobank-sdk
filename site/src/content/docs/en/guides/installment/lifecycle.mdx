@@ -1,11 +1,11 @@
 ---
 title: "Order callbacks"
 description: "Verify the signature before processing the body. Persist the order transition before acknowledging the event. Repeated delivery of the same transition must not trigger another shipment."
-counterpart: "guides/installment/lifecycle"
+counterpart: guides/installment/lifecycle
 ---
 
 import Example from '~/components/Example.astro';
 
 Verify the signature before processing the body. Persist the order transition before acknowledging the event. Repeated delivery of the same transition must not trigger another shipment.
 
-<Example file="installment/example_test.go" region="ExampleNewCallbackHandler" />
+<Example example="installment/example_test.go#ExampleNewCallbackHandler" />

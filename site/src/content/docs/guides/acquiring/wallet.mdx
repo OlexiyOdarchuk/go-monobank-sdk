@@ -1,7 +1,7 @@
 ---
 title: "Збережені картки"
 description: "Попросіть банк увімкнути токенізацію. За згодою клієнта задайте SaveCardData.SaveCard під час створення рахунку. Дочекайтесь статусу created і збережіть отриманий WalletID. Банк може повернути інший ID."
-counterpart: "guides/acquiring/testing"
+counterpart: guides/acquiring/testing
 ---
 
 import Example from '~/components/Example.astro';
@@ -10,4 +10,4 @@ import Example from '~/components/Example.astro';
 
 Для наступної оплати передайте `CardToken` вибраної картки до `WalletPayment`. Для оплати за участі покупця вкажіть `InitiationKind` зі значенням `client`. Зберігайте токени на сервері.
 
-<Example file="acquiring/docsite_example_test.go" region="ExampleClient_Wallet" />
+<Example example="acquiring/docsite_example_test.go#ExampleClient_Wallet" />

@@ -3,9 +3,10 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import starlightLinksValidator from 'starlight-links-validator';
 import { defaultLocale, locales } from './theme/locales.mjs';
-import { sites } from './theme/sites.mjs';
+import { other, sites } from './theme/sites.mjs';
 
 const here = sites[sites.current];
+const there = sites[other];
 
 export default defineConfig({
   site: here.origin,
@@ -72,25 +73,72 @@ export default defineConfig({
       // The order follows the reader: start, the API they call, what to get right before
       // production, then the assistant, the other SDK and the project.
       sidebar: [
-        { label: 'Початок', translations: { en: 'Start' }, items: [{ autogenerate: { directory: 'start' } }] },
-        { label: 'Персональний API', translations: { en: 'Personal API' }, items: [{ autogenerate: { directory: 'guides/personal' } }] },
-        { label: 'Еквайринг', translations: { en: 'Acquiring' }, items: [{ autogenerate: { directory: 'guides/acquiring' } }] },
-        { label: 'Бізнес', translations: { en: 'Business' }, items: [{ autogenerate: { directory: 'guides/business' } }] },
-        { label: 'Провайдери', translations: { en: 'Providers' }, items: [{ autogenerate: { directory: 'guides/corporate' } }] },
-        { label: 'Покупка частинами', translations: { en: 'Installment' }, items: [{ autogenerate: { directory: 'guides/installment' } }] },
-        { label: 'Відкритий банкінг', translations: { en: 'Open Banking' }, items: [{ autogenerate: { directory: 'guides/openbanking' } }] },
-        { label: 'Laravel Go', translations: { en: 'Laravel Go' }, items: [{ autogenerate: { directory: 'guides/laravel' } }] },
-        { label: 'Практика', translations: { en: 'Solutions' }, items: [{ autogenerate: { directory: 'solutions' } }] },
-
+        {
+          label: 'Початок',
+          translations: { en: 'Start' },
+          items: [{ autogenerate: { directory: 'start' } }],
+        },
+        {
+          label: 'Персональний API',
+          translations: { en: 'Personal API' },
+          items: [{ autogenerate: { directory: 'guides/personal' } }],
+        },
+        {
+          label: 'Еквайринг',
+          translations: { en: 'Acquiring' },
+          items: [{ autogenerate: { directory: 'guides/acquiring' } }],
+        },
+        {
+          label: 'Бізнес (corp-api)',
+          translations: { en: 'Business (corp-api)' },
+          items: [{ autogenerate: { directory: 'guides/business' } }],
+        },
+        {
+          label: 'API провайдерів',
+          translations: { en: 'Providers API' },
+          items: [{ autogenerate: { directory: 'guides/corporate' } }],
+        },
+        {
+          label: 'Покупка частинами',
+          translations: { en: 'Installments' },
+          items: [{ autogenerate: { directory: 'guides/installment' } }],
+        },
+        {
+          label: 'Open Banking',
+          items: [{ autogenerate: { directory: 'guides/openbanking' } }],
+        },
+        {
+          label: 'Laravel Go',
+          items: [{ autogenerate: { directory: 'guides/laravel' } }],
+        },
+        {
+          label: 'Для продакшну',
+          translations: { en: 'In production' },
+          items: [{ autogenerate: { directory: 'solutions' } }],
+        },
         { slug: 'endpoints' },
         { slug: 'use-with-ai' },
-        { slug: 'rust-and-go' },
+        {
+          // The page that the two sites share. Its label names this SDK first.
+          slug: 'rust-and-go',
+          label: `${here.name} і ${there.name}`,
+          translations: { en: `${here.name} and ${there.name}` },
+        },
         { slug: 'about' },
       ],
-      plugins: [starlightLinksValidator({
-        errorOnInconsistentLocale: true,
-        exclude: ['llms.txt', 'monobank-skill.zip', 'endpoints-go.json'].map(file => here.base + file),
-      })],
+      plugins: [
+        starlightLinksValidator({
+          errorOnInconsistentLocale: true,
+          // Generated files, not pages.
+          exclude: [
+            `${here.base}llms.txt`,
+            `${here.base}llms-full.txt`,
+            `${here.base}llms-small.txt`,
+            `${here.base}monobank-skill.zip`,
+            `${here.base}endpoints-go.json`,
+          ],
+        }),
+      ],
     }),
   ],
 });

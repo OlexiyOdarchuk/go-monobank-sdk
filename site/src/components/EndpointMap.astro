@@ -1,0 +1,54 @@
+---
+import { endpointRows, goLink, isNew } from '../../lib/endpoints.mjs';
+import { release } from '../../release.mjs';
+
+const rows = endpointRows();
+const en = Astro.currentLocale === 'en';
+const names: Record<string, { uk: string; en: string }> = {
+  acquiring: { uk: 'Еквайринг', en: 'Acquiring' },
+  business: { uk: 'Бізнес (corp-api)', en: 'Business (corp-api)' },
+  corporate: { uk: 'API провайдерів', en: 'Providers API' },
+  installment: { uk: 'Покупка частинами', en: 'Installments' },
+  openbanking: { uk: 'Open Banking', en: 'Open Banking' },
+  personal: { uk: 'Персональний API, курси й банки', en: 'Personal API, rates and jars' },
+};
+const name = (api: string) => names[api][en ? 'en' : 'uk'];
+const apis = [...new Set(rows.map((row) => row.api))];
+---
+
+<nav aria-label={en ? 'APIs' : 'Перелік API'}>
+  {apis.map((api) => <a href={`#${api}`}>{name(api)}</a>)}
+</nav>
+{release.ahead && (
+  <p>{en ? `* Not in ${release.version}, comes with the next release.` : `* Немає у ${release.version}, з’явиться в наступному випуску.`}</p>
+)}
+<table>
+  <thead>
+    <tr><th>HTTP · monobank</th><th>Go</th></tr>
+  </thead>
+  {apis.map((api) => (
+    <tbody>
+      <tr><th id={api} colspan="2" scope="rowgroup">{name(api)}</th></tr>
+      {rows.filter((row) => row.api === api).map((row) => (
+        <tr>
+          <td>
+            {row.bank
+              ? <a href={row.bank}><code>{row.method} {row.path}</code></a>
+              : <code>{row.method} {row.path}</code>}
+          </td>
+          <td>
+            {row.items.map((entry) => <a href={goLink(entry)}><code>{entry.package}.{entry.item}</code>{isNew(entry) && ' *'}</a>)}
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  ))}
+</table>
+
+<style>
+  nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+  nav a, td a { margin: 0; }
+  td a { display: block; }
+  th[scope="rowgroup"] { scroll-margin-top: calc(var(--sl-nav-height) + 1rem); }
+  td code { white-space: normal; overflow-wrap: anywhere; }
+</style>

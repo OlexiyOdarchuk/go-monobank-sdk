@@ -1,8 +1,20 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+// Runs before `astro dev` and `astro build`.
+//
+// 1. Copies the brand pictures from ../assets/brand, the only place they live, into
+//    src/assets/brand, and writes the favicon from the courier. The copies are git-ignored.
+// 2. Packs skills/monobank into public/monobank-skill.zip (the "Use with AI" page links it).
+// 3. Copies the endpoint map to public/ and checks the counterparts of the pages.
+// 4. Writes public/llms.txt, llms-full.txt and llms-small.txt from the English pages.
+// The link-preview pictures (public/og-*.png) are committed. monobank-rs renders them with
+// `npm run make-og` of its site.
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sites } from '../theme/sites.mjs';
+import { endpointRows } from '../lib/endpoints.mjs';
+import { buildLlms } from './build-llms.mjs';
 import { buildSkillZip } from './build-skill-zip.mjs';
+import { checkCounterparts } from './rust-pages.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const brand = join(site, '..', 'assets', 'brand');
@@ -35,59 +47,8 @@ await writeFile(join(pictures, 'favicon.svg'), favicon);
 
 const zipped = await buildSkillZip();
 
-// Read the method above the marker, so renaming the method also
-// updates its reference link. A detached marker is a build failure.
-// Pagination helpers delegate to methods already in the map.
-const helpers = new Set([
-  'personal.TransactionsRange', 'personal.TransactionsRangeIter',
-  'corporate.TransactionsRange', 'corporate.TransactionsRangeIter',
-  'business.ContactsAll', 'business.StatementAll', 'business.SearchContactsAll',
-  'acquiring.SubscriptionListAll', 'acquiring.SubscriptionPaymentsAll',
-]);
-const endpoints = [];
-const packages = ['acquiring', 'bank', 'business', 'corporate', 'installment', 'jar', 'openbanking', 'personal'];
-for (const pkg of packages) {
-  const dir = join(site, '..', pkg);
-  for (const file of (await readdir(dir)).sort()) {
-    if (!file.endsWith('.go') || file.endsWith('_test.go')) continue;
-    const lines = (await readFile(join(dir, file), 'utf8')).split('\n');
-    for (const [i, line] of lines.entries()) {
-      const fn = /^func \(\w+ \*?Client\) ([A-Z]\w*)\((.*)/.exec(line);
-      if (!fn || !/^(?:\w+ context\.Context|$)/.test(fn[2])) continue;
-      if (helpers.has(pkg + '.' + fn[1])) continue;
-      // gofmt keeps the opening brace on the last line of the signature.
-      let brace = i;
-      while (brace < lines.length && !lines[brace].endsWith('{')) brace++;
-      const route = /^\/\/ monobank:endpoint (GET|POST|PATCH|PUT|DELETE) (\/\S+)$/.exec(lines[brace+1]?.trim());
-      if (!route) throw new Error(`Missing or malformed endpoint in ${pkg}/${file}:${i+1}`);
-      const item = `Client.${fn[1]}`;
-      const api = ['bank', 'jar'].includes(pkg) ? 'personal' : pkg;
-      const url = `https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/${pkg}#${item}`;
-      endpoints.push({api, method:route[1], path:route[2], package:pkg, item, url});
-    }
-  }
-  if (!endpoints.some(e => e.package === pkg)) throw new Error(`No endpoints for ${pkg}`);
-}
-endpoints.sort((a,b) => a.package.localeCompare(b.package) || a.path.localeCompare(b.path));
-await writeFile(join(site,'public/endpoints-go.json'), JSON.stringify(endpoints, null, 2)+'\n');
-
-const {origin,base,title} = sites.go;
-const llms = [`# ${title}`, '', '> Unofficial Go SDK for monobank. Examples use Go 1.26 and the v2 module path.', '', '## Guides', ''];
-const pages = join(site, 'src/content/docs');
-const files = (await readdir(pages, {recursive:true})).filter(f => f.endsWith('.mdx')).sort();
-for (const file of files) {
-  if (file.startsWith('en/')) {
-    await readFile(join(pages, file.slice(3)));
-    continue;
-  }
-  const english = await readFile(join(pages, 'en', file),'utf8');
-  const name = /^title: (.+)$/m.exec(english)?.[1];
-  if (!name) throw new Error('Missing title: '+file);
-  const path = file.replace(/(index)?\.mdx$/, '').replace(/(.)$/, '$1/');
-  llms.push(`- [${JSON.parse(name)}](${origin}${base}en/${path})`);
-}
-llms.push('', '## Reference', '', `- [Endpoint index](${origin}${base}endpoints-go.json)`,
-  `- [Agent Skill](${sites.go.repo}/blob/main/skills/monobank/SKILL.md)`,
-  '- [Go reference](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2)', '');
-await writeFile(join(site,'public/llms.txt'),llms.join('\n'));
-console.log(`${files.length} pages, ${endpoints.length} methods, ${zipped} skill files`);
+// The endpoint map, published as it is: the Rust site reads it too.
+await copyFile(join(site, 'src', 'data', 'endpoints-go.json'), join(site, 'public', 'endpoints-go.json'));
+const counterparts = await checkCounterparts();
+const llmsPages = await buildLlms(endpointRows());
+console.log(`prepare: copied ${used.length} pictures and wrote the favicon, packed ${zipped} files of the skill, wrote llms.txt from ${llmsPages} pages, ${counterparts} pages have a counterpart`);

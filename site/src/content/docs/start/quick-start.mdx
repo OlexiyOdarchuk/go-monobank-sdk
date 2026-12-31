@@ -1,7 +1,7 @@
 ---
 title: "Перший запит"
 description: "Отримайте курси валют без токена. Потрібні Go 1.26 і доступ до мережі."
-counterpart: "start/quick-start"
+counterpart: start/quick-start
 ---
 
 import Example from '~/components/Example.astro';
@@ -10,9 +10,9 @@ import Example from '~/components/Example.astro';
 
 ```sh
 go mod init example.org/rates
-go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@latest
+go get github.com/OlexiyOdarchuk/go/v2@latest
 ```
 
 Збережіть програму в `main.go` і виконайте `go run .`. Кешуйте результат щонайменше на п’ять хвилин.
 
-<Example file="examples/rates/main.go" />
+<Example example="examples/rates/main.go" />

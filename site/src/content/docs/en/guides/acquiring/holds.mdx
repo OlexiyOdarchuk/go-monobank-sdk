@@ -1,13 +1,13 @@
 ---
 title: "Capture and refunds"
 description: "Check the hold before capturing it. Persist a stable ExtRef in the refund record. If the response is lost, check CancelList. A missing entry leaves the outcome unknown."
-counterpart: "guides/acquiring/testing"
+counterpart: guides/acquiring/testing
 ---
 
 import Example from '~/components/Example.astro';
 
 Check the hold before capturing it. Persist a stable `ExtRef` in the refund record. If the response is lost, check `CancelList`. A missing entry leaves the outcome unknown.
 
-<Example file="acquiring/example_test.go" region="ExampleClient_FinalizeInvoicePartial" />
+<Example example="acquiring/example_test.go#ExampleClient_FinalizeInvoicePartial" />
 
-<Example file="acquiring/example_test.go" region="ExampleClient_CancelInvoicePartial" />
+<Example example="acquiring/example_test.go#ExampleNewWebhookHandler" />
