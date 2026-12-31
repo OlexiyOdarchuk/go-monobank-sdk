@@ -54,6 +54,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -143,10 +144,13 @@ func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.St
 				}
 			}
 		}
-		txs, err := c.Transactions(ctx, accountID, from, to)
+		page, err := c.statementPage(ctx, accountID, from, to)
 		last = c.clock()
+		if err != nil {
+			return nil, err
+		}
 
-		return txs, err
+		return page.All, nil
 	}
 }
 
@@ -172,7 +176,9 @@ func (c *Client) Close() error { return c.c.Close() }
 // (name, accounts, jars). Rate limit per the spec: "не частіше ніж 1
 // раз у 60 секунд". An answer without clientId, {} and null included, is
 // an error wrapping [monobank.ErrEmptyResponse]; the [bank.ClientInfo]
-// beside it holds what could be read.
+// beside it holds what could be read. An optional field of an unexpected JSON
+// type reads as absent; a list of accounts, jars or managed clients, or an id
+// in it, that cannot be read is an error.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	ctx, seen := undocopt.Watch(ctx)
@@ -182,7 +188,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out bank.ClientInfo
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, lenient.Into(&out, lenient.ClientInfo("clientId")...), http.StatusOK); err != nil {
 		return nil, err
 	}
 	// Here and not in bank.ClientInfo: the corporate API leaves clientId
@@ -199,9 +205,13 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 const maxStatementPeriod = 2_682_000
 
 // checkPeriod refuses a period that the bank does not serve in one call, in
-// the whole seconds that are sent. A zero to is the bank's clock, so only
-// the bank can check that one.
+// the whole seconds that are sent, and a from that was not set (see
+// [statement.CheckFrom]). A zero to is
+// the bank's clock, so only the bank can check that one.
 func checkPeriod(from, to time.Time) error {
+	if err := statement.CheckFrom(from); err != nil {
+		return err
+	}
 	if to.IsZero() {
 		return nil
 	}
@@ -229,20 +239,33 @@ func checkPeriod(from, to time.Time) error {
 // [Client.TransactionsRange] to read all pages, even for a short but
 // busy period. Rate limit: 1 call per 60 s per token.
 //
-// A to that is not after from in whole seconds, or is more than
+// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not after from in whole seconds or is more than
 // 2682000 s after it, is an error matching [bank.ErrInvalidTimeRange], and
 // nothing is sent. A period with a zero to is not checked: it ends by the
 // bank's clock.
 //
 // An answer of null, not a list, is an error wrapping
 // [monobank.ErrEmptyResponse]. A row without id, time or amount is an error
-// that names its place in the answer.
+// that names its place in the answer. A
+// row whose id or time cannot be read is an error too. One with an amount
+// or a currency code that cannot be read is left out, and the other rows come
+// with an error matching [bank.ErrStatementRowsUnreadable]. Another field of an
+// unexpected JSON type reads as absent.
 //
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
+	page, err := c.statementPage(ctx, accountID, from, to)
+	if err != nil {
+		return nil, err
+	}
+
+	return page.Rows, page.Refused()
+}
+
+func (c *Client) statementPage(ctx context.Context, accountID string, from, to time.Time) (*statement.Page, error) {
 	if err := checkAccountID(accountID); err != nil {
 		return nil, err
 	}
@@ -260,12 +283,12 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	req = req.WithContext(limitkey.With(ctx, "/personal/statement"))
-	var out statement.Page
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	out := new(statement.Page)
+	if err := c.do(req, out, http.StatusOK); err != nil {
 		return nil, err
 	}
 
-	return out.Rows, nil
+	return out, nil
 }
 
 // TransactionsRange returns the statement for an arbitrary range,
@@ -277,8 +300,8 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
 // dropped, and to equal to from returns the transactions of that
-// second. If to is before from (with a zero to, if from is in the
-// future), the error matches [bank.ErrInvalidTimeRange] and nothing is
+// second. If from is not after 1970-01-01 UTC or to is before from (with a zero to, if from is in
+// the future), the error matches [bank.ErrInvalidTimeRange] and nothing is
 // fetched.
 //
 // A to more than an hour ahead of the clock is cut to that hour, because
@@ -286,6 +309,11 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // [bank.ErrInvalidTimeRange]. So if the clock is more than an hour behind,
 // rows newer than that hour are not returned, and there is no error, even
 // when to comes from elsewhere (a webhook, a database, the last row).
+//
+// The rows that cannot be read are left out, and an error matching
+// [bank.ErrStatementRowsUnreadable] comes at the end, after the rest of the
+// range. If the error matches nothing else, no other row is missing, and there
+// is no need to call again.
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
@@ -373,6 +401,10 @@ type webhookRequest struct {
 // later events go to it. Support also said no test request is sent when
 // the personal address is set; a server that answers a GET with 200
 // anyway does no harm.
+//
+// Nothing in the answer is needed: an empty body or any JSON value without an
+// error is a success. Another body, such as an HTML page, is an error that says
+// that the operation may have been done.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	if err := checkWebHookURI(uri); err != nil {
@@ -500,11 +532,13 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, nil, http.StatusOK, http.StatusNoContent)
+
+	return c.do(req, new(errcode.Unneeded), http.StatusOK, http.StatusNoContent)
 }
 
-// do is [monobank.Client.Do] of this package: an errCode in the answer is an
-// error whatever stands beside it, see package errcode.
+// do is [monobank.Client.Do] of this package: an errCode, an errorCode or an
+// errorDescription in the answer is an error whatever stands beside it, see
+// package errcode.
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
 	*req = *req.WithContext(errcode.Strict(req.Context()))
 

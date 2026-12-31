@@ -42,7 +42,8 @@ const (
 	clientInfoJSON  = `{"clientId":"SECRET","name":"SECRET","permissions":"psfj","accounts":[` + accountJSON + `],"jars":[]}`
 	statementJSON   = `[{"id":"SECRET","time":1700000000,"description":"SECRET","mcc":"5411","amount":-100,"operationAmount":-100,"currencyCode":980,"counterEdrpou":123}]`
 	paymentJSON     = `{"paymentId":"SECRET","externalId":"SECRET","status":"ENUM(success)","amount":10000,"ccy":980,"legs":[{"maskedPan":"SECRET","amount":1,"status":"success"}]}`
-	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)"}`
+	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)","renameRequest":{"id":"SECRET","status":"review"}}`
+	signatureJSON   = `{"requestId":"SECRET","documents":[{"name":"SECRET","hash":"SECRET","status":"ENUM(pending)","signers":[{"name":"SECRET","tin":123}]}]}`
 	businessAccJSON = `{"iban":"SECRET","currency":980,"balance":12.5}`
 	businessRowJSON = `{"id":"SECRET","time":1700000000,"amount":100,"currencyCode":"980","status":"ENUM(DONE)","counterName":"SECRET"}`
 	contactJSON     = `{"id":"SECRET","leClientID":5,"fullName":"SECRET","inn":"SECRET","documentType":"ENUM(ID_CARD)","iban":"SECRET"}`
@@ -74,12 +75,15 @@ var answers = map[string]string{
 	"POST /personal/payment/status":                 paymentJSON,
 	"POST /personal/payment/cancel":                 paymentJSON,
 
-	"corporate.Client.CheckAuth":              "", // it does not look at the body
+	// The answer has to be about the payment or the request that was asked for.
+	"personal.Client.PaymentStatus":           strings.Replace(paymentJSON, "SECRET", callID, 1),
+	"personal.Client.CancelPayment":           strings.Replace(paymentJSON, "SECRET", callID, 1),
+	"corporate.Client.SignatureStatus":        strings.Replace(signatureJSON, "SECRET", callID, 1),
 	"corporate.Client.MonoID":                 `{"clientId":"SECRET","fName":"SECRET","gender":"ENUM(man)","inn":123}`,
 	"POST /personal/auth/request":             `{"tokenRequestId":"SECRET","acceptUrl":"https://mbnk.app/SECRET"}`,
 	"GET /personal/auth/request":              `{"validUntil":"2026-01-02T15:04:05Z","prolongStatus":"ENUM(waitDecision)"}`,
 	"GET /personal/corp/grants":               `{"grants":[{"requestIdMask":"SECRET","name":"SECRET","grantedAt":"2026-01-02T15:04:05Z"}]}`,
-	"POST /personal/corp/grants/revoke":       `{"requestId":"SECRET","expiresAt":"SECRET"}`,
+	"POST /personal/corp/grants/revoke":       `{"requestId":"` + callID + `","expiresAt":"SECRET"}`,
 	"POST /personal/auth/registration":        `{"status":"ENUM(New)"}`,
 	"POST /personal/auth/registration/status": `{"status":"ENUM(Approved)","keyId":"SECRET"}`,
 	"POST /personal/auth/registration/cancel": `{"status":"ENUM(Canceled)"}`,
@@ -88,7 +92,7 @@ var answers = map[string]string{
 	"POST /personal/corp/rename/cancel":       providerJSON,
 	"POST /personal/corp/update":              providerJSON,
 	"POST /personal/signature/create":         `{"requestId":"SECRET","deeplink":"https://mbnk.app/SECRET"}`,
-	"GET /personal/signature/status":          `{"requestId":"SECRET","documents":[{"name":"SECRET","hash":"SECRET","status":"ENUM(pending)","signers":[{"name":"SECRET","tin":123}]}]}`,
+	"GET /personal/signature/status":          signatureJSON,
 
 	"GET /ext/v1/accounts":                               `[` + businessAccJSON + `]`,
 	"GET /ext/v1/accounts/{IBAN}":                        businessAccJSON,

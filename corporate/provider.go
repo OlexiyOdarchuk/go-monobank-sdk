@@ -6,8 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // RenameStatus is the state of a company name change request, the
@@ -162,16 +165,40 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // request and only the answer was lost, a retry could report a
 // cancellation that worked as a failure. After a timeout or a 5xx the
 // request may already be canceled: [Client.GetSettings] shows the state
-// of the name change request in [Settings.RenameRequest].
+// of the name change request in [Settings.RenameRequest]. Look there too after
+// an answer without renameRequest, which is an error wrapping
+// monobank.ErrEmptyResponse. Another field of an unexpected JSON type reads
+// as absent.
+//
+// A nil error means only that the bank took the call. The request in the answer can be one
+// that was declined, not canceled, so check
+// [RenameRequestView.Status] of the result.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out ProviderInfo
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out).Once(), http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+
+	return &out, requireRename(seen, &out, "the name change may have been canceled")
+}
+
+// requireRename returns an error for an answer to a rename call that does not
+// have the request the call was about. may says what may have been done.
+func requireRename(seen *undocopt.Answer, out *ProviderInfo, may string) error {
+	if out.RenameRequest != nil && *out.RenameRequest != (RenameRequestView{}) {
+		return nil
+	}
+
+	return renameUnknown(seen.Missing("renameRequest", nofield.Error("corporate: the response has no renameRequest")), may)
+}
+
+func renameUnknown(err error, may string) error {
+	return fmt.Errorf("%w; %s, look at RenameRequest of GetSettings", err, may)
 }

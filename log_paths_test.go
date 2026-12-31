@@ -141,10 +141,10 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 		body, want string
 		call       func(...monobank.Option) error
 	}{
-		"personal": {`{"name":7,"accounts":[{"balance":"` + value + `"}]}`, `field "name"`, func(o ...monobank.Option) error {
+		"personal": {`{"clientId":["` + value + `"],"name":7}`, `field "clientId"`, func(o ...monobank.Option) error {
 			return fails(personal.New("tok", o...).ClientInfo(ctx))
 		}},
-		"a type that decodes itself": {`{"accounts":[{"balance":"` + value + `"}]}`, `field "accounts[0].balance"`, func(o ...monobank.Option) error {
+		"a type that decodes itself": {`{"clientId":"c","accounts":[{"id":["` + value + `"]}]}`, `field "accounts[0].id"`, func(o ...monobank.Option) error {
 			return fails(personal.New("tok", o...).ClientInfo(ctx))
 		}},
 		"payment": {`["` + value + `"]`, "not a JSON object", func(o ...monobank.Option) error {
