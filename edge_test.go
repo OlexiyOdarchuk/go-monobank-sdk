@@ -25,22 +25,13 @@ func TestAPIError_ErrorContainsMethodURLAndStatus(t *testing.T) {
 		URL:                 "https://api.monobank.ua/personal/webhook",
 		StatusCode:          http.StatusUnauthorized,
 		ExpectedStatusCodes: []int{http.StatusOK},
-		Body:                []byte(`{"errorDescription":"bad token"}`),
+		ErrorDescription:    "bad token",
 	}
 	s := e.Error()
 	assert.Contains(t, s, http.MethodPost)
 	assert.Contains(t, s, "/personal/webhook")
 	assert.Contains(t, s, "HTTP 401")
 	assert.Contains(t, s, "bad token")
-}
-
-func TestAPIError_truncatesLongBody(t *testing.T) {
-	long := bytes.Repeat([]byte{'x'}, 1024)
-	e := &APIError{StatusCode: 500, Body: long}
-	s := e.Error()
-	// truncate keeps 256 chars + the ellipsis marker.
-	assert.Contains(t, s, "…")
-	assert.Less(t, len(s), 1024)
 }
 
 // --- SetBaseURL / WithBaseURL ---

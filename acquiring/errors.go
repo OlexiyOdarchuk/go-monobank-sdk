@@ -77,10 +77,9 @@ const (
 
 // APIError is the typed view of an acquiring error response. The
 // base [monobank.Client] surfaces every non-2xx as
-// *[monobank.APIError], which has the `errCode` in its ErrorCode but not
-// the text: it reads the personal/corporate `errorDescription`, while
-// acquiring ships {"errCode": "...", "errText": "..."}. [AsAPIError]
-// bridges the two: it pulls the underlying *monobank.APIError out of an
+// *[monobank.APIError], which has the `errCode` in its ErrorCode and the
+// `errText` in its ErrorDescription. [AsAPIError] gives them their types and
+// predicates: it pulls the underlying *monobank.APIError out of an
 // error chain and parses its body into this richer type.
 //
 // APIError wraps the underlying transport error, so

@@ -82,6 +82,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -142,6 +143,12 @@ var ErrInvalidUserAgent = errors.New("jar: invalid User-Agent")
 // balances and owner names. Use [WithInsecureBaseURL] to opt in for
 // debugging through a recorded proxy.
 var ErrInsecureBaseURL = errors.New("jar: base URL must be https for non-loopback hosts")
+
+// ErrInvalidBaseURL is returned by [New] when [WithAPIBaseURL] or
+// [WithSendBaseURL] was given something other than an absolute URL with a
+// host, or one with user info, a query, a fragment or a port outside
+// 1..65535. The error text does not repeat the value.
+var ErrInvalidBaseURL = errors.New("jar: invalid base URL")
 
 // MaxResponseBytes is the cap on response size. Jar-endpoint bodies
 // are tiny (<10 KiB); 1 MiB leaves plenty of headroom.
@@ -285,8 +292,9 @@ type Info struct {
 	OwnerName string `json:"ownerName"`
 	OwnerIcon string `json:"ownerIcon"`
 	Amount    int64  `json:"amount"`
-	Goal      int64  `json:"goal"`
-	Currency  int    `json:"currency"`
+	// Goal is 0 when the jar has none, and when it could not be read.
+	Goal     int64 `json:"goal"`
+	Currency int   `json:"currency"`
 	// Description is the owner's text about the jar, empty without one.
 	Description string `json:"description"`
 	// Closed reports that the owner closed the jar. False can also mean
@@ -306,7 +314,7 @@ func (i Info) Money() money.Money {
 }
 
 // GoalMoney returns the jar's Goal as a typed [money.Money]. A zero
-// Goal means the jar has no target set.
+// Goal means the jar has no target set, or one that could not be read.
 func (i Info) GoalMoney() money.Money {
 	return money.New(i.Goal, currency.Code(i.Currency))
 }
@@ -314,6 +322,9 @@ func (i Info) GoalMoney() money.Money {
 // SendInfo is the subset of fields from send.monobank.ua/api/handler
 // (c="hello"). This endpoint returns a different format from
 // /bank/jar — the field names differ, so we keep a separate type.
+//
+// A field that could not be read, because its JSON type is another one, is
+// zero, JarGoal included; HasJarAmount tells that of the balance.
 //
 // In logs and fmt output it is masked: see [SendInfo.LogValue].
 type SendInfo struct {
@@ -346,17 +357,23 @@ type SendInfo struct {
 
 // UnmarshalJSON extracts longJarId/extJarId — different versions
 // use different field names — reads the currency as text or as a number,
-// notes whether jarAmount is there, and embeds the rest of SendInfo in a
-// single decode pass.
+// notes whether jarAmount is there, and leaves a field that the caller can
+// do without empty when its JSON type is another one.
 func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	type raw SendInfo
 	aux := struct {
 		raw
-		LongJarID string           `json:"longJarId"`
-		ExtJarID  string           `json:"extJarId"`
-		JarAmount *int64           `json:"jarAmount"`
-		Currency  json.RawMessage  `json:"currency"`
-		OwnerName optional[string] `json:"ownerName"`
+		LongJarID   string           `json:"longJarId"`
+		ExtJarID    string           `json:"extJarId"`
+		JarAmount   *int64           `json:"jarAmount"`
+		Currency    json.RawMessage  `json:"currency"`
+		Name        optional[string] `json:"name"`
+		Description optional[string] `json:"description"`
+		Avatar      optional[string] `json:"avatar"`
+		JarGoal     optional[int64]  `json:"jarGoal"`
+		JarStatus   optional[string] `json:"jarStatus"`
+		IsTrusted   optional[bool]   `json:"isTrusted"`
+		OwnerName   optional[string] `json:"ownerName"`
 	}{}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -366,7 +383,9 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
 	}
 	s.Currency = readCurrency(aux.Currency)
-	s.OwnerName = aux.OwnerName.V
+	s.Name, s.Description, s.Avatar = aux.Name.V, aux.Description.V, aux.Avatar.V
+	s.JarGoal, s.JarStatus = aux.JarGoal.V, aux.JarStatus.V
+	s.IsTrusted, s.OwnerName = aux.IsTrusted.V, aux.OwnerName.V
 	switch {
 	case aux.LongJarID != "":
 		s.LongJarID = aux.LongJarID
@@ -480,7 +499,8 @@ type Client struct {
 // does not follow redirects, and that retries [Client.ByLongID] and
 // [Client.ByShortID] by default (see [WithRetry]). It returns an error
 // when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
-// a non-loopback host (override with [WithInsecureBaseURL]), or when
+// a non-loopback host (override with [WithInsecureBaseURL]) or one that is
+// not a plain absolute URL ([ErrInvalidBaseURL]), or when
 // [WithUserAgentPrefix] was given a value that cannot be sent.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
@@ -501,6 +521,12 @@ func New(opts ...Option) (*Client, error) {
 			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, redact.URL(c.sendBase))
 		}
 	}
+	if problem := baseurl.Problem(c.apiBase); problem != "" {
+		return nil, fmt.Errorf("%w: apiBase: %s", ErrInvalidBaseURL, problem)
+	}
+	if problem := baseurl.Problem(c.sendBase); problem != "" {
+		return nil, fmt.Errorf("%w: sendBase: %s", ErrInvalidBaseURL, problem)
+	}
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
@@ -518,7 +544,7 @@ func isInsecureBaseURL(u string) bool {
 		return false
 	}
 	host := parsed.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
@@ -543,8 +569,8 @@ func isInsecureBaseURL(u string) bool {
 // neither a string nor null, or without jarId, amount or currency (null
 // and an empty jarId included), is not returned as a jar: the error
 // wraps an [*APIError] with StatusCode 200. The other fields may be
-// missing and are then empty; so are Description and Closed when they are of
-// another JSON type, see [Info.HasClosed]. With errCode TMR it is
+// missing and are then empty, and so are those of another JSON type; see
+// [Info.HasClosed]. With errCode TMR it is
 // [ErrRateLimited], even if the body also has jar fields. An errCode
 // that is not a string has an unknown code, so its [*APIError] has an
 // empty ErrCode and the error is neither [ErrRateLimited] nor
@@ -643,6 +669,10 @@ func decodeInfo(body []byte) (Info, error) {
 	type raw Info
 	var aux struct {
 		raw
+		Title       optional[string] `json:"title"`
+		OwnerName   optional[string] `json:"ownerName"`
+		OwnerIcon   optional[string] `json:"ownerIcon"`
+		Goal        optional[int64]  `json:"goal"`
 		Description optional[string] `json:"description"`
 		Closed      optional[bool]   `json:"closed"`
 	}
@@ -650,7 +680,8 @@ func decodeInfo(body []byte) (Info, error) {
 		return Info{}, err
 	}
 	out := Info(aux.raw)
-	out.Description = aux.Description.V
+	out.Title, out.OwnerName, out.OwnerIcon = aux.Title.V, aux.OwnerName.V, aux.OwnerIcon.V
+	out.Goal, out.Description = aux.Goal.V, aux.Description.V
 	out.Closed, out.HasClosed = aux.Closed.V, aux.Closed.OK
 
 	return out, nil
@@ -720,7 +751,8 @@ type shortIDRequest struct {
 // empty ErrCode and the error is neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code. An answer with one of
 // those fields but no jarAmount is returned with [SendInfo.HasJarAmount]
-// false. A clientId
+// false. Another field that could not be read is zero, see [SendInfo].
+// A clientId
 // with no jar currently comes back that way, with ErrCode "7014", not
 // as [ErrNotFound]: the bank words 7014 as a temporary error ("try
 // again later"), so it cannot be told from a real failure.
@@ -849,7 +881,8 @@ func probeErrCode(body []byte) (code string, notString bool) {
 }
 
 // requireJarField returns an error when body, already decoded without
-// one, has none of fields or has them only as null. Such a body ({},
+// one, has none of fields or has them only as null, or a jarGoal that is not a
+// number. Such a body ({},
 // null, a failure of another shape) would otherwise come out as a jar
 // with nothing collected. One field is enough: the endpoints are
 // undocumented, so the body is not held to a schema.
@@ -859,6 +892,9 @@ func requireJarField(body []byte, fields ...string) error {
 	for key, v := range obj {
 		// EqualFold, as encoding/json matched the keys when decoding.
 		isField := func(f string) bool { return strings.EqualFold(f, key) }
+		if strings.EqualFold(key, "jarGoal") && json.Unmarshal(v, new(int64)) != nil {
+			continue // it was left out of the result
+		}
 		if string(v) != "null" && slices.ContainsFunc(fields, isField) {
 			return nil
 		}

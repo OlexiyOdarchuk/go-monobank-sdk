@@ -892,7 +892,8 @@ if err != nil { return err }
   (`https://proxy.example/mono` → `.../mono/personal/client-info`), для
   reverse proxy, що маршрутизує за префіксом і знімає його. Підпис
   `corporate` покриває шлях без префікса. Для самих API передавайте
-  лише схему й хост.
+  лише схему й хост. Адреса без схеми чи хоста, з логіном, query, fragment
+  або портом поза 1–65535 дає `ErrInvalidURL` з першого запиту.
 - `WithMaxResponseSize(n)` — найбільше тіло відповіді (типово 64 МіБ);
   довше дає `ErrResponseTooLarge`. З тіла помилки `APIError.Body`
   читаються перші 64 КіБ. Порожнє тіло там, де очікується JSON, дає
@@ -928,8 +929,9 @@ if err != nil { return err }
   `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
-  corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
-  `errors.Is` проти sentinel-помилок (див. нижче).
+  corp-api як `errorCode`, acquiring і relay як `errCode`), `TraceID` та сирим body. Реалізує
+  `errors.Is` проти sentinel-помилок (див. нижче). У тексті помилки — статус, метод,
+  шаблон маршруту, код і опис; тіла й значень зі шляху там немає.
 - `WithRequestHook` / `WithResponseHook` — підключіть власні метрики чи
   трейсинг без замін транспорту. Перезаписують один одного — щоб
   ДОДАТИ hook поверх існуючого (наприклад, application hook +
@@ -958,7 +960,7 @@ if err != nil { return err }
 За замовчуванням `WithBaseURL("http://...")` для не-loopback-хоста
 повертає `monobank.ErrInsecureBaseURL` із першого `Do` — щоб
 конфігураційна помилка не призвела до відправлення X-Token у
-відкритому вигляді. Loopback дозволений завжди — і `localhost`, і
+відкритому вигляді. Loopback дозволений завжди — і `localhost` у будь-якому регістрі, і
 вся `127.0.0.0/8`, і `::1` (через `net.IP.IsLoopback`, не лише
 дослівні `localhost`/`127.0.0.1`). Свідомо обійти для MITM-проксі
 чи staging-у за VPN-ом:
@@ -1094,7 +1096,7 @@ corp-api шле `X-Rate-Limit-Retry-After-Seconds` — його врахован
 > `403` з HTML-тілом (а не JSON `errorDescription`) і заблокувати IP
 > приблизно на добу — це не те саме, що `403` про права токена.
 > Sentinel `ErrForbidden` все одно зматчиться за статусом, але
-> `APIError.ErrorDescription` буде порожнім, а `Body` міститиме HTML.
+> `APIError.IsEdgeBlock()` поверне true.
 > Не ретрайте такий `403` агресивно. (Поведінка недокументована офіційно,
 > описана [community-докою](https://github.com/andrew-demb/monobank-api-community-docs).)
 
@@ -1138,8 +1140,9 @@ sweeper, щоб мапа не росла безкінечно (`idleTTL <= 0` в
 
 ### Структуровані помилки
 
-Усі personal/corporate/business/acquiring API повертають помилки у форматі
-`{"errorDescription": "..."}`. SDK розпарсює їх у поле `APIError.ErrorDescription`:
+Personal, corporate і business API повертають помилки у форматі
+`{"errorDescription": "..."}`, acquiring — `{"errCode": "...", "errText": "..."}`. Опис
+(`errorDescription`, `errText` або `message`) лежить у полі `APIError.ErrorDescription`:
 
 ```go
 _, err := cli.ClientInfo(ctx)
@@ -1164,6 +1167,10 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+`apiErr.IsEdgeBlock()` відрізняє блокування адреси на межі мережі банку (403 зі сторінкою)
+від відмови API, `apiErr.IsVPNBlocked()` — відмову через VPN чи проксі. `apiErr.TraceID`
+назвіть підтримці банку.
+
 Open Banking повертає список повідомлень. Код і текст першого стоять у `ErrorCode` і
 `ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
 прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
@@ -1181,14 +1188,14 @@ sentinels дозволяють security-телеметрії розрізнят�
 Інші локальні sentinel-помилки, які варто знати:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
-- `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
+- `auth.{ErrEmptyToken, ErrInvalidToken}` — порожній X-Token або такий, що починається чи закінчується пробілом або має недозволений у заголовку символ, відхиляється до першого запиту.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 Порожні ідентифікатори в шляху, query чи тілі та ті, що складаються лише з пробільних

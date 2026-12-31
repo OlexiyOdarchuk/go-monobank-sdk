@@ -23,6 +23,7 @@ func TestCheck(t *testing.T) {
 		{"empty", "", nil},
 		{"https with a path", "https://example.com/s3cret", nil},
 		{"http on localhost", "http://localhost/s3cret", nil},
+		{"http on localhost in capitals", "http://LOCALHOST/s3cret", nil},
 		{"http on a loopback IP", "http://[::1]/s3cret", nil},
 		{"http on another host", "http://example.com/s3cret", insecure},
 		{"unparsable", "https://example.com/s3cret%zz", invalid},

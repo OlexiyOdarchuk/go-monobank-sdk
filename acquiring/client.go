@@ -173,6 +173,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -254,14 +255,17 @@ type TokenAuth struct {
 }
 
 // SetAuth adds X-Token to the outgoing request. A nil request is a
-// no-op. It also sets Accept: application/json so the bank returns
+// no-op. An empty token is [auth.ErrEmptyToken], one that cannot be sent
+// [auth.ErrInvalidToken]. It also sets Accept: application/json so the bank returns
 // JSON even when content negotiation would otherwise default to
 // HTML (the standard library does not send Accept by default).
 func (a TokenAuth) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
-	r.Header.Set("X-Token", a.Token)
+	if err := auth.NewPersonal(a.Token).SetAuth(r); err != nil {
+		return err
+	}
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/json")
 	}

@@ -220,7 +220,7 @@
 //     expiry; it manages its own targets, and no keys. Its targets are
 //     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
-//     least 32 characters, with no space at either end and no control
+//     least 32 ASCII characters, with no space at either end and no control
 //     character, kept as its SHA-256. Without it the admin's targets are
 //     paused at the next start; a new value leaves them as they are, so
 //     delete by hand any that were added with a leaked secret.

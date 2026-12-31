@@ -228,7 +228,7 @@ func TestNewChecksTargetsAndAccounts(t *testing.T) {
 		{"no accounts", Options{Targets: []Target{{URL: "https://h/secret"}}}, ErrInvalidAccounts},
 		{"empty id", Options{Accounts: []string{"a", ""}, Targets: []Target{{URL: "https://h/secret"}}}, ErrInvalidAccounts},
 		{"ok: https", Options{Accounts: []string{"a"}, Targets: []Target{{URL: "https://h/secret"}}}, nil},
-		{"ok: loopback http", Options{AnyAccount: true, Targets: []Target{{URL: "http://127.0.0.1:8080/secret"}, {URL: "http://localhost/secret"}}}, nil},
+		{"ok: loopback http", Options{AnyAccount: true, Targets: []Target{{URL: "http://127.0.0.1:8080/secret"}, {URL: "http://localhost/secret"}, {URL: "http://LOCALHOST/other"}}}, nil},
 		{"ok: http allowed", Options{AnyAccount: true, Targets: []Target{{URL: "http://budget:8080/secret", AllowInsecure: true}}}, nil},
 		{"ok: no targets", Options{}, nil},
 	} {

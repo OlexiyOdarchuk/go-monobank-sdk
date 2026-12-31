@@ -26,6 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
+internal/baseurl       checks the base URL given to a client                -
 internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
@@ -110,8 +111,12 @@ changes nothing on the wire. It is a declaration by the caller, on which the cli
 a few calls before sending them (`acquiring.ErrTestMode`).
 
 A plain `http://` base URL is refused unless the host is loopback or the caller opts in:
-requests carry tokens and signatures, and responses carry balances. `installment.New` also
-refuses a base URL without a host or with user info, a query or a fragment. No client follows
+requests carry tokens and signatures, and responses carry balances. Every client also
+refuses a base URL without a scheme or a host, or with user info, a query, a fragment or a
+port outside 1..65535 (`internal/baseurl`): `jar.New` and `installment.New` return the error,
+the others return it from every request. `Client.Do` takes a path on that URL and refuses a
+target with a host of its own. An `X-Token` that is blank, has a space at either end or a
+character a header cannot carry is refused before the first request. No client follows
 redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
@@ -429,11 +434,16 @@ three times in a row is `monobank.ErrEmptyResponse`.
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
   cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
-  `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
-  What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
+  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is a
+  text. `Error()` shows the status, the method, the route template, the code and the
+  description, and neither the body nor the values of the path; `fmt` with every verb, `slog`
+  and `encoding/json` keep to the same (decision of 2026-12-30). `IsEdgeBlock` and
+  `IsVPNBlocked` go by rules shared with monobank-rs, which the bank does not document. An
+  answer with an expected status has to be one JSON value and not `null`; an error about it
+  names the method, the route, the status and the field. What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
   the form agreed with monobank-rs), so that the text stays on one line and readable in logs; a
-  description is cut there to 512 characters and a body to 256 bytes. The fields are not
-  escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
+  code and a description are cut there to 512 characters. The fields are not
+  escaped or cut to this limit. `acquiring.APIError`
   and `jar.APIError` do the same with their code and text, and `installment.APIError` with
   its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
@@ -644,7 +654,7 @@ that quotes neither. A wrong filter is the relay's to refuse (`400 BAD_FILTER`, 
 OUT_OF_SCOPE`). `SetWebHook` for the address the relay already has keeps its filter,
 and `{}` is a filter that lets everything through again. The relay answers
 `{"errCode", "errText"}`: the code is in the `ErrorCode` of the `monobank.APIError`, the
-text only in `Body` and `Error()`. The request is the one of `SetWebHook`, so its retry
+text in its `ErrorDescription`. The request is the one of `SetWebHook`, so its retry
 rules are too: a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but

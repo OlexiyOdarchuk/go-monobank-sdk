@@ -17,7 +17,7 @@ import (
 )
 
 func TestClientInfo_withoutClientID(t *testing.T) {
-	for _, body := range []string{`{}`, `null`, `{"clientId":null,"name":"MARK"}`, `{"clientId":""}`, `{"clientId":" "}`} {
+	for _, body := range []string{`{}`, `{"clientId":null,"name":"MARK"}`, `{"clientId":""}`, `{"clientId":" "}`} {
 		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
 		info, err := c.ClientInfo(t.Context())
 		require.ErrorIs(t, err, monobank.ErrEmptyResponse, body)

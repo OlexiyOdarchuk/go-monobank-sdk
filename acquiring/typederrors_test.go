@@ -223,8 +223,7 @@ func TestAsAPIError_numberCodeThroughClient(t *testing.T) {
 }
 
 // The shared client reads errCode into its own ErrorCode. AsAPIError reads the
-// body itself, so its result does not depend on that field, and the text of the
-// shared error is still the body.
+// body itself, so its result does not depend on that field.
 func TestAsAPIError_sharedErrorCode(t *testing.T) {
 	const body = `{"errCode":"NOT_FOUND","errText":"invalid 'invoiceId'"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -239,8 +238,8 @@ func TestAsAPIError_sharedErrorCode(t *testing.T) {
 	var base *monobank.APIError
 	require.ErrorAs(t, err, &base)
 	assert.Equal(t, "NOT_FOUND", base.ErrorCode)
-	assert.Empty(t, base.ErrorDescription)
-	assert.Contains(t, base.Error(), body)
+	assert.Equal(t, "invalid 'invoiceId'", base.ErrorDescription)
+	assert.Contains(t, base.Error(), "NOT_FOUND: invalid 'invoiceId'")
 	e, ok := acquiring.AsAPIError(err)
 	require.True(t, ok)
 	assert.Equal(t, acquiring.CodeNotFound, e.Code)

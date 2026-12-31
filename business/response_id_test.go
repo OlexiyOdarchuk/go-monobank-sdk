@@ -77,7 +77,11 @@ func TestResponseWithoutIDIsAnError(t *testing.T) {
 			t.Run(call.name+"/"+body, func(t *testing.T) {
 				_, got, err := call.do(t, clientAnswering(t, body))
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-				assert.EqualError(t, err, "business: the response has no id")
+				if body == "null" {
+					assert.ErrorContains(t, err, "the answer is null")
+				} else {
+					assert.EqualError(t, err, "business: the response has no id")
+				}
 				assert.False(t, got, "no result comes with the error")
 				var apiErr *monobank.APIError
 				assert.NotErrorAs(t, err, &apiErr)
