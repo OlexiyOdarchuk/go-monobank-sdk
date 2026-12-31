@@ -42,6 +42,7 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
+internal/nilctx        the error for a nil context                          -
 internal/errcode       which success is an error for its errCode      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
@@ -410,6 +411,17 @@ older was hidden.
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
 three times in a row is `monobank.ErrEmptyResponse`.
+
+`acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
+`totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`
+than the one asked for is `monobank.ErrEmptyResponse` (the first one given settles whether the
+bank counts from 0), unless it is the last page in answer to one past the end: that ends the
+walk, as a page without rows and with `totalPages` 0 does. The same error ends it when more
+pages are promised but, in answers without `currentPage`, the same page came three times in a
+row, or ten pages in a row had no new row. A row that an earlier page has given is not given
+again: a subscription by its id, a charge, which has none, by the moment of `chargedAt` with the
+status, the amount and the currency. A charge without a readable date is never taken for another
+one.
 
 ## Data and errors
 

@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -107,6 +108,9 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOptions) (*InvoiceStatusResponse, error) {
 	if blankID(invoiceID) {
 		return nil, emptyID("invoiceID")
+	}
+	if ctx == nil {
+		return nil, nilctx.Err(ctx)
 	}
 	interval := opts.Interval
 	if interval <= 0 {

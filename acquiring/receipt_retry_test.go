@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/refusedtest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
@@ -141,9 +143,10 @@ func TestReceipt_letterMayHaveBeenSent(t *testing.T) {
 		}
 	}
 
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close()
-	_, err := acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithRetry(1, 0, 0)).Receipt(t.Context(), "p2_x", "me@mail.com")
+	c := acquiring.New("tok", monobank.WithBaseURL("https://bank.example"),
+		monobank.WithHTTPClient(refusedtest.After(0)), monobank.WithRetry(1, 0, 0))
+	_, err := c.Receipt(t.Context(), "p2_x", "me@mail.com")
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
 	require.True(t, monobank.NotSent(err), "%v", err)
 	assert.NotContains(t, err.Error(), note)
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -148,6 +149,9 @@ func (r *Relay) bankWebhook(ctx context.Context, c ClientInfoReader) (raw string
 	if c == nil {
 		return "", false, errors.New("relay: no client to read the bank's webhook with")
 	}
+	if ctx == nil {
+		return "", false, nilctx.Err(ctx)
+	}
 	info, err := c.ClientInfo(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("relay: read the bank's webhook: %w", &bankError{cause: err})
@@ -232,6 +236,9 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	}
 	if c == nil {
 		return errors.New("relay: no client to set the bank's webhook with")
+	}
+	if ctx == nil {
+		return nilctx.Err(ctx)
 	}
 	if r.Stopping() {
 		return webhook.ErrShuttingDown

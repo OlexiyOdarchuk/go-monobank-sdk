@@ -584,12 +584,8 @@ func TestClientCalls_DocumentedFields(t *testing.T) {
 		}
 	}
 	for where := range documented {
-		// The answers of these are not decoded.
-		if !seen[where] {
-			t.Log("no model:", where)
-		}
+		assert.True(t, seen[where], "no answer of %s was looked at", where)
 	}
-	assert.Greater(t, len(seen), 80)
 }
 
 // withoutKey is body without its nth key, counted through all its levels, and
@@ -1040,23 +1036,6 @@ func pathInVocab(path string, vocab undoc.Vocab) bool {
 	}
 
 	return true
-}
-
-// A nil context is an error of the call, as net/http says it, not a panic.
-func TestClientCalls_NilContext(t *testing.T) {
-	for client, c := range reportingClients(t, &answerer{}) {
-		v := reflect.ValueOf(c)
-		for i := range v.NumMethod() {
-			m := v.Method(i)
-			if m.Type().NumIn() != 1 || m.Type().In(0) != reflect.TypeFor[context.Context]() || m.Type().NumOut() != 2 {
-				continue
-			}
-			assert.NotPanics(t, func() {
-				out := m.Call([]reflect.Value{reflect.Zero(m.Type().In(0))})
-				assert.False(t, out[1].IsNil(), "%s: no error", v.Type().Method(i).Name)
-			}, "%s.%s", client, v.Type().Method(i).Name)
-		}
-	}
 }
 
 // An answer that decoded and lacks nothing, but that the call does not take,

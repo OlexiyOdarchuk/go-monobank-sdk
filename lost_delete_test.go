@@ -17,6 +17,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/refusedtest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 )
 
@@ -138,14 +139,11 @@ func TestDeletes_refusedConnectionAfterA502(t *testing.T) {
 		"openbanking.RevokeConsent": func(o ...monobank.Option) error { return openbanking.New(o...).RevokeConsent(t.Context(), id) },
 	} {
 		var answered atomic.Int32
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			answered.Add(1)
-			_ = srv.Listener.Close() // nothing listens for the attempts after this one
-			w.Header().Set("Connection", "close")
 			w.WriteHeader(http.StatusBadGateway)
 		}))
-		err := call(monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, 1, 1))
+		err := call(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(refusedtest.After(1)), monobank.WithRetry(3, 1, 1))
 		srv.Close()
 		require.ErrorIs(t, err, syscall.ECONNREFUSED, name)
 		assert.EqualValues(t, 1, answered.Load(), name)

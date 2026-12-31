@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
@@ -435,6 +436,9 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // concurrent delivery of the same event. The handler answers 503, a temporary failure, to each
 // of them and 500 to any other error.
 func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
+	if ctx == nil {
+		return nilctx.Err(ctx)
+	}
 	if d == nil || (r.api == nil && len(r.targets) == 0) {
 		return nil
 	}
@@ -670,8 +674,10 @@ func incomingHops(h http.Header) (int, bool) {
 // queued before Shutdown takes the queues, and then sent like the rest,
 // or answered 503. Shutdown returns when every goroutine of the relay
 // has ended: when everything is sent, when all that is left are retries
-// due after the deadline, or when ctx ends, then with ctx.Err(). Without
-// a deadline it waits for the retries too, up to 11 minutes.
+// due after the deadline, or when ctx ends, then with ctx.Err(). A nil ctx
+// is an error, and the relay is not stopped: call Shutdown again with a
+// context. Without a deadline it waits for the retries too, up to 11
+// minutes.
 //
 // Deliveries held while the removal of their target or the revocation of
 // its key is being saved wait for that save: they are sent if it fails
@@ -696,6 +702,9 @@ func incomingHops(h http.Header) (int, bool) {
 // relay. A second call waits for the first to end (or for its own ctx),
 // then finds nothing left. A stopped relay does not start again.
 func (r *Relay) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		return nilctx.Err(ctx) // the relay goes on
+	}
 	// Stopped first, whatever happens to ctx below: a Shutdown whose ctx
 	// has ended still stops the relay from taking events.
 	r.gate.Lock()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // futureSlack is how far past the caller's clock the walk may start, so
@@ -49,7 +50,7 @@ func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFet
 	}
 	width := int64(bank.MaxStatementWindow / time.Second)
 	for end := hi; ; {
-		if err := ctx.Err(); err != nil {
+		if err := nilctx.Err(ctx); err != nil {
 			return true, err
 		}
 		start := lo
