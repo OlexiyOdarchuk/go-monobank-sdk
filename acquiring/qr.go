@@ -3,12 +3,12 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // QRList lists every QR cash desk for this merchant. AmountType is
@@ -86,9 +86,9 @@ func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if blankID(qrID) {
 		return emptyID("qrID")
 	}
-	body, err := json.Marshal(ResetAmountRequest{QrID: qrID})
+	body, err := reqtext.Marshal(ResetAmountRequest{QrID: qrID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/qr/reset-amount", bytes.NewReader(body))

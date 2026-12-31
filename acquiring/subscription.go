@@ -3,7 +3,6 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -279,9 +279,9 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err := checkInterval(in.Interval); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/create", bytes.NewReader(body))
@@ -326,9 +326,9 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if in.Action != SubscriptionCancel {
 		return invalid("SubscriptionEditRequest.Action must be cancel")
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/edit", bytes.NewReader(body))
@@ -353,9 +353,9 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 	if blankID(subscriptionID) {
 		return emptyID("subscriptionID")
 	}
-	body, err := json.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID})
+	body, err := reqtext.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/remove", bytes.NewReader(body))

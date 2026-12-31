@@ -148,7 +148,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/wallet/payment", bytes.NewReader(body))

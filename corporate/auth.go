@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -187,9 +188,9 @@ func (c *Client) AuthWithOptions(
 	}
 	body := io.Reader(http.NoBody)
 	if len(sendIDs) > 0 {
-		b, merr := json.Marshal(authBody{SendIDs: sendIDs})
+		b, merr := reqtext.Marshal(authBody{SendIDs: sendIDs}, "corporate", ErrInvalidSendID)
 		if merr != nil {
-			return nil, fmt.Errorf("marshal: %w", merr)
+			return nil, merr
 		}
 		body = bytes.NewReader(b)
 	}

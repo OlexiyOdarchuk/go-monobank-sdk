@@ -623,6 +623,20 @@
 
 ### Changed
 
+<<<<<<< HEAD
+- **Увага: текст запиту не в UTF-8 — помилка кожного методу кожного клієнта, і нічого не надсилається
+  (#662).** Досі `encoding/json` мовчки замінював такі байти на U+FFFD: імʼя, призначення платежу чи
+  номер у windows-1251 доходили до банку зміненими, а два різні номери могли стати однаковими. Тепер
+  перевіряється все тіло запиту на будь-якій глибині, з ключами `map`, а також шлях і параметри
+  адреси. Помилка називає поле, а не значення (`acquiring: merchantPaymInfo.reference is not valid
+  UTF-8`), і відповідає `ErrInvalidRequest` в `acquiring`, `business` та `openbanking`; у `corporate` і
+  `personal` — помилці цього методу чи поля (`ErrInvalidSignatureRequest`, `ErrInvalidPurpose`), а для
+  ідентифікатора — `ErrEmptyID`. Так само `relay.Filter`: `Validate` і `json.Marshal` відмовляють
+  ідентифікатору рахунку не в UTF-8. Правильний текст, зокрема зі
+  справжнім U+FFFD, надсилається тими самими байтами. Текст, що йде лише в заголовок
+  (`Idempotency-Key` у `PreparePayment`, `Consent-ID`), і те, що додає `WithRequestHook`, не
+  перевіряються: байти там не змінюються. Перекодуйте старі вивантаження в UTF-8 до виклику.
+=======
 - **Увага: `acquiring` не вважає успіхом відповідь, яка нічого не доводить (#664).**
   - `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `QRResetAmount`, `DeleteCard`,
     `MonoPayKeyDelete` і `POSTransactionCancel`: 200 з тілом, яке не є цілим JSON (HTML-сторінка
@@ -647,6 +661,7 @@
   відповіді (#664). Godoc `acquiring` пояснює, чому підписки не можна змінювати всередині циклу
   `SubscriptionListAll`, і попереджає, що рахунок в EUR чи USD може повернутися в гривнях: про це
   повідомляли в чаті розробників monobank, у специфікаціях цього немає.
+>>>>>>> origin/main
 
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає

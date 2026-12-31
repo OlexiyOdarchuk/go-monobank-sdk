@@ -32,6 +32,10 @@
 // limit is exact and does not depend on summer time. The SDK uses
 // 31-day windows ([bank.MaxStatementWindow]) as a margin. For wider
 // ranges use [Client.TransactionsRange] — it paginates transparently.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent. It matches the error for that field
+// or address, such as [ErrInvalidPurpose], or [ErrEmptyID] for an id.
 package personal
 
 import (
@@ -54,6 +58,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
@@ -78,6 +83,15 @@ var ErrInsecureWebHook = errors.New("personal: webhook address must be https for
 // errEmptyAccountID is ErrEmptyID with the name of the argument, so that it
 // is told from the empty payment id of [Client.PaymentStatus].
 var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
+
+// checkAccountID refuses an account id that cannot be a part of the path.
+func checkAccountID(id string) error {
+	if pathid.Invalid(id) {
+		return errEmptyAccountID
+	}
+
+	return reqtext.String(id, "accountID", "personal", ErrEmptyID)
+}
 
 // Client is the Open API client with a personal token.
 type Client struct {
@@ -229,8 +243,8 @@ func checkPeriod(from, to time.Time) error {
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	if err := checkPeriod(from, to); err != nil {
 		return nil, err
@@ -303,8 +317,8 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	now := c.clock()
 	if to.IsZero() {
@@ -478,9 +492,9 @@ func (c *Client) DeleteWebHook(ctx context.Context) error {
 // postWebHook sends uri as is; an empty one removes the webhook. A nil
 // filter is left out of the body.
 func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMessage) error {
-	body, err := json.Marshal(webhookRequest{WebHookURL: uri, Filter: filter})
+	body, err := reqtext.Marshal(webhookRequest{WebHookURL: uri, Filter: filter}, "personal", ErrInvalidWebHook)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/webhook", bytes.NewReader(body))
 	if err != nil {

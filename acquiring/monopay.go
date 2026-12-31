@@ -3,12 +3,12 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // MonoPayKey is the merchant's public key used to sign requests to
@@ -77,9 +77,9 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	if strings.TrimSpace(in.KeyValue) == "" {
 		return "", invalid("MonoPayKeyImportRequest.KeyValue is required")
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return "", fmt.Errorf("marshal: %w", err)
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-import", bytes.NewReader(body))
@@ -109,9 +109,9 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if blankID(keyID) {
 		return emptyID("keyID")
 	}
-	body, err := json.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID})
+	body, err := reqtext.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-delete", bytes.NewReader(body))

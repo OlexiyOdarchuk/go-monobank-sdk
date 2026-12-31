@@ -20,6 +20,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -176,6 +177,9 @@ type answer struct {
 // send sends req. err is for a request without a 200 or one of the statuses
 // in also, as the client returns it.
 func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
+	if err := reqtext.URL(req.URL, "acquiring", ErrInvalidRequest); err != nil {
+		return answer{}, err
+	}
 	ctx, seen := undocopt.Watch(errcode.Strict(req.Context()))
 	var b answerBody
 	*req = *req.WithContext(ctx) // the same request: some marks are for one
