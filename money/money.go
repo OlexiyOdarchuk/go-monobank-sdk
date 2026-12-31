@@ -301,6 +301,10 @@ func (m Money) Mul(n int64) (Money, error) {
 // result is below 2^52 it is applied in float64, so 4221 × (1/42) is
 // 100.5 and gives 101. Larger amounts and results are computed exactly.
 //
+// Such a factor stands for a number that float64 does not hold exactly, so a
+// product that is a half in the exact arithmetic may be rounded either way. To
+// convert by a rate of the bank use bank.Rates.Convert, which is exact.
+//
 // There is no error result: a result that does not fit in int64
 // (including an infinite factor) saturates at math.MaxInt64 or
 // math.MinInt64, and a NaN factor or 0 × ±Inf gives 0. Use
