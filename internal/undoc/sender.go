@@ -97,12 +97,11 @@ type Via struct {
 	// with.
 	Options Options
 	// KeysFromBank is set by a webhook receiver whose bodies are known to
-	// be the bank's: it takes its keys from the SDK's own client, or checks
-	// a secret that only the bank has. Options must then have what that
-	// client was built with, since a changed base URL or HTTP client holds
-	// the report back in both cases. With a key provider of the
-	// application it stays false, since anyone may be behind that. A
-	// webhook's report without it is not sent.
+	// be the bank's: it takes its keys from the SDK's own client. Options
+	// must then have what that client was built with, since a changed base
+	// URL or HTTP client holds the report back. With a key provider or a
+	// secret of the application it stays false, since anyone may be behind
+	// that. A webhook's report without it is not sent.
 	KeysFromBank bool
 }
 
@@ -121,9 +120,11 @@ func held(rep *Report, via Via, p program) string {
 	case !validSDK(rep.env.sdk()):
 		return "the SDK's version is not a release"
 	case opts&(OptBaseURL|OptInsecureBaseURL) != 0:
-		return "the client's base URL is changed"
+		return "the application set the client's base URL"
 	case opts&OptHTTPClient != 0:
 		return "the client's HTTP client is changed"
+	case rep.where == WebhookBusiness || rep.where == WebhookInstallment:
+		return "the application gives the secret that the receiver checks"
 	case rep.webhook() && !via.KeysFromBank:
 		return "the receiver's keys do not come from the SDK's own client"
 	case outside(rep):

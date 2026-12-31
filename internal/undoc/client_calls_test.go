@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
@@ -45,6 +46,8 @@ const (
 	contactsJSON    = `{"hasMore":false,"contacts":[` + contactJSON + `]}`
 	balancesJSON    = `[{"balanceAmount":{"currency":"UAH","amount":"1"},"balanceType":"ENUM(interimAvailable)"}]`
 	authorisedJSON  = `{"authorisationId":"SECRET","scaStatus":"ENUM(started)"}`
+	invoiceJSON     = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980,"cancelList":[{"status":"success","amount":1,"ccy":980,"extRef":"SECRET"}]}`
+	directJSON      = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980}`
 	obPaymentJSON   = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
 )
 
@@ -105,6 +108,37 @@ var answers = map[string]string{
 		`"totalSuccessEmployees":0,"totalFailedEmployees":1}}`,
 	"POST /ext/v1/payslip-imports/send": `{"result":{"period":"2026-01","status":"SECRET","employeesSent":1}}`,
 
+	"GET /api/merchant/details":                              `{"merchantId":"SECRET","merchantName":"SECRET","edrpou":"SECRET"}`,
+	"GET /api/merchant/employee/list":                        `{"list":[{"id":"SECRET","name":"SECRET","extRef":"SECRET"}]}`,
+	"GET /api/merchant/invoice/fiscal-checks":                `{"checks":[{"id":"SECRET","type":"ENUM(sale)","status":"done","fiscalizationSource":"checkbox"}]}`,
+	"GET /api/merchant/invoice/receipt":                      `{"file":"SECRET"}`,
+	"GET /api/merchant/invoice/status":                       invoiceJSON,
+	"GET /api/merchant/monopay/pubkey-list":                  `{"result":[{"keyId":"SECRET","keyName":"SECRET"}]}`,
+	"GET /api/merchant/pos-transaction-cancel/status":        `{"status":"ENUM(new)"}`,
+	"GET /api/merchant/pubkey":                               `{"key":"SECRET"}`,
+	"GET /api/merchant/qr/details":                           `{"shortQrId":"SECRET","invoiceId":"SECRET","amount":1,"ccy":980}`,
+	"GET /api/merchant/qr/list":                              `{"list":[{"shortQrId":"SECRET","qrId":"SECRET","amountType":"fix","pageUrl":"SECRET"}]}`,
+	"GET /api/merchant/split-receiver/get-by-id":             `{"id":"SECRET","edrpou":"SECRET","status":"ENUM(active)","iban":"SECRET"}`,
+	"GET /api/merchant/split-receiver/list":                  `{"list":[{"id":"SECRET","edrpou":"SECRET","name":"SECRET"}]}`,
+	"GET /api/merchant/statement":                            `{"list":[{"invoiceId":"SECRET","status":"ENUM(success)","amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980}]}]}`,
+	"GET /api/merchant/submerchant/list":                     `{"list":[{"code":"SECRET","iban":"SECRET"}]}`,
+	"GET /api/merchant/subscription/list":                    `{"list":[{"subscriptionId":"SECRET","amount":1,"status":"ENUM(active)"}],"pagination":{"totalPages":1}}`,
+	"GET /api/merchant/subscription/payments":                `{"payments":[{"amount":1,"ccy":980,"status":"ENUM(success)"}],"pagination":{"totalPages":1}}`,
+	"GET /api/merchant/subscription/status":                  `{"subscriptionId":"SECRET","status":"ENUM(active)","amount":1,"ccy":980}`,
+	"GET /api/merchant/t2p/terminal/list":                    `{"list":[{"code":"SECRET","name":"SECRET","terminal":"SECRET"}]}`,
+	"GET /api/merchant/t2p/terminal/payment/external/status": `{"status":"ENUM(success)"}`,
+	"GET /api/merchant/wallet":                               `{"wallet":[{"cardToken":"SECRET","maskedPan":"SECRET","country":"804"}]}`,
+	"POST /api/merchant/invoice/cancel":                      `{"status":"ENUM(processing)","createdDate":"SECRET"}`,
+	"POST /api/merchant/invoice/create":                      `{"invoiceId":"SECRET","pageUrl":"SECRET"}`,
+	"POST /api/merchant/invoice/finalize":                    `{"status":"ENUM(success)"}`,
+	"POST /api/merchant/invoice/payment-direct":              directJSON,
+	"POST /api/merchant/invoice/sync-payment":                invoiceJSON,
+	"POST /api/merchant/monopay/pubkey-import":               `{"result":{"keyId":"SECRET"}}`,
+	"POST /api/merchant/subscription/create":                 `{"subscriptionId":"SECRET","pageUrl":"SECRET"}`,
+	"POST /api/merchant/wallet/payment":                      directJSON,
+	// The other method of the endpoint does not read the answer.
+	"acquiring.Client.POSTransactionCancelWithResponse": `{"status":"SECRET","tranId":"SECRET"}`,
+
 	"GET /v2/accounts":                      `{"accounts":[{"resourceId":"SECRET","iban":"SECRET","currency":"UAH","balances":` + balancesJSON + `}]}`,
 	"GET /v2/accounts/{accountId}/balances": `{"account":{"iban":"SECRET"},"balances":` + balancesJSON + `}`,
 	"GET /v2/accounts/{accountId}/transactions": `{"account":{"iban":"SECRET"},"transactions":{"booked":[{"transactionId":"SECRET",` +
@@ -136,6 +170,7 @@ type answerer struct {
 	where string
 	trace []string
 	warns []string
+	sent  bool // the last request had a JSON body
 }
 
 // answerFunc makes the answer of attempt out of a good one.
@@ -149,6 +184,11 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 	a.note("send %s %s", req.Method, req.URL)
 	path := req.URL.EscapedPath()
 	a.where = undoc.EndpointOf(a.client, req.Method, path).Where().String()
+	a.sent = false
+	if req.Body != nil {
+		sent, _ := io.ReadAll(req.Body)
+		a.sent = json.Valid(sent)
+	}
 	body, status := goodBody(a.by, a.where), http.StatusOK
 	switch openBanking := a.client == undoc.ClientOpenBanking; {
 	case openBanking && req.Method == http.MethodPost && !strings.HasSuffix(path, "/status"):
@@ -216,7 +256,8 @@ func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
 
 	return map[undoc.Client]any{
 		undoc.ClientBank: bank.New(o...), undoc.ClientPersonal: personal.New("SECRET", o...), undoc.ClientCorporate: corp,
-		undoc.ClientBusiness: business.New("SECRET", o...), undoc.ClientOpenBanking: openbanking.NewSandbox(o...),
+		undoc.ClientAcquiring: acquiring.New("SECRET", o...),
+		undoc.ClientBusiness:  business.New("SECRET", o...), undoc.ClientOpenBanking: openbanking.NewSandbox(o...),
 	}
 }
 
@@ -224,6 +265,7 @@ func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
 type outcome struct {
 	where   string
 	trace   []string
+	sent    bool // a JSON body, with the last request
 	results []any
 	err     string
 	causes  []error
@@ -266,7 +308,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				cancel()
 				synctest.Wait()
 				stop()
-				got.where, got.trace, got.results, got.warns = a.where, a.trace, results, a.warns
+				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
 					got.err = err.Error()
 				}
@@ -286,7 +328,9 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 
 var (
 	enumValue = regexp.MustCompile(`ENUM\((\w*)\)`)
-	envField  = regexp.MustCompile(`"sdk":"[^"]*"(.*"date":")[^"]*"`)
+	// requestPart is the request of a report.
+	requestPart = regexp.MustCompile(`"request":.*?"attempt"`)
+	envField    = regexp.MustCompile(`"sdk":"[^"]*"(.*"date":")[^"]*"`)
 )
 
 // Each method of the clients does the same with and without reports, whatever
@@ -335,7 +379,7 @@ func TestClientCalls(t *testing.T) {
 		},
 		"documented error": {
 			answer: func(int, string, int) (int, string) {
-				return http.StatusBadRequest, `{"errorDescription":"SECRET","message":"SECRET","tppMessages":[{"code":"SECRET","text":"SECRET"}]}`
+				return http.StatusBadRequest, `{"errorDescription":"SECRET","errCode":"SECRET","message":"SECRET","tppMessages":[{"code":"SECRET","text":"SECRET"}]}`
 			},
 			// The specs list other errors for these two.
 			kind: "unexpected-status", reports: func(where, _ string) bool {
@@ -388,6 +432,10 @@ func TestClientCalls(t *testing.T) {
 					report := string(got.reports[0].JSON())
 					assert.Contains(t, report, `"kind":"`+tc.kind+`"`, name)
 					assert.Contains(t, report, `"where":"`+got.where+`"`, name)
+					if request := requestPart.FindString(report); name != "personal.Client.SetWebHookWithFilter" {
+						assert.NotContains(t, request, `"?"`, "%s: a name that the request's type lacks", name)
+					}
+					assert.Equal(t, got.sent, !strings.Contains(requestPart.FindString(report), `"body":null`), "%s: %s needs its type in Requests", name, got.where)
 					if tc.local {
 						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
 
@@ -437,6 +485,9 @@ var pagers = map[string]string{
 	"business.Client.StatementAll":      "[].time",
 	"business.Client.ContactsAll":       "hasMore",
 	"business.Client.SearchContactsAll": "hasMore",
+
+	"acquiring.Client.SubscriptionListAll":     "pagination.totalPages",
+	"acquiring.Client.SubscriptionPaymentsAll": "pagination.totalPages",
 }
 
 // A call that fails because a field did not come gives one warn, which names
@@ -471,7 +522,7 @@ func TestClientCalls_MissingField(t *testing.T) {
 			}
 			more = true
 			assert.Empty(t, got.reports, "%s without %s", name, path)
-			if got.err == whole[name].err || pagers[name] == path {
+			if got.err == whole[name].err || strings.HasPrefix(pagers[name], path) {
 				assert.Empty(t, got.warns, "%s without %s", name, path)
 
 				continue
@@ -536,7 +587,7 @@ func TestClientCalls_ErrCode(t *testing.T) {
 			assert.Empty(t, got.warns, "%s %s", name, what)
 			assert.Empty(t, got.reports, "%s %s", name, what)
 		}
-		for _, pkg := range []string{"bank", "personal", "corporate", "business", "openbanking"} {
+		for _, pkg := range []string{"bank", "personal", "corporate", "business", "acquiring", "openbanking"} {
 			assert.NotZero(t, seen[pkg], "%s %s", pkg, what)
 		}
 		t.Log(what, seen)
@@ -674,16 +725,25 @@ func TestClientCalls_BrokenBody(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		body   string
-	}{{http.StatusOK, `{"clientId":`}, {http.StatusOK, `<html>`}, {http.StatusTeapot, `{"clientId":7}`}} {
+		sent   int
+	}{
+		{http.StatusOK, `{"clientId":`, 3},
+		{http.StatusOK, `<html>`, 1}, // no JSON, whole or not
+		{http.StatusTeapot, `{"clientId":7}`, 1},
+	} {
 		var h answerer
+		sent := 0
 		undoc.ResetForTests()
-		c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(&h)),
+		c := personal.New("t", monobank.WithRetry(3, 1, 1), monobank.WithLogger(slog.New(&h)),
 			monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
+				sent++
+
 				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: brokenBody{strings.NewReader(tc.body)}, Request: r}, nil
 			})))
 		_, err := c.ClientInfo(t.Context())
 		assert.Error(t, err)
 		assert.Empty(t, h.warns, "%d %s", tc.status, tc.body)
+		assert.Equal(t, tc.sent, sent, "%d %s", tc.status, tc.body)
 	}
 }
 
@@ -732,18 +792,34 @@ func TestClientCalls_FromTheTransport(t *testing.T) {
 // FuzzClientCall gives the calls of a client any answer. They end as without
 // reports, and what is said of the answer has only the words of the SDK.
 func FuzzClientCall(f *testing.F) {
-	calls := []func(context.Context, *personal.Client) (any, error){
-		func(ctx context.Context, c *personal.Client) (any, error) { return c.ClientInfo(ctx) },
-		func(ctx context.Context, c *personal.Client) (any, error) { return c.PaymentStatus(ctx, callID) },
-		func(ctx context.Context, c *personal.Client) (any, error) {
-			return c.Transactions(ctx, callID, time.Unix(1, 0), time.Unix(2, 0))
+	type client struct {
+		personal  *personal.Client
+		acquiring *acquiring.Client
+	}
+	calls := []func(context.Context, client) (any, error){
+		func(ctx context.Context, c client) (any, error) { return c.personal.ClientInfo(ctx) },
+		func(ctx context.Context, c client) (any, error) { return c.personal.PaymentStatus(ctx, callID) },
+		func(ctx context.Context, c client) (any, error) {
+			return c.personal.Transactions(ctx, callID, time.Unix(1, 0), time.Unix(2, 0))
+		},
+		func(ctx context.Context, c client) (any, error) {
+			return c.acquiring.Statement(ctx, time.Unix(1, 0), time.Unix(2, 0), "")
+		},
+		func(ctx context.Context, c client) (any, error) { return c.acquiring.InvoiceStatus(ctx, callID) },
+		func(ctx context.Context, c client) (any, error) {
+			return c.acquiring.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 1})
 		},
 	}
-	for i, body := range []string{clientInfoJSON, paymentJSON, statementJSON} {
+	for i, body := range []string{
+		clientInfoJSON, paymentJSON, statementJSON,
+		answers["GET /api/merchant/statement"], invoiceJSON, answers["POST /api/merchant/invoice/create"],
+	} {
 		f.Add(uint8(i), uint16(http.StatusOK), enumValue.ReplaceAllString(body, "newKind"))
 		f.Add(uint8(i), uint16(http.StatusTeapot), body)
 		f.Add(uint8(i), uint16(http.StatusOK), body[1:])
 	}
+	f.Add(uint8(3), uint16(http.StatusOK), `{"list":[{"invoiceId":"IvanPetrenko","status":"x","amount":1,"ccy":"IvanPetrenko"}]}`)
+	f.Add(uint8(3), uint16(http.StatusOK), `{"list":[{"invoiceId":"a","status":"x","amount":1,"ccy":1,"cancelList":[null]},5]}`)
 	f.Add(uint8(0), uint16(http.StatusOK), `{"clientId":7,"x":"IvanPetrenko"}`)
 
 	vocab, words := undoc.SharedVocab(), undoc.Vocabulary()
@@ -756,10 +832,13 @@ func FuzzClientCall(f *testing.F) {
 			if !reporting {
 				undocopt.Of = func(any) *func() *undocopt.Package { return new(func() *undocopt.Package) }
 			}
-			c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(slog.DiscardHandler)),
+			o := []monobank.Option{
+				monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(slog.DiscardHandler)),
 				monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
 					return int(status), body
-				})}))
+				})}),
+			}
+			c := client{personal.New("t", o...), acquiring.New("t", o...)}
 			got, err := calls[int(call)%len(calls)](t.Context(), c)
 
 			return got, fmt.Sprint(err)
@@ -803,4 +882,21 @@ func pathInVocab(path string, vocab undoc.Vocab) bool {
 	}
 
 	return true
+}
+
+// A nil context is an error of the call, as net/http says it, not a panic.
+func TestClientCalls_NilContext(t *testing.T) {
+	for client, c := range reportingClients(t, &answerer{}) {
+		v := reflect.ValueOf(c)
+		for i := range v.NumMethod() {
+			m := v.Method(i)
+			if m.Type().NumIn() != 1 || m.Type().In(0) != reflect.TypeFor[context.Context]() || m.Type().NumOut() != 2 {
+				continue
+			}
+			assert.NotPanics(t, func() {
+				out := m.Call([]reflect.Value{reflect.Zero(m.Type().In(0))})
+				assert.False(t, out[1].IsNil(), "%s: no error", v.Type().Method(i).Name)
+			}, "%s.%s", client, v.Type().Method(i).Name)
+		}
+	}
 }

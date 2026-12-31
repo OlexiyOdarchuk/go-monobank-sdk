@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -38,17 +39,19 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := o.list("wallet", true)
-	if err != nil {
-		return nil, err
-	}
+	var out WalletResponse
+	_, err = fetch(c, req, func(o object) (*WalletResponse, error) {
+		rows, err := o.list("wallet", true)
+		if err != nil {
+			return nil, err
+		}
+		// A card has no field that may stand in an error.
+		out.Wallet, err = readRows("wallet", "", rows, readWalletCard)
 
-	// A card has no field that may stand in an error.
-	return readRows("wallet", "", rows, readWalletCard)
+		return &out, err
+	})
+
+	return out.Wallet, err
 }
 
 // DeleteCard removes a tokenized card from a wallet. Afterwards its
@@ -147,7 +150,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
+	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/wallet/payment", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

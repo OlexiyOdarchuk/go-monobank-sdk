@@ -118,6 +118,7 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		"past, settled from 1":      {1, []string{pageBody(paging(1, 4), "a"), pageBody(paging(2, 4), "b"), pageBody(paging(1, 2), "c")}, "ab", other},
 		"past, settled from 0":      {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 5), "b"), pageBody(paging(2, 5), "c"), pageBody(paging(2, 2), "d")}, "abc", other},
 		"the last, but not past":    {1, []string{pageBody(paging(1, 3), "a"), pageBody(paging(2, 3), "b"), pageBody(paging(2, 3), "b")}, "ab", other},
+		"0, no count of its own":    {1, []string{pageBody(paging(1, 3), "a"), pageBody(`{"currentPage":0}`, "b")}, "a", other},
 		"past by an earlier count":  {1, []string{pageBody(paging(1, 2), "a"), pageBody(paging(2, 3), "b"), pageBody(`{"currentPage":2}`, "b")}, "ab", other},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -16,8 +16,10 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // This file reads the 200 answers of the bank. The rule, shared with
@@ -47,19 +49,42 @@ const (
 type answerError struct {
 	text   string
 	causes []error
+	// field and missing are for [answerError.FieldAt].
+	field   string
+	missing bool
 }
 
 func (e *answerError) Error() string   { return e.text }
 func (e *answerError) Unwrap() []error { return e.causes }
 
+// FieldAt implements [undoc.FieldError], for the reports of undocumented API
+// behaviour.
+func (e *answerError) FieldAt() (path string, missing bool) { return e.field, e.missing }
+
+// at is e, about the field at path.
+func (e *answerError) at(path string, missing bool) *answerError {
+	e.field, e.missing = path, missing
+
+	return e
+}
+
+// fieldOf is the field that err is about.
+func fieldOf(err error) (path string, missing bool) {
+	if e, ok := errors.AsType[*answerError](err); ok {
+		return e.FieldAt()
+	}
+
+	return "", false
+}
+
 // incomplete is the error of an answer that lacks something. The body is
 // not empty, but it is as useless as one, so it matches the same sentinel.
-func incomplete(what string) error {
+func incomplete(what string) *answerError {
 	return &answerError{text: "acquiring: " + what, causes: []error{monobank.ErrEmptyResponse}}
 }
 
 // undecodable is the error of a body that is not the JSON it should be.
-func undecodable(err error) error {
+func undecodable(err error) *answerError {
 	return &answerError{text: "decode response: " + err.Error(), causes: []error{err}}
 }
 
@@ -77,8 +102,8 @@ func operation(id string) string {
 	return "the operation" + id + " may have been done"
 }
 
-// noteRefusal gives the error of a 200 with an errCode and no data the note of
-// this package in place of the client's own. Any other error stays as it is.
+// noteRefusal gives the error of a 200 with an errCode the note of this package
+// in place of the client's own. Any other error stays as it is.
 func noteRefusal(err error, note string) error {
 	var refused *monobank.APIError
 	if errors.As(err, &refused) && refused.StatusCode == http.StatusOK {
@@ -86,6 +111,18 @@ func noteRefusal(err error, note string) error {
 	}
 
 	return err
+}
+
+// beside returns the answer of a 200 with an errCode, nil for any other err: a
+// write may have made something, and its id stands beside the errCode.
+func beside(err error) object {
+	var refused *monobank.APIError
+	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
+		return nil
+	}
+	o, _ := parseAnswer(refused.Body, nil)
+
+	return o
 }
 
 func withNote(err error, note string) error {
@@ -127,17 +164,41 @@ func (b *answerBody) Truncate(n int) {
 // WholeAnswer tells it that no other answer is needed.
 func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(b.Bytes()) }
 
+// answer is a 200 as far as its body came. cut says why it did not come
+// whole.
+type answer struct {
+	body []byte
+	cut  error
+	seen *undocopt.Answer
+}
+
 // send sends req. err is for a request without a 200 or one of the statuses
-// in also, as the client returns it. cut says why the body did not come
-// whole; body is then what did come.
-func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err error) {
+// in also, as the client returns it.
+func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
+	ctx, seen := undocopt.Watch(errcode.Strict(req.Context()))
 	var b answerBody
+	*req = *req.WithContext(ctx) // the same request: some marks are for one
 	err = c.c.Do(req, &b, append(also, http.StatusOK)...)
 	if b.arrived {
-		return b.Bytes(), err, nil
+		return answer{b.Bytes(), err, seen}, nil
 	}
 
-	return nil, nil, err
+	return answer{}, err
+}
+
+// report looks for undocumented behaviour in a, of which the call made out,
+// of the type that has the names of the body, or err. An answer that broke off
+// is passed over. So is one that the call cannot use and that has an errCode,
+// which err names: it explains why. Such an answer gets here only where the
+// code is data beside the state, see [errcode.Data].
+func report[T any](a answer, out *T, err error) {
+	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ErrCode(a.body) != "") {
+		return
+	}
+	if out == nil {
+		out = new(T)
+	}
+	a.seen.Decoded(out, a.body, err)
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
@@ -145,36 +206,42 @@ func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err err
 // the body is, the write is done, unless there is an errCode in it, or there
 // may have been one in the part that was cut off: see [jsonfield.Whole].
 func (c *Client) sendWrite(req *http.Request, id string) error {
-	body, cut, err := c.send(req, http.StatusNoContent)
+	a, err := c.send(req, http.StatusNoContent)
 	if err != nil {
 		return noteRefusal(err, operation(id))
 	}
-	if jsonfield.Whole(body) {
+	cut := a.cut
+	if jsonfield.Whole(a.body) {
 		cut = nil
 	}
-	o, _ := parseAnswer(body, cut)
-	if code := o.errCode(); code != "" {
-		return mayBeDone(id, both(incomplete("the answer has errCode "+code), cut))
-	}
 	if cut != nil {
+		// What came before the break may tell why.
+		if o, _ := parseAnswer(a.body, cut); o.errCode() != "" {
+			cut = both(incomplete("the answer has errCode "+o.errCode()), cut)
+		}
+
 		return mayBeDone(id, cut)
 	}
 
 	return nil
 }
 
-// fetch sends req and returns the object the bank answered with.
-func (c *Client) fetch(req *http.Request) (object, error) {
-	body, cut, err := c.send(req)
+// fetch sends a read. make makes the T, which has the names of the body, of
+// the object the bank answered with.
+func fetch[T any](c *Client, req *http.Request, make func(object) (*T, error)) (*T, error) {
+	a, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
-	o, err := parseAnswer(body, cut)
-	if err != nil {
-		return nil, err
+	var out *T
+	o, err := parseAnswer(a.body, a.cut)
+	if err == nil {
+		out, err = make(o)
 	}
 
-	return o, nil
+	report(a, out, err)
+
+	return out, err
 }
 
 // parseAnswer reads body as one JSON object with nothing after it. If that
@@ -349,7 +416,7 @@ func unreadable(bad map[string]error, names ...string) error {
 	for _, name := range names {
 		for k, err := range bad {
 			if strings.EqualFold(k, name) {
-				return &answerError{text: "acquiring: the answer has a " + name + " that cannot be read", causes: []error{err}}
+				return (&answerError{text: "acquiring: the answer has a " + name + " that cannot be read", causes: []error{err}}).at(name, false)
 			}
 		}
 	}
@@ -362,16 +429,20 @@ func unreadable(bad map[string]error, names ...string) error {
 // spec, and no code of ISO 4217 is below 1.
 func (o object) need(bad map[string]error, names ...string) error {
 	for _, name := range names {
-		if err := unreadable(bad, name); err != nil {
-			return err
-		}
 		raw := o.field(name)
+		if err := unreadable(bad, name); err != nil {
+			if e, ok := errors.AsType[*answerError](err); ok && blank(raw) {
+				e.missing = true
+			}
+
+			return o.withCode(err)
+		}
 		if raw == nil || blank(raw) {
 			return o.lacks(name)
 		}
 		if name == fieldCurrency {
 			if err := checkCurrency(raw); err != nil {
-				return err
+				return o.withCode(err)
 			}
 		}
 	}
@@ -382,21 +453,28 @@ func (o object) need(bad map[string]error, names ...string) error {
 func checkCurrency(raw json.RawMessage) error {
 	var c wireCurrency
 	if err := c.UnmarshalJSON(raw); err != nil || c < 1 || c > math.MaxInt32 {
-		return &answerError{text: "acquiring: the answer has a ccy that is not a currency code"}
+		// 0 is no currency, as if none had come.
+		zero := err == nil && c == 0
+
+		return (&answerError{text: "acquiring: the answer has a ccy that is not a currency code"}).at(fieldCurrency, zero)
 	}
 
 	return nil
 }
 
-// lacks is the error of an answer without name. The bank's errCode, if
-// there is one, tells why.
+// lacks is the error of an answer without name.
 func (o object) lacks(name string) error {
-	what := "the answer has no " + name
-	if code := o.errCode(); code != "" {
-		what += ", but errCode " + code
+	return o.withCode(incomplete("the answer has no "+name).at(name, true))
+}
+
+// withCode adds the bank's errCode to err, if there is one: it tells why.
+func (o object) withCode(err error) error {
+	code := o.errCode()
+	if code == "" {
+		return err
 	}
 
-	return incomplete(what)
+	return (&answerError{text: err.Error() + ", but errCode " + code, causes: []error{err}}).at(fieldOf(err))
 }
 
 // errCode returns the bank's errCode in a form for the text of an error, ""
@@ -413,8 +491,12 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 			return nil
 		}
 	}
+	err := incomplete("the answer has no "+names[0]).at(names[0], true)
+	if other := unreadable(bad, names...); other != nil {
+		err.at(fieldOf(other)) // one came, but not as the spec says
+	}
 
-	return o.lacks(names[0])
+	return err // an answer with an errCode does not get here
 }
 
 // readWrite sends a write once and reads its answer into out, of which it
@@ -422,13 +504,22 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 // the answer cannot be used, the error says that the operation may have
 // been done, and what could be read comes with it.
 func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...string) (*T, error) {
-	body, cut, err := c.send(req)
+	a, err := c.send(req)
 	if err != nil {
-		return nil, noteRefusal(err, operation(id))
+		o := beside(err)
+		*out, _ = decode[T](o)
+		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
+		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) {
+			return nil, err
+		}
+
+		return out, err
 	}
-	o, err := parseAnswer(body, cut)
+	o, err := parseAnswer(a.body, a.cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
+		report(a, out, err)
+
 		return nil, mayBeDone(id, err)
 	}
 	got, bad := decode[T](o)
@@ -436,6 +527,10 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 	if err == nil {
 		err = o.need(bad, needs...)
 	}
+	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
+		err = more.check()
+	}
+	report(a, out, err)
 
 	return out, mayBeDone(id, err)
 }
@@ -443,71 +538,57 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 // readObject sends a read and reads its answer into out, of which it needs
 // the fields named.
 func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*T, error) {
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	o.currencyAsNumber()
-	got, bad := decode[T](o)
-	if err := o.need(bad, needs...); err != nil {
-		return nil, err
-	}
-	*out = got
+	return fetch(c, req, func(o object) (*T, error) {
+		o.currencyAsNumber()
+		got, bad := decode[T](o)
+		if err := o.need(bad, needs...); err != nil {
+			return nil, err
+		}
+		*out = got
 
-	return out, nil
+		return out, nil
+	})
 }
 
 // list returns the elements of the list name. A list that the spec does
 // not require may be absent; null is an empty one, as the spec says of the
-// T2P terminals. But with an errCode "no rows" is an error, and so is any list
-// that the spec does not require: a refusal need not lack it.
+// T2P terminals.
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
-		if o.errCode() != "" || (required && !o.has(name)) {
+		if required && !o.has(name) {
 			return nil, o.lacks(name)
 		}
 
 		return nil, nil
 	}
-	rows, err := o.rows(name)
-	if code := o.errCode(); err == nil && code != "" && (!required || len(rows) == 0) {
-		err = incomplete("the answer has errCode " + code)
-	}
-
-	return rows, err
-}
-
-// rows returns the elements of the list name, which the answer has.
-func (o object) rows(name string) (rows []json.RawMessage, err error) {
-	raw := o.field(name)
+	var rows []json.RawMessage
 	if err := jsonfield.Unmarshal(raw, &rows); err != nil {
-		return nil, &answerError{text: "acquiring: the answer has a " + name + " that is not a list", causes: []error{err}}
+		return nil, (&answerError{text: "acquiring: the answer has a " + name + " that is not a list", causes: []error{err}}).at(name, false)
 	}
 
 	return rows, nil
 }
 
-// readList sends a read and reads the list name of its answer into out, a
-// pointer to a slice. One row of a wrong type fails the call; [readRows] is
-// for the lists of money.
-func (c *Client) readList(req *http.Request, out any, name string, required bool) error {
-	o, err := c.fetch(req)
-	if err != nil {
-		return err
-	}
-	if _, err := o.list(name, required); err != nil {
-		return err
-	}
-	raw := o.field(name)
-	if raw == nil {
-		return nil
-	}
-	if err := jsonfield.Unmarshal(raw, out); err != nil {
-		return undecodable(err)
-	}
+// readList sends a read and reads the list name of its answer. One row of a
+// wrong type fails the call; [readRows] is for the lists of money. model is
+// the body around the rows.
+func readList[T, Row any](c *Client, req *http.Request, name string, required bool, model func([]Row) *T) ([]Row, error) {
+	var out []Row
+	_, err := fetch(c, req, func(o object) (*T, error) {
+		if _, err := o.list(name, required); err != nil {
+			return nil, err
+		}
+		if raw := o.field(name); raw != nil {
+			if err := jsonfield.Unmarshal(raw, &out); err != nil {
+				return nil, undecodable(err)
+			}
+		}
 
-	return nil
+		return model(out), nil
+	})
+
+	return out, err
 }
 
 // maxNamedRows bounds the text of the error of [readRows].
@@ -524,6 +605,7 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 	out := make([]T, 0, len(rows))
 	var named []string
 	var causes []error
+	first, missing := "", false
 	bad := 0
 	for i, raw := range rows {
 		var o object
@@ -543,6 +625,10 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 			continue
 		}
 		bad++
+		if bad == 1 {
+			first, missing = fieldOf(err)
+			first = strings.TrimSuffix(fmt.Sprintf("%s[%d].%s", name, i, first), ".")
+		}
 		if bad > maxNamedRows {
 			continue
 		}
@@ -561,7 +647,7 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 		text += "; and others"
 	}
 
-	return out, &answerError{text: text, causes: causes}
+	return out, (&answerError{text: text, causes: causes}).at(first, missing)
 }
 
 // readInvoice reads the state of an invoice. An entry of cancelList or a
@@ -585,7 +671,7 @@ func both(a, b error) error {
 		return cmp.Or(a, b)
 	}
 
-	return &answerError{text: a.Error() + "; " + strings.TrimPrefix(b.Error(), "acquiring: "), causes: []error{a, b}}
+	return (&answerError{text: a.Error() + "; " + strings.TrimPrefix(b.Error(), "acquiring: "), causes: []error{a, b}}).at(fieldOf(a))
 }
 
 // readRefunds reads the cancelList of an invoice or of a statement row; an
@@ -594,7 +680,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 	if o.field(fieldCancelList) == nil {
 		return nil, nil
 	}
-	entries, err := o.rows(fieldCancelList) // the errCode of an invoice is data
+	entries, err := o.list(fieldCancelList, false)
 	if err != nil {
 		return nil, err
 	}

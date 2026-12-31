@@ -41,6 +41,11 @@ var Of func(client any) *func() *Package
 // the models. A client without a Package makes no reports.
 func Install(client any, p func() *Package) { *Of(client) = p }
 
+// SetBaseURL gives client, a *monobank.Client, the base URL of its package's
+// API, which is not one that the application chose. Package monobank sets it
+// when it is initialized.
+var SetBaseURL func(client any, uri string)
+
 // Changed gives which of the base URL and the HTTP client of client, a
 // *monobank.Client, are not those it would have by itself; baseURL is that of
 // its API. Package monobank sets it when it is initialized.

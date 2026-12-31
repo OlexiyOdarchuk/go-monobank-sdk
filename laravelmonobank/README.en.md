@@ -173,4 +173,78 @@ is used, so a repeat after a restart, or after its key was evicted as the oldest
 warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
 are a test store published in the installment spec (sandbox or stage).
 
+## Stopping
+
+Under Laravel's own server (`laravel.Run`, `App.Serve`) one setting is enough: a
+`SERVER_SHUTDOWN_TIMEOUT` longer than the webhooks' `EventTimeout`. Its default of 20 s is
+less than the default `EventTimeout` of 30 s, so Laravel would end the program while
+`OnEvent` still runs.
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=45
+```
+
+An accepted event takes at most `EventTimeout` and 7 s more: up to 3 s of waiting, 2 s for
+the deduper's check and 2 s for its record; with a relay 4 s more for its `Record`. With the
+default `EventTimeout` that is 37 s, or 41 s with a relay. An `OnEvent` that ignores its `ctx`
+can take longer. Give a container a grace period a few seconds longer still.
+
+When the application is behind an `http.Server` of its own, call `Monobank.WaitForHandlers`
+after its `Shutdown`: over HTTP/2 `Shutdown` does not wait for an event whose connection the
+bank has closed. It waits for every mounted route, and when `ctx` ends first, the error names
+the handlers that are still busy. The order is (`mono` is what `laravelmonobank.New` returned,
+`events` your relay, if you have one, with a context of its own):
+
+```go
+relayErr := events.Shutdown(relayCtx)
+ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+defer cancel()
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
+	app.Close()) // closes the database, so last
+```
+
+The application stops its relay. If you call `App.Serve` yourself, stop the relay after it and
+before `app.Close()`:
+
+```go
+err := app.Serve(ctx, ":8080")
+relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+```
+
+These 10 s come on top of `SERVER_SHUTDOWN_TIMEOUT`: count them in a container's grace period.
+
+`laravel.Run` closes the application itself, so under it call `Relay.Shutdown` in a `Tick` of
+your own:
+
+```go
+laravel.Options{
+	Ticks: []laravel.Tick{{
+		Name:          "relay:stop",
+		Every:         math.MaxInt64, // only when the program stops
+		RunOnShutdown: true,
+		Run: func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			return events.Shutdown(ctx)
+		},
+	}},
+}
+```
+
+It needs the limit of its own: the `ctx` of this `Tick` has no deadline, so with a target that
+is down the stop would take the whole `SERVER_SHUTDOWN_TIMEOUT`. The `Tick` runs within that
+time, after the server. If your own `laravel.Background` work is still running at the end of
+it, Laravel does not run the `Tick` at all, and the relay's queue is lost without a report. It
+is lost the same way when nothing stops the relay.
+
+Either way the server stops first, and until then the relay still accepts events. Then the
+relay sends its queue; what it could not send it drops and reports to the relay's `OnError`.
+The bank does not repeat those events, as it got a 200. A `GET /relay/v1/events/next` that
+waits for an event holds the server's stop for up to 25 s.
+
+## Versions
+
 The tag is `laravelmonobank/v0.Y.Z`, where `Y` is Laravel Go's minor version.

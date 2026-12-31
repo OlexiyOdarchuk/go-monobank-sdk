@@ -77,6 +77,7 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 		"default":           {nil, 0},
 		"other options":     {[]Option{WithRetry(1, 0, 0), WithUserAgentPrefix("x/1")}, 0},
 		"sandbox":           {[]Option{WithBaseURL(BaseURLSandbox)}, undoc.OptBaseURL},
+		"the same base URL": {[]Option{WithBaseURL(BaseURLProduction)}, undoc.OptBaseURL},
 		"insecure base URL": {[]Option{WithInsecureBaseURL(true)}, undoc.OptInsecureBaseURL},
 		"transport":         {[]Option{WithHTTPClient(&http.Client{Timeout: usual.Timeout, Transport: new(http.Transport)})}, undoc.OptHTTPClient},
 		"cookie jar":        {[]Option{WithHTTPClient(&http.Client{Timeout: usual.Timeout, Transport: usual.Transport, Jar: jar})}, undoc.OptHTTPClient},
@@ -87,7 +88,7 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 		require.NoError(t, err)
 		h := &CallbackHandler{opts: CallbackHandlerOptions{Client: c}}
 		d := h.delivered(cbRequest(context.Background(), "", ""), nil)
-		assert.Equal(t, undoc.Via{Options: tt.want, KeysFromBank: true}, d.Via, name)
+		assert.Equal(t, undoc.Via{Options: tt.want}, d.Via, name)
 	}
 
 	was := http.DefaultTransport

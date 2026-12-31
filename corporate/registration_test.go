@@ -2,10 +2,12 @@ package corporate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +29,32 @@ func TestRegister_failedStatusIsError(t *testing.T) {
 	out, err := c.Register(context.Background(), validRegistration())
 	require.ErrorIs(t, err, ErrRegistrationFailed)
 	assert.Nil(t, out)
+}
+
+// An errCode beside the status does not hide that nothing was saved.
+func TestRegister_failedStatusWithAnErrCode(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		failed bool
+	}{
+		{http.StatusOK, `{"errCode":"X","status":"FAILED"}`, true},
+		{http.StatusOK, `{"errCode":"X","status":"New"}`, false},
+		{http.StatusOK, `{"errCode":"X"}`, false},
+		{http.StatusAccepted, `{"errCode":"X","status":"FAILED"}`, false},
+	} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		})
+		out, err := c.Register(t.Context(), validRegistration())
+		assert.Nil(t, out)
+		var answer *monobank.APIError
+		require.ErrorAs(t, err, &answer, tc.body)
+		assert.Equal(t, "X", answer.ErrorCode)
+		assert.Equal(t, tc.failed, errors.Is(err, ErrRegistrationFailed), "%d %s", tc.status, tc.body)
+		assert.Equal(t, !tc.failed, strings.Contains(err.Error(), "may have been done"), "%v", err)
+	}
 }
 
 // Every state the spec lists for registration/status decodes, and a

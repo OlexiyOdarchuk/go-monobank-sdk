@@ -423,21 +423,24 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 	if err != nil {
 		return nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, pageNumber{}, err
-	}
-	rows, err := o.list(fieldList, false)
-	if err != nil {
-		return nil, pageNumber{}, err
-	}
-	read, err := readRows(fieldList, fieldSubscriptionID, rows, readSubscriptionListItem)
-	// The rows are in read, and the rest of the page is not money.
-	o.drop(fieldList)
-	out, _ := decode[SubscriptionsListResponse](o)
-	out.List = read
 
-	return &out, o.pageNumber(), err
+	var place pageNumber
+	out, err := fetch(c, req, func(o object) (*SubscriptionsListResponse, error) {
+		rows, err := o.list(fieldList, false)
+		if err != nil {
+			return nil, err
+		}
+		read, err := readRows(fieldList, fieldSubscriptionID, rows, readSubscriptionListItem)
+		// The rows are in read, and the rest of the page is not money.
+		o.drop(fieldList)
+		place = o.pageNumber()
+		out, _ := decode[SubscriptionsListResponse](o)
+		out.List = read
+
+		return &out, err
+	})
+
+	return out, place, err
 }
 
 // SubscriptionPayments returns a page of charges for a specific
@@ -491,21 +494,24 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	if err != nil {
 		return nil, pageNumber{}, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, pageNumber{}, err
-	}
-	rows, err := o.list("payments", true)
-	if err != nil {
-		return nil, pageNumber{}, err
-	}
-	read, err := readRows("payments", fieldSubscriptionID, rows, readSubscriptionPayment)
-	// The rows are in read, and the rest of the page is not money.
-	o.drop("payments")
-	out, _ := decode[SubscriptionPaymentsResponse](o)
-	out.Payments = read
 
-	return &out, o.pageNumber(), err
+	var place pageNumber
+	out, err := fetch(c, req, func(o object) (*SubscriptionPaymentsResponse, error) {
+		rows, err := o.list("payments", true)
+		if err != nil {
+			return nil, err
+		}
+		read, err := readRows("payments", fieldSubscriptionID, rows, readSubscriptionPayment)
+		// The rows are in read, and the rest of the page is not money.
+		o.drop("payments")
+		place = o.pageNumber()
+		out, _ := decode[SubscriptionPaymentsResponse](o)
+		out.Payments = read
+
+		return &out, err
+	})
+
+	return out, place, err
 }
 
 // SubscriptionListAll lazily iterates every page of

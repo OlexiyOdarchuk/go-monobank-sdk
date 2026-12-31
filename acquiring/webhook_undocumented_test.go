@@ -69,6 +69,8 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 		map[string]undoctest.Delivery{"it fails": undoctest.Signed(broken, 500, at+`unparsed "amount" answered-500 500`)}, forgeries)
 }
 
+type wrappedKeys struct{ *Client }
+
 func TestWebhookHandler_ReportsVia(t *testing.T) {
 	own := New("token")
 	custom := New("token", monobank.WithHTTPClient(&http.Client{}))
@@ -80,6 +82,8 @@ func TestWebhookHandler_ReportsVia(t *testing.T) {
 		"own client":  {own, undoc.Via{KeysFromBank: true}},
 		"HTTP client": {custom, undoc.Via{Options: undoc.OptHTTPClient, KeysFromBank: true}},
 		"base URL":    {moved, undoc.Via{Options: undoc.OptBaseURL, KeysFromBank: true}},
+		"same URL":    {New("token", monobank.WithBaseURL(BaseURL)), undoc.Via{Options: undoc.OptBaseURL, KeysFromBank: true}},
+		"wrapped":     {wrappedKeys{own}, undoc.Via{}},
 		"application": {funcPubKeyProvider(nil), undoc.Via{}},
 	} {
 		h := &WebhookHandler{opts: WebhookHandlerOptions{Keys: tt.keys}}

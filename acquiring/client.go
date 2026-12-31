@@ -121,9 +121,16 @@
 //     or string came before that.
 //   - A write whose 200 has no body in the docs, such as
 //     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
-//     success. An errCode in the body is an error with the same text and
-//     sentinel. So is a body that broke off, even before its first byte,
-//     since it could have held one; that error matches the cause.
+//     success. A body that broke off, even before its first byte, is an
+//     error, since it could have held an errCode; it matches the cause.
+//   - An errCode in a 200 is a [*monobank.APIError] with that code, not
+//     [monobank.ErrEmptyResponse], whatever stands beside it: [Code] and the
+//     predicates such as [IsNotFound] read it. For a write the outcome is
+//     still unknown, and if the ID of what it made is there too, the result
+//     comes with the error. In [Client.InvoiceStatus], [Client.SyncPayment],
+//     [Client.PaymentDirect] and [Client.WalletPayment] the code tells why a
+//     payment failed: there it is the ErrCode of the answer, and an error only
+//     with nothing else in the body.
 //   - A row with money needs its ID, status, amount and currency, as far as
 //     the docs require them there. [Client.Statement],
 //     [Client.SubscriptionList], [Client.SubscriptionPayments],
@@ -178,6 +185,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrEmptyID is returned when an identifier the request cannot do
@@ -231,10 +239,12 @@ type Client struct {
 //	out, err := cli.MerchantDetails(ctx)
 func New(token string, opts ...monobank.Option) *Client {
 	base := []monobank.Option{
-		monobank.WithBaseURL(BaseURL),
+		func(c *monobank.Client) { undocopt.SetBaseURL(c, BaseURL) },
 		monobank.WithAuth(heldToken{token: &token}),
 	}
 	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
+
+	undocopt.Install(&cli.c, undocumented)
 
 	set := *acquiringopt.Of(&cli.c)
 	if set.Mode != "" && Mode(set.Mode) != ModeProduction {

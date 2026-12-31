@@ -109,7 +109,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // when it was not received.
 //
 // A 200 with no body at all is a success with an empty response. An answer
-// without a status gives an error that says the refund may have been done.
+// without a status, or with an errCode, gives an error that says the refund may
+// have been done, together with what could be read.
 //
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns
@@ -170,17 +171,27 @@ func (c *Client) posTransactionCancel(
 	if !readBody {
 		return nil, c.sendWrite(req, in.RRN)
 	}
-	resp, cut, err := c.send(req)
+	a, err := c.send(req)
 	if err != nil {
-		return nil, noteRefusal(err, operation(in.RRN))
+		o := beside(err)
+		o.asText("tranId")
+		out, _ := decode[POSTransactionCancelResponse](o)
+		err = noteRefusal(err, operation(in.RRN))
+		if blankID(string(out.Status)) && blankID(out.TranID) {
+			return nil, err
+		}
+
+		return &out, err
 	}
-	if cut == nil && len(bytes.TrimSpace(resp)) == 0 {
+	if a.cut == nil && len(bytes.TrimSpace(a.body)) == 0 {
 		// A 200 says that the refund has been started. An error here could
 		// make the caller refund twice.
 		return &POSTransactionCancelResponse{}, nil
 	}
-	o, err := parseAnswer(resp, cut)
+	o, err := parseAnswer(a.body, a.cut)
 	if len(o) == 0 && err != nil {
+		report[POSTransactionCancelResponse](a, nil, err)
+
 		return nil, mayBeDone(in.RRN, err)
 	}
 	o.asText("tranId")
@@ -188,6 +199,7 @@ func (c *Client) posTransactionCancel(
 	if err == nil {
 		err = o.need(bad, fieldStatus)
 	}
+	report(a, &out, err)
 
 	return &out, mayBeDone(in.RRN, err)
 }
@@ -223,17 +235,16 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	o.asText("cancelRef", "originalTranId", "rrn")
-	out, bad := decode[POSTransactionCancelStatusResponse](o)
-	// The spec requires no field, but without any of these the answer is
-	// not about a refund.
-	if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return fetch(c, req, func(o object) (*POSTransactionCancelStatusResponse, error) {
+		o.asText("cancelRef", "originalTranId", "rrn")
+		out, bad := decode[POSTransactionCancelStatusResponse](o)
+		// The spec requires no field, but without any of these the answer is
+		// not about a refund.
+		if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }
