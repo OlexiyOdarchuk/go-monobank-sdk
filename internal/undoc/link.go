@@ -84,6 +84,8 @@ func (rep *Report) Reason() string {
 		b.WriteString(", which the SDK does not know")
 	case Unparsed:
 		switch {
+		case rep.missing:
+			b.WriteString(", and " + path + " was missing")
 		case rep.got == 0 && rep.respBody == nil:
 			b.WriteString(", and the body is not JSON the SDK can read")
 		case rep.got == 0:
@@ -180,6 +182,8 @@ func (rep *Report) Warn() string {
 	nothing := ", nothing has been sent"
 	hint := "To send such reports automatically (names and types only, no values), see " + readmeURL + "."
 	switch {
+	case rep.missing:
+		hint = "The SDK never sends a report of a missing field by itself."
 	case rep.sending.on && rep.sending.held == "":
 		nothing = ""
 		hint = "Autoreport is on, so the SDK may send this report, within its limits (names and types only, no values), see " + readmeURL + "."

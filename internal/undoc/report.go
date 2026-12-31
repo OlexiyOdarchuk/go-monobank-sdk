@@ -321,6 +321,9 @@ type Report struct {
 	// withheld says that an unknown value is not described: got is its type
 	// alone.
 	withheld bool
+	// missing says that the field at path did not come. The payload cannot
+	// say so, so it does not validate and nobody gets it.
+	missing bool
 
 	// payload is the report's JSON, cut to maxPayload when the shapes
 	// allow it, with the depths of the shapes in it.
@@ -337,6 +340,20 @@ type Report struct {
 // validate and is never sent; its warn is still given.
 func (r *Registry) Unparsed(where Where, action Action, s Seen) *Report {
 	return r.report(currentEnv(), Unparsed, where, action, s, nil, nil)
+}
+
+// missing is the report of a body without the field at path, for the warn
+// alone. A path that is not one of the model's leaves it at the last field
+// that is.
+func (r *Registry) missing(where Where, action Action, s Seen, path string) *Report {
+	rep := r.report(currentEnv(), Unparsed, where, action, s, nil, nil)
+	rep.path, rep.got, rep.enum, rep.inMap, rep.missing = Path{}, 0, false, false, true
+	if t := s.parts().BodyType; t != nil {
+		rep.path, rep.expected = r.schema(t).at(path)
+	}
+	rep.fit()
+
+	return rep
 }
 
 // UnexpectedStatus is the report of a status, or an error body, the
@@ -387,6 +404,8 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 		if len(s.Body) <= maxScan && json.Valid(s.Body) {
 			if m, ok := mismatch(s.Body, root, Path{}); ok {
 				rep.path, rep.expected, rep.got, rep.enum, rep.inMap = m.path, m.expected, m.got, m.enum, m.inMap
+			} else if typeOf(s.Body) == Null {
+				rep.got = Null
 			}
 		}
 	case UnexpectedStatus:
@@ -532,7 +551,7 @@ type wireGot struct {
 // linkGot is the got part of the local link: the value itself, when it
 // is a plain word, in place of its class and length.
 type linkGot struct {
-	Type  string `json:"type"`
+	Type  string `json:"type,omitempty"`
 	Value string `json:"value,omitempty"`
 }
 

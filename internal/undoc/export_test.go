@@ -207,6 +207,7 @@ func (p Process) Deliver(l *slog.Logger, rep *Report) {
 // Values, Unparsed and Status are those of [Answer] from the process p.
 func (p Process) Values(a Answer, v any)                  { a.values(p.process(), v) }
 func (p Process) Unparsed(a Answer, err error)            { a.unparsed(p.process(), err) }
+func (p Process) Missing(a Answer, path string)           { a.missing(p.process(), path) }
 func (p Process) Status(a Answer, e Endpoint, known bool) { a.status(p.process(), e, known) }
 
 func (p Process) process() process {

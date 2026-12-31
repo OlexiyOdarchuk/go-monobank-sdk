@@ -23,6 +23,17 @@ const (
 	ConnectTimeout = 10 * time.Second
 )
 
+// original is what net/http puts into [http.DefaultTransport].
+var original = http.DefaultTransport
+
+// Replaced reports whether the program has put another transport into
+// [http.DefaultTransport], which [Default] then uses.
+func Replaced() bool {
+	def, ok := http.DefaultTransport.(*http.Transport)
+
+	return !ok || def != original
+}
+
 // Default is shared by the clients, and so are its connections.
 var Default http.RoundTripper = &shared{}
 

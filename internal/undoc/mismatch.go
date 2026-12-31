@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,6 +27,20 @@ func (p Path) with(seg string) Path {
 	copy(segs, p.segs)
 
 	return Path{append(segs, seg)}
+}
+
+// shown is p up to the first field of sensitiveNames, with the lists right
+// after it: nothing inside a hidden field is named.
+func (p Path) shown() Path {
+	i := slices.IndexFunc(p.segs, sensitiveKey) + 1
+	if i == 0 {
+		return p
+	}
+	for i < len(p.segs) && p.segs[i] == elemSeg {
+		i++
+	}
+
+	return Path{p.segs[:i]}
 }
 
 // String is the path as a report writes it, such as "accounts[].type";
@@ -108,6 +123,9 @@ func (r *Registry) Mismatch(raw []byte, t reflect.Type) (m Mismatch, ok bool) {
 }
 
 func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
+	if n.own && decodes(raw, n.typ) {
+		return Mismatch{}, false // its decoder takes more than the names say
+	}
 	switch n.kind {
 	case structNode:
 		switch firstByte(raw) {
@@ -124,6 +142,10 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 				continue
 			}
 			if m, ok := mismatch(sub, f.node, path.with(f.name)); ok {
+				if sensitiveKey(f.name) {
+					m = Mismatch{path: path.with(f.name), expected: f.node.jt, got: String, enum: f.node.enum}
+				}
+
 				return m, true
 			}
 		}
@@ -139,7 +161,7 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		}
 		var found Mismatch
 		hit := false
-		each(raw, func(v json.RawMessage) bool {
+		each(raw, func(_ string, v json.RawMessage) bool {
 			found, hit = mismatch(v, n.elem, path.with(elemSeg))
 
 			return !hit
@@ -156,8 +178,11 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		}
 		var found Mismatch
 		hit := false
-		each(raw, func(v json.RawMessage) bool {
+		each(raw, func(key string, v json.RawMessage) bool {
 			if m, ok := mismatch(v, n.elem, Path{}); ok {
+				if sensitiveKey(key) {
+					m = Mismatch{expected: n.elem.jt, got: String, enum: n.elem.enum}
+				}
 				found, hit = Mismatch{path: path, expected: m.expected, got: m.got, enum: m.enum, inMap: true}, true
 			}
 
@@ -198,22 +223,25 @@ func decodes(raw []byte, t reflect.Type) bool {
 	return json.Unmarshal(raw, reflect.New(t).Interface()) == nil
 }
 
-// each calls f with each element of the array, or each value of the
+// each calls f with each element of the array, or each key and value of the
 // object, raw, in order, until f returns false.
-func each(raw []byte, f func(json.RawMessage) bool) {
+func each(raw []byte, f func(key string, v json.RawMessage) bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if _, err := dec.Token(); err != nil {
 		return
 	}
 	object := firstByte(raw) == '{'
 	for dec.More() {
+		key := ""
 		if object {
-			if _, err := dec.Token(); err != nil {
+			tok, err := dec.Token()
+			if err != nil {
 				return
 			}
+			key, _ = tok.(string)
 		}
 		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil || !f(v) {
+		if err := dec.Decode(&v); err != nil || !f(key, v) {
 			return
 		}
 	}

@@ -326,6 +326,12 @@ func sensitivePath(path string) bool {
 	return index(sensitiveNames, path[strings.LastIndexByte(path, '.')+1:]) >= 0
 }
 
+// sensitiveKey reports whether a key of a body is one of sensitiveNames, in
+// any case, as a decoder may read it.
+func sensitiveKey(key string) bool {
+	return slices.ContainsFunc(sensitiveNames, func(n string) bool { return strings.EqualFold(n, key) })
+}
+
 // The platforms Go builds for (go tool dist list).
 var (
 	knownOS = []string{

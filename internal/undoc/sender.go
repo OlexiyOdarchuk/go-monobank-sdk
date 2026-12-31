@@ -221,7 +221,7 @@ func publish(p process, l *slog.Logger, rep *Report, via Via) (heldBy string) {
 		out.sending.held = held(rep, via, p.program)
 	}
 	Notice(l, &out)
-	if stopped.Load() || capture(&out) {
+	if rep.missing || stopped.Load() || capture(&out) {
 		return out.sending.held
 	}
 	call, send := todo.call && s.OnReport != nil, todo.send && out.sending.held == ""
