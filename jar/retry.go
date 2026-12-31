@@ -29,9 +29,9 @@ import (
 // retried. The bank does not document the endpoint of [Client.ByShortID].
 // As far as the SDK has seen it only looks a jar up, so the SDK treats it
 // as safe to repeat, and it may be sent more than once, with the same body
-// each time. An answer other than a 429 or a 5xx is returned as it is, a
-// 501, a 505, a 404 and a 200 that reports an error among them, and so is one that breaks
-// off. A failure of the network is retried too: a refused connection or a
+// each time. An answer other than a 429 and a 5xx but 501 and 505 is returned as
+// it is, a 404 and a 200 that reports an error among them, and so is one that
+// breaks off. A failure of the network is retried too: a refused connection or a
 // timeout, and also one that will not pass by itself, such as a certificate
 // that is not trusted.
 //

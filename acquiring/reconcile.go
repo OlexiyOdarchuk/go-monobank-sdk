@@ -99,7 +99,9 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 // When the context or Timeout ends the polling and the last poll that was
 // finished had failed, the error also wraps that failure, so [errors.Is]
 // and [errors.As] find both. A failure that a later poll was answered after
-// is not in it. The polling is on top of the client's own retries
+// is not in it. That failure may be a request that timed out, so after a cancel
+// the error can match [context.DeadlineExceeded] too: tell a timeout of the
+// polling by [ErrPollTimeout]. The polling is on top of the client's own retries
 // ([monobank.WithRetry]). Without Timeout and a context deadline an
 // unreachable bank is asked until the context is cancelled, so set one.
 //

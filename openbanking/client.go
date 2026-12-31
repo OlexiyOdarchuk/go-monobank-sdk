@@ -102,7 +102,7 @@
 // single 429 in the whole spec belongs to
 // [Client.RequestTestCertificate]. Budget on your side rather than
 // waiting for a status code to tell you. A read that keeps getting a 5xx
-// is sent up to 3 times by default, so one call can spend 3 requests of
+// but 501 and 505 is sent up to 3 times by default, so one call can spend 3 requests of
 // that budget; [monobank.WithRetry](1, 0, 0) turns the repeats off.
 //
 // With a [monobank.KeyedLimiter] these calls use the consent id as the

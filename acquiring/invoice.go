@@ -74,7 +74,8 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 //   - [ErrTooManyMetadata]: over 10 entries;
 //   - [ErrInvalidDiscount]: a Value that the spec does not allow, first in
 //     MerchantPaymInfo.Discounts, then in the basket lines;
-//   - [ErrInvalidRequest]: a negative Currency or Validity.
+//   - [ErrInvalidRequest]: a Currency that is neither 0 nor 1 to 999, or a
+//     negative Validity.
 //
 // Three rules of the docs are not checked, since the bank may relax them:
 // PaymentHold works only with Currency 980 (UAH), a QR cash desk (QrID)

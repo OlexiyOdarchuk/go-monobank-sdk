@@ -363,7 +363,7 @@ func missingField(body []byte, account bool) string {
 		ID     *string         `json:"id"`
 		Time   json.RawMessage `json:"time"`
 		Amount json.RawMessage `json:"amount"`
-		// A code that is none was refused before, but for 0.
+		// Parse has refused a number that is no code; 0 is left to check here.
 		Currency ccy.CodeOrDigits `json:"currencyCode"`
 	}
 	if json.Unmarshal(v.Data.Item, &item) != nil {

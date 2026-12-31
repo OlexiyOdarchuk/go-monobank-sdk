@@ -71,10 +71,12 @@ var (
 	//   - any call: text that is not UTF-8, for example in windows-1251, in the
 	//     body or the query;
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
-	//     AToken, no Currency or no InitiationKind;
+	//     AToken, a Currency that is not 1 to 999, or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
-	//     GooglePay, or no Currency;
-	//   - [Client.CreateInvoice]: a negative Currency or Validity;
+	//     GooglePay, or a Currency that is not 1 to 999;
+	//   - [Client.PaymentDirect]: a Currency that is neither 0 nor 1 to 999;
+	//   - [Client.CreateInvoice]: a Currency that is neither 0 nor 1 to 999,
+	//     or a negative Validity;
 	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
 	//     number above 0 with one of d, w, m, y;
 	//   - [Client.SubscriptionEdit]: an Action other than
