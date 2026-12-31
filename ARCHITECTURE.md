@@ -888,8 +888,9 @@ The acquiring handler does the same with an invoice state it cannot read or that
 `OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
 have the event.
 
-So do `installment` and, with all its `X-Bank-*` headers, `business`. An answer given before the
-body is read closes the connection (`bodyread.Begin`). Only the personal handler has to know
+So do `installment`, `corporate.BankRequestHandler` with `X-Sign` and `X-Key-Id`, and, with
+all its `X-Bank-*` headers, `business`. An answer given before the
+body is read closes the connection (`bodyread.Begin`). Only the personal and the corporate handler have to know
 first whether the body is empty, as an empty `POST` is answered 200 whatever its headers are:
 `Body.Empty` goes by `Content-Length`, and for a body without one reads a byte for at most 1 s.
 
@@ -940,7 +941,7 @@ as only the raw body is passed on and the caller can judge it. The handler is no
 monoKEP callback, which has a handler of its own (below). Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
 corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
 handler it answers an empty `POST` (the bank's test request when the webhook is set) with
-200 without checking it.
+200 whatever its headers are.
 
 `corporate.SignatureCallbackHandler` serves the request to a monoKEP callback URL
 (`SignatureCreateRequest.CallbackURL`), on a path of its own. The spec (v261113) does not

@@ -142,11 +142,12 @@ func TestEveryReceiverAnswersBeforeAnUnreadBody(t *testing.T) {
 // signatureHeaders are the headers with the signature of the receivers that
 // check them before the body.
 var signatureHeaders = map[string]string{
-	"webhook": "X-Sign", "acquiring": "X-Sign", "installment": "Signature", "business payment": "X-Bank-Signature",
+	"webhook": "X-Sign", "corporate": "X-Sign", "acquiring": "X-Sign", "installment": "Signature", "business payment": "X-Bank-Signature",
 }
 
 // headersBeforeBody calls test with every receiver of signatureHeaders and
 // its headers without a signature, and with ones that no key could verify.
+// The corporate spec requires X-Key-Id too.
 func headersBeforeBody(t *testing.T, limit time.Duration, test func(t *testing.T, e *endpoint, header http.Header)) {
 	t.Helper()
 	found := 0
@@ -175,6 +176,17 @@ func headersBeforeBody(t *testing.T, limit time.Duration, test func(t *testing.T
 		}
 	}
 	require.Equal(t, len(signatureHeaders), found)
+	t.Run("corporate no key id", func(t *testing.T) {
+		t.Parallel()
+		for _, e := range receivers(t, limit) {
+			if e.name == "corporate" {
+				header := e.header.Clone()
+				require.NotEmpty(t, header.Get("X-Key-Id"))
+				header.Del("X-Key-Id")
+				test(t, &e, header)
+			}
+		}
+	})
 }
 
 // The signature header is checked before the body: the answer does not wait
@@ -203,11 +215,11 @@ func TestSignatureHeaderIsCheckedBeforeTheBody(t *testing.T) {
 	})
 }
 
-// The bank's check of a personal address is a POST without a body, however
+// The bank's check of a personal or corporate address is a POST without a body, however
 // it says so: 200 whatever its headers are, and the connection stays open.
 func TestEmptyPostIsAnsweredWhateverItsSignatureHeader(t *testing.T) {
 	headersBeforeBody(t, time.Hour, func(t *testing.T, e *endpoint, header http.Header) {
-		if e.name != "webhook" {
+		if e.name != "webhook" && e.name != "corporate" {
 			return
 		}
 		c := dial(t, e.handler)
@@ -253,7 +265,7 @@ func TestSignatureHeaderIsCheckedBeforeTheBodyOverHTTP2(t *testing.T) {
 		reader, writer := io.Pipe()
 		defer writer.Close()
 		assert.Equal(t, http.StatusUnauthorized, post(reader))
-		if e.name == "webhook" {
+		if e.name == "webhook" || e.name == "corporate" {
 			assert.Equal(t, http.StatusOK, post(http.NoBody))
 			assert.Equal(t, http.StatusOK, post(io.NopCloser(strings.NewReader(""))))
 		}

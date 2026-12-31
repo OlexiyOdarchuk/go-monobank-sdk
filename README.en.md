@@ -312,7 +312,7 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
   one space or `{}` is not empty and its signature is checked as usual,
 - checks first that `X-Sign` is there and has the form of a signature, and
   only then reads the body: otherwise it answers 401, and an answer given
-  before the body is read closes the connection (the acquiring, business and
+  before the body is read closes the connection (the corporate, acquiring, business and
   installment handlers do the same with their headers),
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
