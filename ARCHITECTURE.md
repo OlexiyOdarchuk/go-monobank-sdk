@@ -1473,8 +1473,8 @@ never deleted: one that waits has it open, and the next would lock another file.
 
 | The system answers | `New` |
 |---|---|
-| Somebody has the lock (on Windows also a sharing violation) | tries again, after 30 s `ErrStateFileInUse` |
-| The lock file exists, and no open mode is permitted | `ErrStateFileInUse` at once, which also wraps `fs.ErrPermission` |
+| Somebody has the lock (also `EACCES` of `flock`, from the SMB client of Linux, and a sharing violation on Windows) | tries again, after 30 s `ErrStateFileInUse` |
+| The lock file exists, and no open mode is permitted, or only reading where a lock needs writing (`EBADF` on NFS) | `ErrStateFileInUse` at once, which also wraps `fs.ErrPermission` |
 | The lock file cannot be created | one warning to `OnError`, works without a lock |
 | Anything else: no such lock in the file system or the system | the same warning |
 

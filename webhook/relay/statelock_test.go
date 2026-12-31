@@ -51,6 +51,9 @@ func requireInUse(t *testing.T, path string) {
 		dir, err := os.Getwd()
 		require.NoError(t, err)
 		path = dir + string(filepath.Separator) + path
+		if runtime.GOOS == "windows" { // where the system cleans it too
+			path = filepath.Clean(path)
+		}
 	}
 	assert.Contains(t, err.Error(), strconv.Quote(path+".lock"))
 	assert.Equal(t, 30*time.Second, time.Since(start))
@@ -300,7 +303,11 @@ func TestRelaysOfOneProcessShareNoStateFile(t *testing.T) {
 		require.NoError(t, err)
 		runtime.GC() // closes a file that nothing refers to
 		runtime.GC()
+		// It may be of a save in progress: only the holder may remove it.
+		temp := filepath.Join(filepath.Dir(path), tempPrefix(path)+"x")
+		require.NoError(t, os.WriteFile(temp, nil, 0o600))
 		requireInUse(t, path)
+		assert.FileExists(t, temp)
 
 		// A wrong option fails at once, whoever has the file.
 		start := time.Now()
@@ -489,6 +496,7 @@ func TestLockFileThatCannotBeCreatedIsOneWarning(t *testing.T) {
 		require.ErrorIs(t, errs[0], fs.ErrPermission)
 		require.ErrorIs(t, errs[0], errState)
 		assert.NotContains(t, errs[0].Error(), dir)
+		assert.Contains(t, errs[0].Error(), "its lock file")
 	}
 }
 
@@ -555,10 +563,8 @@ func TestStateLockAnswers(t *testing.T) {
 	}{
 		"taken":       {},
 		"no locks":    {try: errors.ErrUnsupported, cause: errors.ErrUnsupported},
-		"held":        {try: errLockHeld, wait: 30 * time.Second, inUse: true},
 		"cannot open": {open: appears(false), inUse: true, cause: fs.ErrPermission},
 		"can be read": {open: appears(true)},
-		"read, held":  {open: appears(true), try: errLockHeld, wait: 30 * time.Second, inUse: true},
 		"not creatable": {
 			open: func(path string, flag int, perm os.FileMode) (*os.File, error) {
 				if flag&os.O_CREATE != 0 {

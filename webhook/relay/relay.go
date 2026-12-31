@@ -192,7 +192,9 @@ type Options struct {
 	// Forward or to the handler again.
 	//
 	// [New] may call it too, for a target in the state file that the
-	// options no longer allow, before it has returned the Relay. In that
+	// options no longer allow, and when no lock for the state file can be had
+	// (see "One process at a time" in the package documentation), before it
+	// has returned the Relay. In that
 	// call the hook must not use the Relay it is being built for, not even
 	// in a goroutine: let it signal one that stops the Relay once New has
 	// returned.
@@ -300,7 +302,8 @@ type Relay struct {
 // start with the first event for a target. Its only I/O is locking and
 // reading [APIOptions.StateFile], once the options are checked. While
 // another process has that file New waits, up to 30 s, and then fails with
-// [ErrStateFileInUse].
+// [ErrStateFileInUse]. It has no context: a signal that the program catches
+// does not end that wait.
 //
 // It fails with [ErrInvalidTarget] for a target URL that is not an
 // absolute URL with a host, has user information or a fragment, or is

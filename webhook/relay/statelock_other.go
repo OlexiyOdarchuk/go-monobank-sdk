@@ -15,4 +15,8 @@ func tryLock(*os.File) error { return errors.ErrUnsupported }
 
 func unlock(*os.File) {}
 
+func isLocked(error) bool { return false }
+
+func needsWriting(error) bool { return false }
+
 func isHeld(error) bool { return false }

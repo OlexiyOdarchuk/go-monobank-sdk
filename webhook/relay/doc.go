@@ -574,7 +574,8 @@
 //
 // The lock file has mode 0600. If it exists and this user may not open it,
 // for example because the relay once ran as another user, New fails at once
-// with ErrStateFileInUse: that user's process may have the state file.
+// with ErrStateFileInUse: that user's process may have the state file. On NFS
+// the user has to be allowed to write it.
 //
 // Where no lock can be had (the lock file cannot be created, or the file
 // system or the system has no such locks, as Solaris, AIX and Plan 9 here),

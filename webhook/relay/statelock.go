@@ -32,7 +32,14 @@ var errLockHeld = errors.New("locked by another process")
 // tests replace.
 type stateLocker struct {
 	open func(path string, flag int, perm os.FileMode) (*os.File, error)
-	try  func(*os.File) error // errLockHeld when somebody else has it
+	try  func(*os.File) error // the system's own error: see isLocked
+}
+
+// lockFile is the open lock file.
+type lockFile struct {
+	*os.File
+	// readOnly is why it could not be opened for writing; nil if it was.
+	readOnly error
 }
 
 // lockStateFile takes the lock on the file beside the state file at path
@@ -72,26 +79,33 @@ func (l *stateLocker) attempt(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := l.try(f); err != nil {
-		_ = f.Close()
-
-		return nil, err
+	err = l.try(f.File)
+	if err == nil {
+		return f.File, nil
+	}
+	_ = f.Close()
+	switch {
+	case isLocked(err):
+		return nil, errLockHeld
+	case f.readOnly != nil && needsWriting(err):
+		return nil, fmt.Errorf("%w: %q cannot be opened for writing, which its file system needs for a lock: %w",
+			ErrStateFileInUse, path, withoutPath(f.readOnly))
 	}
 
-	return f, nil
+	return nil, err
 }
 
 // openOrCreate opens the lock file, or creates it when there is none. If
 // that fails it looks again: another process may have created it meanwhile,
 // and then that file decides.
-func (l *stateLocker) openOrCreate(path string) (*os.File, error) {
+func (l *stateLocker) openOrCreate(path string) (*lockFile, error) {
 	f, err := l.openExisting(path)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return f, err
 	}
-	f, createErr := l.open(path, os.O_RDWR|os.O_CREATE, 0o600)
+	created, createErr := l.open(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if createErr == nil {
-		return f, nil
+		return &lockFile{File: created}, nil
 	}
 	f, err = l.openExisting(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -102,14 +116,17 @@ func (l *stateLocker) openOrCreate(path string) (*os.File, error) {
 }
 
 // openExisting opens the lock file in any mode the user may: each is enough
-// for a lock. Read and write is the first, because a lock over NFS needs it.
-func (l *stateLocker) openExisting(path string) (*os.File, error) {
+// for a lock on a local disk. A lock over NFS needs writing, so reading only
+// is the last.
+func (l *stateLocker) openExisting(path string) (*lockFile, error) {
 	var denied, last error
-	for _, flag := range []int{os.O_RDWR, os.O_RDONLY, os.O_WRONLY} {
+	for _, flag := range []int{os.O_RDWR, os.O_WRONLY, os.O_RDONLY} {
 		f, err := l.open(path, flag, 0)
 		switch {
+		case err == nil && flag == os.O_RDONLY:
+			return &lockFile{File: f, readOnly: last}, nil
 		case err == nil:
-			return f, nil
+			return &lockFile{File: f}, nil
 		case errors.Is(err, fs.ErrNotExist):
 			return nil, err
 		case isHeld(err):

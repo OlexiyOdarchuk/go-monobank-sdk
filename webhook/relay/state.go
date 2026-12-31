@@ -183,7 +183,8 @@ func (a *api) openState() (err error) {
 	}
 	if err != nil {
 		a.warnings = append(a.warnings, fmt.Errorf(
-			"%w; it is used without a lock, so nothing keeps out a second process with the same file", fileError(err)))
+			"%w: its lock file gave no lock, so nothing keeps out a second process with the same state file: %w",
+			errState, withoutPath(err)))
 	}
 	defer func() {
 		if err != nil {

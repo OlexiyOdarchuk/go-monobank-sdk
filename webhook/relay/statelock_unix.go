@@ -31,15 +31,22 @@ func flock(f *os.File, how int) error {
 			}
 		}
 	})
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case errors.Is(errno, syscall.EWOULDBLOCK):
-		return errLockHeld
 	}
 
 	return os.NewSyscallError("flock", errno)
 }
+
+// isLocked reports whether err of tryLock says that somebody has the lock.
+// The SMB client of Linux answers EACCES for that.
+func isLocked(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EACCES)
+}
+
+// needsWriting reports whether err of tryLock says that the file has to be
+// open for writing, as NFS wants for an exclusive lock.
+func needsWriting(err error) bool { return errors.Is(err, syscall.EBADF) }
 
 // isHeld is about opening the file, which a lock does not prevent here.
 func isHeld(error) bool { return false }

@@ -32,16 +32,21 @@ func tryLock(f *os.File) error {
 	return withHandle(f, func(h uintptr) error {
 		ok, _, err := procLockFileEx.Call(h, lockfileExclusiveLock|lockfileFailImmediately, 0, allBytes, allBytes,
 			uintptr(unsafe.Pointer(new(syscall.Overlapped))))
-		switch {
-		case ok != 0:
+		if ok != 0 {
 			return nil
-		case errors.Is(err, errorLockViolation), errors.Is(err, syscall.ERROR_IO_PENDING):
-			return errLockHeld
 		}
 
 		return os.NewSyscallError("LockFileEx", err)
 	})
 }
+
+// isLocked reports whether err of tryLock says that somebody has the lock.
+func isLocked(err error) bool {
+	return errors.Is(err, errorLockViolation) || errors.Is(err, syscall.ERROR_IO_PENDING)
+}
+
+// needsWriting: a handle for reading is enough here.
+func needsWriting(error) bool { return false }
 
 func unlock(f *os.File) {
 	_ = withHandle(f, func(h uintptr) error {
