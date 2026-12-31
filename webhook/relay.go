@@ -41,7 +41,10 @@ var (
 // while it returns true. For each verified, new event it calls Forward
 // once, before OnEvent or any other function of the caller;
 // unless [Options.NoDedup] is set, after the event's id is claimed, so
-// a delivery already processed is not passed on. A nil error lets the
+// a delivery already processed is not passed on. The one exception is an
+// event the relay did not pass on because of X-Mono-Relay-Hops: for a
+// delivery already processed the handler calls Forward too, with a mark in
+// ctx, and the relay ignores every other event so marked. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked
 // or one for the end of the 3 s since the delivery arrived while Forward

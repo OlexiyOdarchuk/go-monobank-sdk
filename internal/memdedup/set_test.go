@@ -183,3 +183,19 @@ func BenchmarkSet_memory(b *testing.B) {
 		})
 	}
 }
+
+func TestRemove(t *testing.T) {
+	s := New(2)
+	s.Remove("a") // not there
+	s.Add("a")
+	s.Add("b")
+	s.Remove("a")
+	assert.False(t, s.Has("a"))
+	assert.Equal(t, 1, s.Len())
+	s.Add("c")
+	assert.True(t, s.Has("b"), "a left a free place")
+	s.Remove("b")
+	s.Remove("c")
+	assert.Zero(t, s.Len())
+	(&Set{}).Remove("a")
+}

@@ -25,18 +25,26 @@ type fakeRelay struct {
 	stopping atomic.Bool
 	err      error
 	// calls is appended to by Forward; order records Forward and OnEvent.
-	mu     sync.Mutex
-	calls  []*RelayDelivery
-	order  []string
-	onCall func(*RelayDelivery)
+	mu    sync.Mutex
+	calls []*RelayDelivery
+	// repeats counts the calls for events processed before.
+	repeats int
+	order   []string
+	onCall  func(*RelayDelivery)
 }
 
 func (f *fakeRelay) Stopping() bool { return f.stopping.Load() }
 
 func (*fakeRelay) Sealed(relayseal.Seal) {}
 
-func (f *fakeRelay) Forward(_ context.Context, d *RelayDelivery) error {
+func (f *fakeRelay) Forward(ctx context.Context, d *RelayDelivery) error {
 	f.mu.Lock()
+	if relayseal.IsRepeat(ctx) {
+		defer f.mu.Unlock()
+		f.repeats++
+
+		return f.err
+	}
 	f.calls = append(f.calls, d)
 	f.order = append(f.order, "relay")
 	f.mu.Unlock()
@@ -129,15 +137,17 @@ func TestHandler_RelayGetsTheVerifiedRequestBeforeOnEvent(t *testing.T) {
 	assert.False(t, d.Arrived.Before(before))
 	assert.Equal(t, []string{"relay", "event"}, rl.order)
 
-	// A duplicate the deduper recognises is not passed on again.
+	// A duplicate the deduper recognises is marked as one.
 	require.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
 	assert.Len(t, rl.forwarded(), 1)
+	assert.Equal(t, 1, rl.repeats)
 	assert.Equal(t, 1, events)
 
 	// Forged: never passed on.
 	forged := signedPOST(body, signWith(t, otherPrivKey(), body+" "), "k1")
 	assert.Equal(t, http.StatusUnauthorized, serve(h, forged))
 	assert.Len(t, rl.forwarded(), 1)
+	assert.Equal(t, 1, rl.repeats)
 }
 
 func TestHandler_RelayFailureIsNotAcknowledged(t *testing.T) {
