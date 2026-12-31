@@ -15,9 +15,8 @@ import (
 // nothing of the request can have been sent, whatever the method, so the
 // attempt may be repeated.
 //
-// The error alone does not say so. A failure to dial looks the same when a
-// RoundTripper of the caller's has sent the request already and connects
-// again, to refresh a token for example. [http.Transport] reports to
+// The error alone does not say so: another transport may not report its
+// connections. [http.Transport] reports to
 // net/http/httptrace when it begins to look for a connection and when it has
 // one, on HTTP/1.1 and on HTTP/2, so both are watched.
 //

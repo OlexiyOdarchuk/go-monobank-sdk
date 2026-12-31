@@ -2,6 +2,7 @@ package monobank_test
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -82,6 +83,28 @@ func TestNotSent_packages(t *testing.T) {
 				require.Error(t, err, tc.why)
 				assert.Equal(t, tc.want, monobank.NotSent(err), "%s: %v", tc.why, err)
 			}
+
+			// No client of the caller's is asked once the context has ended.
+			err := call(ended, "http://127.0.0.1:1", &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+				t.Error("the transport was called")
+
+				return nil, http.ErrAbortHandler
+			})})
+			require.ErrorIs(t, err, context.Canceled)
+			assert.True(t, monobank.NotSent(err))
+
+			// The context ends while the answer is awaited.
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			waiting := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				cancel()
+				<-r.Context().Done()
+			}))
+			defer waiting.Close()
+			err = call(ctx, waiting.URL, &http.Client{})
+			require.ErrorIs(t, err, context.Canceled)
+			assert.False(t, monobank.NotSent(err))
 		})
 	}
 }

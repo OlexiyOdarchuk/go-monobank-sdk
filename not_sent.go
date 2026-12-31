@@ -7,11 +7,11 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 //
 //   - the client refused the request: its settings, its token or the
 //     authorizer, an invalid header;
-//   - the wait in the client's limiter failed, or the context ended there;
+//   - the wait in the client's limiter failed, or the context ended there or
+//     before an attempt;
 //   - no attempt got a connection: it was refused, the host name was not
-//     found, the TLS handshake failed. That is known only with the standard
-//     transport, an [*http.Client] whose Transport is nil or an
-//     [*http.Transport]; another one may not report its connections.
+//     found, the TLS handshake failed. That is known only with the transports
+//     named in [WithRetry]; another one may not report its connections.
 //
 // A call that was repeated counts as not sent only if this is true of every
 // attempt. A method that makes several requests, such as an iterator or

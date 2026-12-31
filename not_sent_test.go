@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,4 +169,65 @@ func TestNotSent_callInsideACall(t *testing.T) {
 	c = New(WithBaseURL("https://bank.example"), WithRetry(1, 0, 0),
 		WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) { return nil, inner() })))
 	assert.False(t, NotSent(c.Do(postHook(t), nil)), "a transport of the caller's was called")
+}
+
+// The context ends while the answer is awaited: the bank has the request.
+func TestNotSent_contextEndsAfterSending(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	err := New(WithBaseURL(srv.URL), WithRetry(1, 0, 0)).Do(postHook(t).WithContext(ctx), nil)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, NotSent(err))
+}
+
+// The first attempt was answered 503, the second one got no connection.
+func TestNotSent_laterAttemptWithoutConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	var dials atomic.Int32
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) > 1 {
+			return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
+		}
+
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	err := New(WithBaseURL(srv.URL), WithUnsafeRetries(true), WithRetry(2, time.Millisecond, time.Millisecond),
+		WithHTTPClient(&http.Client{Transport: tr})).Do(postHook(t), nil)
+	require.ErrorContains(t, err, "refused")
+	require.EqualValues(t, 2, dials.Load())
+	assert.False(t, NotSent(err))
+}
+
+// A context that has ended ends the call before the transport, after the
+// pair of hooks.
+func TestDo_contextEndedBeforeTheAttempt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sent, hooks := 0, []error{}
+	c := New(WithBaseURL("https://bank.example"), WithRetry(3, time.Millisecond, time.Millisecond),
+		WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+			sent++
+
+			return nil, errors.New("sent")
+		})),
+		WithRequestHook(func(*http.Request) { cancel() }),
+		WithResponseHook(func(r *http.Response, err error) {
+			assert.Nil(t, r)
+			hooks = append(hooks, err)
+		}))
+	err := c.Do(postHook(t).WithContext(ctx), nil)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, NotSent(err))
+	assert.Zero(t, sent)
+	require.Len(t, hooks, 1)
+	assert.ErrorIs(t, hooks[0], context.Canceled)
 }
