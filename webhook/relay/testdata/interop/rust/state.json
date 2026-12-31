@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "keys": [
+    {
+      "id": "wcfbwxgd27",
+      "sha256": "77d0e2e4dd498c4fc8a95822a9959c8ef165c426eefd4712fd967ac03678fdca",
+      "name": "expired",
+      "scope": {},
+      "maxTargets": 1,
+      "expiresAt": 946771200,
+      "createdAt": 946684800,
+      "lastUsedAt": null
+    },
+    {
+      "id": "wjqt4ufru5",
+      "sha256": "944d1d8a5a773864ede1b347326e4a6040b8f34b13ef658dbb5c4ffc7adb68e4",
+      "name": "Бот \"Донатики\" 🥰",
+      "scope": {
+        "accounts": [
+          "account-1",
+          "jar-1"
+        ],
+        "direction": "credit",
+        "minAmount": 0,
+        "maxAmount": 9223372036854775807,
+        "currencyCodes": [
+          980,
+          840
+        ],
+        "mcc": [
+          5411,
+          [
+            5811,
+            5814
+          ]
+        ],
+        "categories": [
+          "Groceries",
+          "Restaurants"
+        ],
+        "hold": false
+      },
+      "maxTargets": 3,
+      "expiresAt": 253402207200,
+      "createdAt": 946684800,
+      "lastUsedAt": 946684800
+    },
+    {
+      "id": "qypc6h64wy",
+      "sha256": "b81e8c2de1323890182d6e18f4344aeca9c59a7c1f0810d6c7086d358697f67f",
+      "name": "phone",
+      "scope": {
+        "accounts": [
+          "jar-1"
+        ]
+      },
+      "maxTargets": 1,
+      "expiresAt": null,
+      "createdAt": 946684800,
+      "lastUsedAt": 946684800
+    },
+    {
+      "id": "n2mrrggbab",
+      "sha256": "bf1082416ebe74b73a289347df7b2906415acbaf1d0f9a580e11399f3c2825eb",
+      "name": "",
+      "scope": {},
+      "maxTargets": 1,
+      "expiresAt": null,
+      "createdAt": 946684800,
+      "lastUsedAt": null
+    }
+  ],
+  "targets": [
+    {
+      "id": "yr75y45lbkiog56d",
+      "url": "https://budget.example.com/mono/hook?a=1&b=2",
+      "filter": {
+        "accounts": [
+          "account-1",
+          "jar-1"
+        ],
+        "direction": "credit",
+        "minAmount": 0,
+        "maxAmount": 9223372036854775807,
+        "currencyCodes": [
+          980,
+          840
+        ],
+        "mcc": [
+          5411,
+          [
+            5811,
+            5814
+          ]
+        ],
+        "categories": [
+          "Groceries",
+          "Restaurants"
+        ],
+        "hold": false
+      },
+      "owner": "wjqt4ufru5",
+      "slot": true,
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "y4ttf24lwyhb7biu",
+      "url": "https://budget.example.com:8443/paused",
+      "filter": {},
+      "owner": "wjqt4ufru5",
+      "slot": true,
+      "paused": true,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "3muns6ddf4d4x2ia",
+      "url": "https://plain.example.com/",
+      "filter": {},
+      "owner": "n2mrrggbab",
+      "slot": true,
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "7tzewa2pipr76zoq",
+      "url": "https://expired.example.com/",
+      "filter": {},
+      "owner": "wcfbwxgd27",
+      "slot": true,
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "adaiavgnpa2uwd3e",
+      "url": "https://account.example.com/hook",
+      "filter": {},
+      "owner": "account",
+      "slot": true,
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": 946685280,
+      "failingSince": null
+    },
+    {
+      "id": "vvtbismihzuajlic",
+      "url": "https://account.example.com/extra",
+      "filter": {
+        "direction": "debit"
+      },
+      "owner": "account",
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "zw6tkalu53wmvdc5",
+      "url": "https://admin.example.com/hook",
+      "filter": {},
+      "owner": "admin",
+      "slot": true,
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": 946685280
+    },
+    {
+      "id": "5p6awhf4xt75cxb2",
+      "url": "https://admin.example.com/paused",
+      "filter": {},
+      "owner": "admin",
+      "paused": true,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "lnb7n4nfynhxaam3",
+      "url": "https://adopted.example.com/hook",
+      "filter": {},
+      "owner": "adopted",
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "zqandhc3tofhp2c6",
+      "url": "https://filter.example.com/0",
+      "filter": {
+        "accounts": [
+          "account-1"
+        ]
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946684800,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "qcnz54le42aui2ab",
+      "url": "https://filter.example.com/1",
+      "filter": {
+        "direction": "credit"
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946684860,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "glnkd6ns355qhlzy",
+      "url": "https://filter.example.com/2",
+      "filter": {
+        "minAmount": 100
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946684920,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "imo2q4gpjueotnd7",
+      "url": "https://filter.example.com/3",
+      "filter": {
+        "maxAmount": 0
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946684980,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "evqy25p7oz22hmwd",
+      "url": "https://filter.example.com/4",
+      "filter": {
+        "currencyCodes": [
+          0,
+          999
+        ]
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946685040,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "s22zprp7obyeqytv",
+      "url": "https://filter.example.com/5",
+      "filter": {
+        "mcc": [
+          [
+            0,
+            9999
+          ]
+        ]
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946685100,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "ib6mzgemgwgv3ib5",
+      "url": "https://filter.example.com/6",
+      "filter": {
+        "categories": [
+          "Unknown"
+        ]
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946685160,
+      "lastSuccessAt": null,
+      "failingSince": null
+    },
+    {
+      "id": "pulblbgo7i5a2giq",
+      "url": "https://filter.example.com/7",
+      "filter": {
+        "hold": true
+      },
+      "owner": "admin",
+      "paused": false,
+      "createdAt": 946685220,
+      "lastSuccessAt": null,
+      "failingSince": null
+    }
+  ]
+}
