@@ -40,7 +40,8 @@ internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
 internal/redact        masking rules; masked text for fmt and error chains   -
-internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
+internal/relayseal     seals webhook.Relay; marks a Forward error for 503,
+                       and a Forward call for an event processed before;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
@@ -863,7 +864,8 @@ Each API signs differently, so each verifier lives with its API:
 - business: HMAC-SHA256 with the company's signing secret over the time, the ids, the type
   and the body, in `business.WebhookHandler`.
 
-`webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
+`webhook` and `acquiring` also ship an `http.Handler`. It checks that `X-Sign` is there and
+has the form of a signature of its API (401 otherwise), then reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 (unless the caller set `NoDedup`), and calls the caller's function. A personal event
 the bank signed that `Parse` refuses, or one without an id, a time, an amount or a
@@ -886,6 +888,11 @@ The acquiring handler does the same with an invoice state it cannot read or that
 `OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
 have the event.
 
+So do `installment` and, with all its `X-Bank-*` headers, `business`. An answer given before the
+body is read closes the connection (`bodyread.Begin`). Only the personal handler has to know
+first whether the body is empty, as an empty `POST` is answered 200 whatever its headers are:
+`Body.Empty` goes by `Content-Length`, and for a body without one reads a byte for at most 1 s.
+
 In every handler what a signature covers is acted on only after it verified: until then no
 function but `OnError` is called, the deduper is not asked and the delivery takes no place in
 a queue. The monoKEP callback below is the one exception: it carries no signature, and only
@@ -907,7 +914,7 @@ startup to fail early and to keep the fetch out of the first delivery. A `GET`, 
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
 cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
 (zero bytes, the test request the corporate spec describes for a webhook address) with
-200 before the signature check, again without the key, and calls neither the deduper,
+200 whatever its `X-Sign` is, again without the key, and calls neither the deduper,
 the relay nor the caller's functions; the personal spec describes a `GET` check instead,
 and monobank support (December 2026) said no test request is sent when the personal
 address is set. A body of one space or `{}` is not empty and is verified as any
@@ -949,7 +956,7 @@ callbacks of one id are not merged. For `WaitForHandlers` a callback counts whil
 the state while the request is valid (72 h).
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
-with the store's secret, so it needs no key cache: it checks the `signature` header with
+with the store's secret, so it needs no key cache: it checks the form of the `signature` header, reads the body, checks the signature with
 `Client.VerifyCallback`, parses the body with `ParseCallback` and passes it to `OnEvent`.
 It serializes callbacks by `order_id` within the process, and `OnEvent` gets the same
 detached context, bounded by `EventTimeout`. Deduplication works as in `acquiring`: the
@@ -967,7 +974,7 @@ application's own), and signs the `X-Bank-*` headers with the body. Who holds wh
 
 | State | Owner | Limit |
 |---|---|---|
-| access tokens and their expiry | `Tokens`, asked on every delivery: `TokenHandler.Tokens` computes them, or the application stores them | 3 s per call |
+| access tokens and their expiry | `Tokens`, asked on every delivery with well-formed headers: `TokenHandler.Tokens` computes them, or the application stores them | 3 s per call |
 | signing secrets | the handler, a copy made by the constructor | - |
 | processed keys | the application's deduper, or the handler's `MemoryDeduper` | 100 000 keys |
 | processed keys the store failed to record | the handler | 1024 keys |
@@ -977,9 +984,10 @@ The handler's state is behind a function value, so printing a handler, or a stru
 holds one, shows neither a secret nor a payment id.
 
 The checks run in this order, and the first that fails gives the answer: method (405);
-bearer token present (401); `Tokens` gave at least one (503); the token is one of them
-(401); signature version known (503; 401 when missing or malformed); the other headers
-(401); body size (413) and a body that broke off (408); signature with any of the secrets
+bearer token present (401); signature version present and well formed (401); the other
+headers (401; skipped for a version the SDK does not know, which may have others); `Tokens`
+gave at least one (503); the token is one of them (401); signature version known (503); body
+size (413) and a body that broke off (408); signature with any of the secrets
 (401); time within 300 s (503). The bank repeats a delivery after a timeout, a connection
 error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is kept for what a repeat
 cannot fix, and what can pass later (no tokens after a restart, a clock that is off, a newer
@@ -1197,6 +1205,15 @@ again. Only the lock of the event's record key is held then, which nothing but a
 event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
 it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
 after a failed `OnEvent`, is not queued again.
+
+An event at the hop limit, or with a malformed counter, is processed and not queued. Its
+record key goes into `Relay.held` (`internal/memdedup`, the last 10,000, in memory only).
+For an event the deduper knows, the handler calls `Forward` with the mark
+`relayseal.Repeat` in the context, and `Forward` drops it at once unless its key is held. So
+when the event comes again, verified and with a counter below the limit, it is queued once,
+and the caller's functions do not run again; queuing it takes the key out. A loop still ends:
+its counter only grows, and an event queued before is in the record. The set belongs to the
+relay and not to the handler, so handlers that share a relay share it.
 
 The account rule (`accounts.go`) keeps the owner's ids from client-info, and the last 1024
 ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held

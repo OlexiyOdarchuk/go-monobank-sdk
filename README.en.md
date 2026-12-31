@@ -310,6 +310,10 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
   a corporate webhook address) with 200 before the signature is checked, and
   calls nothing: not `OnEvent`, the deduper, the relay or `OnError`; a body of
   one space or `{}` is not empty and its signature is checked as usual,
+- checks first that `X-Sign` is there and has the form of a signature, and
+  only then reads the body: otherwise it answers 401, and an answer given
+  before the body is read closes the connection (the acquiring, business and
+  installment handlers do the same with their headers),
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
 - when `Accounts` is set, passes only events on those accounts and jars to
@@ -677,6 +681,9 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 // Mono may deliver the same body more than once. Dedup persistently on
 // the invoiceId and the SHA-256 of the verified body (a redelivery
 // repeats the body byte for byte), and order states by modifiedDate.
+// Before you take an order for paid, compare event.InvoiceID with the one
+// your CreateInvoice returned, and event.Amount and event.Currency with those
+// of the order: an equal reference is not enough.
 // acquiring.DedupKey(event) is for code that has only the parsed state.
 event, err := acquiring.ParseWebhook(body)
 if err != nil {
@@ -710,7 +717,8 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
    attempt until now, with the `code` the invoice was created with; for a QR
    cash desk read `QRDetails` first, or a payment made between the two reads
-   shows in neither. `success` proves a payment, `hold` and `processing` are
+   shows in neither. `success` proves a payment if the row has the amount and
+   the currency of the attempt too, and its invoice ID when you know it. `hold` and `processing` are
    followed by invoice ID, `failure` closes the attempt only if its `Reference`
    was sent once. Nothing found, or a failed read, is still unknown: do not
    charge again, look later, then rule 4.
@@ -757,7 +765,7 @@ Before you decide that an order is paid or unpaid:
 - **Statement.** No status shows a refund: refunds are only in the row's
   `CancelList`, so check it before you ship.
 - **QR cash desk.** An invoice is yours if `InvoiceStatus` shows your
-  `Reference`; do not reset the amount of another one. The docs do not say that
+  `Reference`, amount and currency; do not reset the amount of another one. The docs do not say that
   `QRResetAmount` makes an invoice unpayable, so close it too (rule 1). After
   `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`.
 - **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
@@ -1438,7 +1446,10 @@ if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
   client of its own, without a rate limiter shared with your program.
 - The bank's redelivery after a failed `OnEvent` is not forwarded again
   (a record in memory and, optionally, in `Options.Record`).
-  `X-Mono-Relay-Hops` keeps relays from looping (at most 4).
+  `X-Mono-Relay-Hops` keeps relays from looping (at most 4). An event not
+  passed on because of the counter is passed on when it comes again with a
+  smaller one, once, without another `OnEvent` (the last 10,000 are remembered,
+  in memory).
 - `Shutdown(ctx)` stops accepting (503, the bank retries later) and waits
   for the queue until `ctx`'s deadline. Other parts of the SDK start
   goroutines too; the full list is in the "Background work" section of
@@ -1497,7 +1508,9 @@ GET /relay/v1/events/next?after=<cursor>&wait=<0..25>
 - The cursor is `<epoch>.<number>`. Another epoch, a gap in the numbers, or a
   `204` whose cursor is above your `after` means events may have been dropped:
   read the statement once.
-- One request per key at a time (`409 PULL_IN_PROGRESS`). The timeouts of the
+- One request per key at a time (`409 PULL_IN_PROGRESS`). After a client
+  disconnects, its turn is free as soon as the server notices, at the latest
+  at the end of the wait (25 s at most). The timeouts of the
   HTTP client and of proxies in front of the relay must be longer than `wait`;
   the relay extends the `ReadTimeout` and `WriteTimeout` of `http.Server`
   itself for the time of a wait.
