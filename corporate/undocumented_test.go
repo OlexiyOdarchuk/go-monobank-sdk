@@ -69,7 +69,6 @@ func TestBankRequestHandler_Undocumented(t *testing.T) {
 	}, forgeries)
 }
 
-// A monoKEP callback is not signed, so nothing of it is looked at.
 type wrappedKeys struct{ *bank.Client }
 
 func TestBankRequestHandler_ReportsVia(t *testing.T) {

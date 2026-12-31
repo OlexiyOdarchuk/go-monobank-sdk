@@ -109,6 +109,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payment/prepare", bytes.NewReader(body))
 	if err != nil {
@@ -256,6 +257,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payment/"+url.PathEscape(id)+"/state", http.NoBody)
 	if err != nil {
@@ -291,6 +293,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 	uri := "/ext/v1/payment/state?" + q.Encode()
 
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

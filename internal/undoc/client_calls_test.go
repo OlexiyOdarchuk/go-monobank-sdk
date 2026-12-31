@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -73,7 +74,7 @@ var answers = map[string]string{
 	"POST /personal/payment/cancel":                 paymentJSON,
 
 	"corporate.Client.CheckAuth":              "", // it does not look at the body
-	"corporate.Client.MonoID":                 `{"clientId":"SECRET","firstName":"SECRET","gender":"ENUM(man)","inn":123}`,
+	"corporate.Client.MonoID":                 `{"clientId":"SECRET","fName":"SECRET","gender":"ENUM(man)","inn":123}`,
 	"POST /personal/auth/request":             `{"tokenRequestId":"SECRET","acceptUrl":"https://mbnk.app/SECRET"}`,
 	"GET /personal/auth/request":              `{"validUntil":"2026-01-02T15:04:05Z","prolongStatus":"ENUM(waitDecision)"}`,
 	"GET /personal/corp/grants":               `{"grants":[{"requestIdMask":"SECRET","name":"SECRET","grantedAt":"2026-01-02T15:04:05Z"}]}`,
@@ -305,6 +306,9 @@ type outcome struct {
 	causes  []error
 	warns   []string
 	reports []*undoc.Report
+	// looked are the models looked at for new fields; each func gives those of
+	// the paths that its model lacks.
+	looked map[string]func(paths []string) []string
 }
 
 // callAll calls each method of the clients once.
@@ -343,6 +347,10 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				}
 				cancel()
 				synctest.Wait()
+				got.looked = map[string]func([]string) []string{}
+				undoc.Looked(func(_ string, models *undoc.Registry, model reflect.Type) {
+					got.looked[model.String()] = func(paths []string) []string { return models.Lacks(model, paths) }
+				})
 				stop()
 				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
@@ -411,6 +419,10 @@ func TestClientCalls(t *testing.T) {
 			},
 			kind: "unknown-value", reports: func(_, body string) bool { return strings.Contains(body, "ENUM") },
 		},
+		"a new field": {
+			answer: func(_ int, body string, status int) (int, string) { return status, withNewField(good(body)) },
+			kind:   "new-field", reports: hasBody,
+		},
 		// A blank value says no more than an absent field. A call that needs it
 		// gives the warn for that one.
 		"blank value": {
@@ -465,6 +477,7 @@ func TestClientCalls(t *testing.T) {
 				assert.Equal(t, want.causes, got.causes, name)
 				assert.Empty(t, want.warns, name)
 
+				assertNoNewField(t, name, got)
 				for _, said := range slices.Concat(got.warns, texts(got.reports)) {
 					assert.NotContains(t, said, "SECRET", name)
 					assert.NotContains(t, said, callID, name)
@@ -475,7 +488,10 @@ func TestClientCalls(t *testing.T) {
 					continue
 				}
 				if tc.anyWarn {
-					if !strings.Contains(got.err, "outside the period") { // the error of the iterator over pages
+					switch {
+					case got.err == "" && len(got.warns) > 0 && !tc.onlyMissing: // the call takes the first of the values
+						assert.Contains(t, got.warns[0], "kind=new-field", name)
+					case !strings.Contains(got.err, "outside the period"): // the error of the iterator over pages
 						assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
 					}
 					assert.LessOrEqual(t, len(got.warns), 1, name)
@@ -512,6 +528,63 @@ func TestClientCalls(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// withNewField is body with a key that no model has in its outermost object, or
+// in each one of its outermost list.
+func withNewField(body string) string {
+	var v any
+	if json.Unmarshal([]byte(body), &v) != nil {
+		return body
+	}
+	add := func(v any) {
+		if fields, ok := v.(map[string]any); ok {
+			fields["SECRET"] = []any{map[string]any{"SECRET": 1}}
+		}
+	}
+	add(v)
+	if rows, ok := v.([]any); ok {
+		for _, row := range rows {
+			add(row)
+		}
+	}
+	out, _ := json.Marshal(v)
+
+	return string(out)
+}
+
+// assertNoNewField checks that an answer the call did not take was not looked at
+// for new fields. The end of a poll or of an iteration is no such answer.
+func assertNoNewField(t *testing.T, name string, got outcome) {
+	t.Helper()
+	// A pager may stop at a page that the call for one takes.
+	if _, pager := pagers[name]; pager || got.err == "" || slices.Contains(got.causes, context.Canceled) {
+		return
+	}
+	for _, rep := range got.reports {
+		assert.NotEqual(t, "new-field", rep.Kind().String(), "%s: %s", name, got.err)
+	}
+}
+
+// Every field that the specs give for an answer is one of the model that a call
+// decodes it into, or one the SDK leaves out on purpose.
+func TestClientCalls_DocumentedFields(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/undocumented/answers.json")
+	require.NoError(t, err)
+	var documented map[string][]string
+	require.NoError(t, json.Unmarshal(raw, &documented))
+	seen := map[string]bool{}
+	for name, got := range callAll(t, certificateRequest(t), true, func(_ int, body string, status int) (int, string) {
+		return status, enumValue.ReplaceAllString(body, "$1")
+	}) {
+		for model, lacks := range got.looked {
+			seen[got.where] = true
+			assert.Empty(t, lacks(documented[got.where]), "%s, %s, %s", name, got.where, model)
+		}
+	}
+	for where := range documented {
+		assert.True(t, seen[where], "no answer of %s was looked at", where)
 	}
 }
 
@@ -926,8 +999,14 @@ func FuzzClientCall(f *testing.F) {
 		if !reflect.DeepEqual(got, want) || gotErr != wantErr {
 			t.Fatalf("with reports %v, %s; without %v, %s", got, gotErr, want, wantErr)
 		}
-		if len(*reports) > 1 {
-			t.Fatalf("%d reports", len(*reports))
+		news := 0
+		for _, r := range *reports {
+			if r.Kind() == undoc.NewField {
+				news++
+			}
+		}
+		if len(*reports)-news > 1 || news > 4 || news > 0 && gotErr != "<nil>" {
+			t.Fatalf("%d reports, %d of new fields, %s", len(*reports), news, gotErr)
 		}
 		for _, r := range *reports {
 			var parts map[string]json.RawMessage
@@ -957,4 +1036,43 @@ func pathInVocab(path string, vocab undoc.Vocab) bool {
 	}
 
 	return true
+}
+
+// An answer that decoded and lacks nothing, but that the call does not take,
+// is not looked at for new fields.
+func TestClientCalls_NoNewFieldsOfARefusedAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		call func(context.Context, ...monobank.Option) error
+	}{
+		"ServerKey": {`{"serverKeyId":"a","serverPubKey":"no key","new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			_, err := bank.New(o...).ServerKey(ctx)
+
+			return err
+		}},
+		"MonoID": {`{"clientId":"a","new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			c, err := corporate.New(corpAuth{}, o...)
+			require.NoError(t, err)
+			_, err = c.MonoID(ctx, "a")
+			require.ErrorIs(t, err, corporate.ErrNoMonoIDData)
+
+			return err
+		}},
+		"Grants": {`{"grants":[],"nextCursor":{},"new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			c, err := corporate.New(corpAuth{}, o...)
+			require.NoError(t, err)
+			_, err = c.Grants(ctx, 1, "")
+			require.ErrorIs(t, err, corporate.ErrGrantsUnreadable)
+
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := capture(t)
+			require.Error(t, tc.call(t.Context(), monobank.WithLogger(slog.New(slog.DiscardHandler)),
+				monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, tc.body })})))
+			assert.Empty(t, *got)
+			undoc.Looked(func(where string, _ *undoc.Registry, _ reflect.Type) { t.Error("looked at", where) })
+		})
+	}
 }

@@ -38,6 +38,7 @@ import (
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var out bank.ClientInfo
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err

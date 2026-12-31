@@ -220,6 +220,7 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries/recipients/search", bytes.NewReader(body))
 	if err != nil {

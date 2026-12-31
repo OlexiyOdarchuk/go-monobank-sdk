@@ -340,6 +340,7 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	const what = "the application"
 	var out RegistrationResponse
 	seen, err := c.create(req, withoutKeyID{c.authMaker.New("")}, what, &out)
+	defer seen.Done()
 	if err != nil {
 		var refused *monobank.APIError
 		if nofield.Beside(err, &out) && out.Status == RegistrationFailed && errors.As(err, &refused) {
@@ -378,6 +379,7 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var out RegistrationStatusResponse
 	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, readpost.Mark, &out); err != nil {
 		return nil, err
@@ -413,6 +415,7 @@ type RegistrationCancelResponse struct {
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
 func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var out RegistrationCancelResponse
 	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, nil, &out); err != nil {
 		return nil, err

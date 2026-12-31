@@ -46,6 +46,9 @@ func describe(r *undoc.Registry) {
 	r.Keys(reflect.TypeFor[Jar](), reflect.TypeFor[Jar]())
 	r.Keys(reflect.TypeFor[ManagedClient](), reflect.TypeFor[managedClientModel]())
 	r.Keys(reflect.TypeFor[Transaction](), reflect.TypeFor[transactionModel]())
+	// The identity data that the same endpoint gives with other permissions.
+	r.Unread(reflect.TypeFor[ClientInfo](), "fName", "lName", "mName", "birthDay", "gender", "inn", "documentType",
+		"passportNumber", "passportSeries", "addressOfBirth", "addressOfRegistration", "phoneNumber", "email")
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
 }

@@ -1460,6 +1460,22 @@ retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_t
 `internal/undoc` compares them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
 
+A key that the model lacks (`newfields.go`) breaks nothing, so it is looked for only when the
+application asked for the reports, by `OnReport` or `Autoreport`. A look walks the whole body
+along the registry's schema, five times as long as decoding it, so it is made at the first
+successful answer of an endpoint and model, and then an hour after the last look at the earliest.
+`looks` in the state has the times; of parallel answers one takes the look. Only at the end of a
+call is it known that the answer was taken, so whoever puts an `undocopt.Answer` into the context
+defers its `Done`: it looks unless the body did not decode, `Missing` was called, or `Drop`. The
+name of the key may be data: the path ends in `?`, in the warn too, so two new fields of one type
+in one object are one report. Known are the names of the schema, compared as `encoding/json` does,
+those of `Registry.Unread` (in the spec, left out by the SDK on purpose), and `errCode` and
+`errText` at the top. A hidden field is always shown as a string. Map keys and values of any form
+are not looked at. `testdata/undocumented/answers.json` has every field that the specs give for an
+answer, and a test checks each against the model that a call decodes it into; `endpoints.json` has
+its hash. A receiver looks after its answer; the corporate one gives the body as it came and does
+not look.
+
 A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
 `business` the access token and the signature), so a delivery the bank did not sign leaves
 nothing in the state above. Its `Values`, `UnknownType` and `Unparsed` look at the event

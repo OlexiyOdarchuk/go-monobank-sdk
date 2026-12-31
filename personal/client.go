@@ -162,6 +162,7 @@ func (c *Client) Close() error { return c.c.Close() }
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

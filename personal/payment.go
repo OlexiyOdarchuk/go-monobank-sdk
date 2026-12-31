@@ -440,6 +440,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	}
 
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", false, p, &answer); err != nil {
 		switch {
@@ -586,6 +587,7 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 		return nil, errEmptyPaymentID
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var out PaymentStatus
 	if err := c.postPayment(ctx, "/personal/payment/status", true, paymentIDRequest{paymentID}, &out); err != nil {
 		return nil, err
@@ -618,6 +620,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, errEmptyPaymentID
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/cancel", false, paymentIDRequest{paymentID}, &answer); err != nil {
 		switch {

@@ -200,6 +200,7 @@ func report[T any](a answer, out *T, err error) {
 		out = new(T)
 	}
 	a.seen.Decoded(out, a.body, err)
+	a.seen.Done()
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the

@@ -3,10 +3,12 @@ package undoc
 import (
 	"crypto/sha256"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -228,3 +230,45 @@ func (p Process) PassedOver(rep *Report, held bool) bool {
 
 // Built counts the reports that [Answer] built.
 func Built() int { return int(built.Load()) }
+
+// Lacks are those of paths, written as a report does, whose name the model t has
+// neither as a field nor as [Registry.Unread]. What is under such a name, or
+// where the model reads no names, is not looked at.
+func (r *Registry) Lacks(t reflect.Type, paths []string) (out []string) {
+	for _, path := range paths {
+		n, segs := r.schema(t), strings.Split(strings.ReplaceAll(path, "[]", ".[]"), ".")
+		for i, seg := range segs {
+			if seg == "" {
+				continue // the list is the body itself
+			}
+			if seg == elemSeg && n.kind == listNode {
+				n = n.elem
+
+				continue
+			}
+			at, ok := n.lookup(seg)
+			if ok {
+				n = n.fields[at].node
+
+				continue
+			}
+			if i == len(segs)-1 && n.kind == structNode && !n.isUnread(seg) {
+				out = append(out, path)
+			}
+
+			break
+		}
+	}
+
+	return out
+}
+
+// Looked calls f for each endpoint and model that was looked at for new fields.
+func Looked(f func(where string, models *Registry, model reflect.Type)) {
+	mu.Lock()
+	keys := slices.Collect(maps.Keys(st.looks))
+	mu.Unlock()
+	for _, key := range keys {
+		f(key.where, key.models, key.model)
+	}
+}
