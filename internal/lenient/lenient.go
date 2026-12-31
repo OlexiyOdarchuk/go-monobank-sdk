@@ -1,7 +1,7 @@
 // Package lenient reads a JSON field that the API documents as a string
-// without failing when the bank sends another type. It is for error
+// without failing when the bank sends another type. [Text] is for error
 // bodies, where a decoding error would also cost the caller the fields
-// beside it.
+// beside it, and [Answer] for the optional fields of any answer.
 package lenient
 
 import (

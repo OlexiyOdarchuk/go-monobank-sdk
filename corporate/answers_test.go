@@ -109,8 +109,9 @@ func TestSignatureCreateKeepsTheID(t *testing.T) {
 func TestAccessStatusWithoutAnObjectIsNotEndless(t *testing.T) {
 	for _, body := range []string{``, ` `, `null`, `[]`, `""`, `0`, `true`, `{`} {
 		status, err := answering(t, body).CheckAuthStatus(context.Background(), "rq-1")
-		require.ErrorIs(t, err, ErrAccessStatusUnreadable, "%q", body)
-		assert.Equal(t, &AccessStatus{}, status)
+		require.Error(t, err, "%q", body)
+		require.NotErrorIs(t, err, ErrAccessStatusUnreadable, "%q", body)
+		assert.Nil(t, status)
 	}
 	status, err := answering(t, `{}`).CheckAuthStatus(context.Background(), "rq-1")
 	require.NoError(t, err)
