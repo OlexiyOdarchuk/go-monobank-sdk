@@ -2605,6 +2605,11 @@
 
 ### Fixed
 
+- **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
+  контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`
+  обробників вебхуків і методи `relay.Relay` повертають помилку з текстом `net/http: nil Context` і
+  нічого не надсилають (`Warm` і `WaitForHandlers` — коли є чого чекати). `Relay.Shutdown` тоді не зупиняє relay. `WithLimiterKey` і
+  `openbanking.ContextWithRequestID` повертають `nil`, і помилку дає сам виклик.
 - **`business`: ітератори більше не гублять рядків без помилки (#580).** `StatementAll` віддає всі
   операції й тоді, коли банк не включає одну з меж періоду, коли в операцій немає `id` і коли
   платіж та його реверс з однаковим `id` припали на межу сторінки. `ContactsAll` і

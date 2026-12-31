@@ -18,6 +18,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // This file reads the 200 answers of the bank. The rule, shared with
@@ -680,7 +681,7 @@ func walkPages[T any](
 		page = 1
 	}
 	for ; ; page++ {
-		if err := ctx.Err(); err != nil {
+		if err := nilctx.Err(ctx); err != nil {
 			_ = yield(none, err)
 
 			return

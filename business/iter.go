@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"iter"
 	"slices"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
@@ -60,7 +62,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 		var previous Contacts
 		repeats := 0 // pages in a row that equal the one before them
 		for offset := 0; ; offset += len(previous) {
-			if err := ctx.Err(); err != nil {
+			if err := nilctx.Err(ctx); err != nil {
 				_ = yield(Contact{}, err)
 				return
 			}

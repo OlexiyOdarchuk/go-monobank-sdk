@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // Counter counts the deliveries being processed. The zero value is ready to
@@ -59,7 +61,7 @@ func (c *Counter) Wait(ctx context.Context, pkg string) error {
 		if n == 0 {
 			return nil
 		}
-		if err := ctx.Err(); err != nil {
+		if err := nilctx.Err(ctx); err != nil {
 			return fmt.Errorf("%s: deliveries still being processed: %d: %w", pkg, n, err)
 		}
 		select {

@@ -12,6 +12,10 @@ type key struct{}
 // With returns a context whose call fails with the error of check for the
 // client's base URL.
 func With(ctx context.Context, check func(base *url.URL) error) context.Context {
+	if ctx == nil {
+		return nil // net/http refuses it with an error
+	}
+
 	return context.WithValue(ctx, key{}, check)
 }
 

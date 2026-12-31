@@ -314,6 +314,10 @@ type requestIDKey struct{}
 // be unique per call, so do not reuse one context across unrelated
 // requests.
 func ContextWithRequestID(ctx context.Context, id string) context.Context {
+	if ctx == nil {
+		return nil // the call refuses it with an error
+	}
+
 	return context.WithValue(ctx, requestIDKey{}, id)
 }
 
