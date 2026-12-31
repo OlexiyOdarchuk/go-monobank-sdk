@@ -9,6 +9,10 @@
 
 ### Added
 
+- **`monobanktest.NewPersonalWebhookSigner` (#670)** підписує вебхуки персонального й корпоративного
+  API, як банк (`X-Sign`, `X-Key-Id`), для тестів `webhook.NewHandler` і
+  `corporate.NewBankRequestHandler`. Публічний ключ віддає `Server.WithPersonalWebhookKey` або сам
+  підписувач як `Keys`.
 - **`WaitForHandlers(ctx)` у `webhook.Handler`, `acquiring.WebhookHandler`,
   `corporate.BankRequestHandler`, `corporate.SignatureCallbackHandler`,
   `installment.CallbackHandler` і `business.WebhookHandler` (#631)** чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
