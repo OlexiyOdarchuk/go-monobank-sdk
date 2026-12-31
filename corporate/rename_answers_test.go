@@ -39,7 +39,7 @@ func assertUnusable(t *testing.T, err error) {
 func TestRename_statusOfTheRequest(t *testing.T) {
 	refused := []RenameStatus{RenameDeclined, RenameSignRejected, RenameCanceled, RenameExpired, RenameFailed}
 	for _, status := range refused {
-		for _, sent := range []string{string(status), strings.ToUpper(string(status)), strings.ToLower(string(status))} {
+		for _, sent := range []string{string(status), strings.ToUpper(string(status)), strings.ToLower(string(status)), " " + string(status) + "\n"} {
 			body := renamed(t, map[string]any{"name": "Sent", "status": sent, "cause": "MARK"})
 			out, err := answering(t, body).Rename(t.Context(), "Sent")
 			require.ErrorContains(t, err, "with the status "+string(status), sent)
@@ -98,7 +98,7 @@ func TestRename_nameOfTheRequest(t *testing.T) {
 
 // The spec: "Дані компанії; renameRequest.status = canceled".
 func TestRenameCancel_statusOfTheRequest(t *testing.T) {
-	for _, status := range []string{"canceled", "CANCELED", "Canceled"} {
+	for _, status := range []string{"canceled", "CANCELED", "Canceled", " canceled "} {
 		out, err := answering(t, renamed(t, map[string]any{"status": status})).RenameCancel(t.Context())
 		require.NoError(t, err, status)
 		assert.Equal(t, RenameStatus(status), out.RenameRequest.Status)

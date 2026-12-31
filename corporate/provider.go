@@ -21,8 +21,10 @@ import (
 // unknown value still decodes.
 type RenameStatus string
 
-// is compares without regard to the letter case.
-func (s RenameStatus) is(other RenameStatus) bool { return strings.EqualFold(string(s), string(other)) }
+// is compares without regard to the letter case and to spaces at the ends.
+func (s RenameStatus) is(other RenameStatus) bool {
+	return strings.EqualFold(strings.TrimSpace(string(s)), string(other))
+}
 
 // Possible RenameStatus values, as the spec lists them for
 // renameRequest.status.
