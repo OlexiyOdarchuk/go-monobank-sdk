@@ -1543,7 +1543,8 @@ case acquiring.HealthActive:       // ок
   процесу, але порядок не гарантовано: `modifiedDate` звіряйте самі.
 - `OnUnparsed` отримує підписаний стан, який SDK не може прочитати (також з
   ключем, що повторюється в об'єкті на будь-якій глибині) або в якому
-  немає `invoiceId`, `status`, `amount` чи `ccy` (`*acquiring.UnparsedWebhook`).
+  немає `invoiceId`, `status`, `amount` чи `ccy` або статусу повернення
+  (`*acquiring.UnparsedWebhook`).
   Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`; задайте хоча б
   одну з двох.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
@@ -1681,7 +1682,8 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   спершу проведені записи, потім ті, що в обробці. Курсор, що повторився, — помилка
   `openbanking.ErrRepeatedPage`, посилання без курсора — `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
-  списки підписок та їх платежів.
+  списки підписок та їх платежів. Не змінюйте підписки всередині циклу: решта
+  списку зсувається, і частину ви не побачите. Спершу зберіть ID.
 
 Усі поважають `break` (зупиняють подальші HTTP-виклики) і `ctx.Done()`.
 

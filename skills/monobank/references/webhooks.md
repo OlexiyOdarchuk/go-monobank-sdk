@@ -7,7 +7,9 @@ hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs th
 the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
 state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
 Compare `modifiedDate` with what you stored, and never let an event with an older
-`modifiedDate` overwrite a newer state.
+`modifiedDate` overwrite a newer state. An invoice in EUR or USD may come back in UAH:
+monobank is reported to settle it in hryvnias (its developer chat, noted 2026-12-17; the
+specs do not say it), so its amount and currency may differ from the order without an error.
 
 Acquiring payments and refunds with an unknown outcome:
 
@@ -94,7 +96,7 @@ can read the whole payload.
 
 Only a verified signature shows that a payment happened. Set `OnUnparsed` in the personal
 and the acquiring handler: it gets a signed event that cannot be read or lacks its id,
-status, amount or currency. Without it the personal handler answers 200 and the acquiring
+status, amount or currency (in acquiring also the status of a refund). Without it the personal handler answers 200 and the acquiring
 one 400, and only `OnError` hears of the event. `OnPayment` in `webhook.Options` gets the
 final state of a payment created without a callback URL.
 

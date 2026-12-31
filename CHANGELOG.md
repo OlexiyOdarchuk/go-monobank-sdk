@@ -627,6 +627,43 @@
 
 ### Changed
 
+- **Увага: текст запиту не в UTF-8 — помилка кожного методу кожного клієнта, і нічого не надсилається
+  (#662).** Досі `encoding/json` мовчки замінював такі байти на U+FFFD: імʼя, призначення платежу чи
+  номер у windows-1251 доходили до банку зміненими, а два різні номери могли стати однаковими. Тепер
+  перевіряється все тіло запиту на будь-якій глибині, з ключами `map`, а також шлях і параметри
+  адреси. Помилка називає поле, а не значення (`acquiring: merchantPaymInfo.reference is not valid
+  UTF-8`), і відповідає `ErrInvalidRequest` в `acquiring`, `business` та `openbanking`; у `corporate` і
+  `personal` — помилці цього методу чи поля (`ErrInvalidSignatureRequest`, `ErrInvalidPurpose`), а для
+  ідентифікатора — `ErrEmptyID`. Так само `relay.Filter`: `Validate` і `json.Marshal` відмовляють
+  ідентифікатору рахунку не в UTF-8. Правильний текст, зокрема зі
+  справжнім U+FFFD, надсилається тими самими байтами. Текст, що йде лише в заголовок
+  (`Idempotency-Key` у `PreparePayment`, `Consent-ID`), і те, що додає `WithRequestHook`, не
+  перевіряються: байти там не змінюються. Перекодуйте старі вивантаження в UTF-8 до виклику.
+- **Увага: `acquiring` не вважає успіхом відповідь, яка нічого не доводить (#664).**
+  - `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `QRResetAmount`, `DeleteCard`,
+    `MonoPayKeyDelete` і `POSTransactionCancel`: 200 з тілом, яке не є цілим JSON (HTML-сторінка
+    проксі, текст, зайві дані після JSON), дає помилку, у якій сказано, що операцію могло бути
+    виконано. Порожнє тіло лишається успіхом.
+  - `T2PPaymentStatus` і `POSTransactionCancelStatus`: `status` чи `amount`, які є, але не
+    читаються, дають помилку; раніше поле лишалося порожнім, а сума нульовою. Відсутнє поле, як і
+    раніше, порожнє.
+  - `SubscriptionListAll` і `SubscriptionPaymentsAll`: рядки на сторінці з номером, який просили,
+    але з `totalPages`, меншим за нього, закінчують обхід помилкою, що відповідає
+    `monobank.ErrEmptyResponse`. Раніше обхід мовчки закінчувався, а решта сторінок губилася.
+    Порожня сторінка й остання сторінка у відповідь на номер за кінцем лишаються кінцем списку.
+- **Увага: `acquiring.WebhookHandler` віддає подію, де запис `cancelList` дорівнює `null` або не має
+  статусу, в `OnUnparsed` (#664)**, а без цієї функції відповідає 400. Причина —
+  `cancelList[].status: missing`. Раніше `OnEvent` отримував повернення з порожнім статусом.
+- **Увага: дата в році 1 в `acquiring` означає, що дати немає (#664).** `VerifyWebhookFresh`
+  повертає `ErrWebhookNoTimestamp`, а методи дат (`EndDateTime` та інші) — помилку. Обробник із
+  `MaxAge` віддає таку подію в `OnEvent`; раніше він відповідав 200 як на застарілу.
+- **Увага: `acquiring.Client.CreateInvoice` і `SubscriptionCreate` відхиляють відʼємні `Currency` і
+  `Validity` (#664)** помилкою `ErrInvalidRequest` і нічого не надсилають.
+- `acquiring.Client.MonoPayKeyImport` повертає разом із помилкою `keyId`, який надійшов до обриву
+  відповіді (#664). Godoc `acquiring` пояснює, чому підписки не можна змінювати всередині циклу
+  `SubscriptionListAll`, і попереджає, що рахунок в EUR чи USD може повернутися в гривнях: про це
+  повідомляли в чаті розробників monobank, у специфікаціях цього немає.
+
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає
   `monobank.ErrEmptyResponse`: за іншого `currentPage`, а коли `totalPages` обіцяє ще — за тієї
@@ -969,7 +1006,7 @@
   `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `POSTransactionCancel`,
   `QRResetAmount`, `DeleteCard` і `MonoPayKeyDelete` повертають таку помилку за `errCode` у тілі
   200 і за обірваного тіла, навіть якщо не прийшло нічого: там міг бути `errCode`. Порожнє тіло,
-  204 чи інше ціле тіло означає успіх.
+  204 чи ціле JSON-значення без `errCode` означає успіх (#664).
 - **Увага: `Statement`, `SubscriptionList` і `SubscriptionPayments` в `acquiring` повертають
   прочитані рядки разом із помилкою (#602)**, якщо в іншому рядку немає ID, статусу, суми чи
   валюти, або не читаються `profitAmount`, `agentFee` чи `splitReceiverList`. Так само `Wallet` з

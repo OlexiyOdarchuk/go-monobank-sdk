@@ -89,15 +89,19 @@ type WebhookHandlerOptions struct {
 	// ccy; see OnUnparsed.
 	// Match the event's InvoiceID against the invoices your application
 	// created, and check that its Amount and Currency are the ones of
-	// that invoice.
+	// that invoice. For an invoice in EUR or USD they may not be: monobank is
+	// reported to settle it in hryvnias, so the event may be in UAH. That was
+	// said in monobank's developer chat (noted 2026-12-17), and the specs do
+	// not say it. Give such an event to a person, or compare it with the sum
+	// in hryvnias you expect; do not take it for the wrong invoice.
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
 
 	// OnUnparsed is optional. It receives a signed event that OnEvent would
 	// get wrong or not at all: one [ParseWebhook] refuses, such as one with a
 	// key that its object has twice at any depth, or one without an
-	// invoiceId, a status, an amount or a ccy (see [UnparsedWebhook]). A body
-	// of another kind, such as one for a subscription's address, has no
+	// invoiceId, a status, an amount or a ccy, or with a refund without a
+	// status (see [UnparsedWebhook]). A body of another kind, such as one for a subscription's address, has no
 	// invoiceId either. A nil error → 200: the event does not come again, so
 	// store its Body first. An error → 500, and Mono delivers the event
 	// again.
@@ -241,8 +245,8 @@ type WebhookHandlerOptions struct {
 	// modifiedDate is older than MaxAge: it is answered 200, reported to
 	// OnError ([ErrWebhookStale]) and given to neither the deduper nor a
 	// function of yours. An error answer would only bring the same state
-	// again. An event without a modifiedDate that can be read is not
-	// ignored: it goes to OnEvent, and OnError is told
+	// again. An event without a modifiedDate that can be read, or with one in
+	// year 1, which is no date, is not ignored: it goes to OnEvent, and OnError is told
 	// ([ErrWebhookNoTimestamp]). Zero, the default, disables the check and
 	// is recommended.
 	//
@@ -290,7 +294,7 @@ type WebhookHandlerOptions struct {
 //     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent
 //     error → 500; otherwise 200.
 //   - A signed event that cannot be read, or without an invoiceId, a
-//     status, an amount or a ccy, goes to
+//     status, an amount or a ccy, or with a refund without a status, goes to
 //     [WebhookHandlerOptions.OnUnparsed] in place of OnEvent: 200, or 500
 //     when it returns an error; 400 when OnUnparsed is not set.
 //   - Nothing but [WebhookHandlerOptions.OnError] is called, asked or

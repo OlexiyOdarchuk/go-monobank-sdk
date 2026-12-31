@@ -177,7 +177,9 @@ func WithLogger(l *slog.Logger) Option {
 // request (including each retry). The request has been resolved to
 // its full URL and has the authorization headers set — the hook may
 // add its own (for example, OpenTelemetry trace context,
-// X-Correlation-Id). nil is ignored.
+// X-Correlation-Id). nil is ignored. The checks of the SDK come before it:
+// what the hook puts into the request is not checked, such as text that is not
+// UTF-8.
 //
 //	cli := personal.New(token, monobank.WithRequestHook(func(r *http.Request) {
 //	    r.Header.Set("X-Correlation-Id", uuid.NewString())
