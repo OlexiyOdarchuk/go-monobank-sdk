@@ -87,7 +87,8 @@
 // error wrapping monobank.ErrEmptyResponse. After a create call it says that
 // the request may have been created, and after [Client.RevokeGrant],
 // [Client.Rename] and [Client.RenameCancel] that the operation may have been
-// done and where to look. An answer with an errCode, an errorCode or an
+// done and where to look. The last two also check the state of the request in
+// the answer. An answer with an errCode, an errorCode or an
 // errorDescription that is not blank is a [monobank.APIError], whatever its
 // status.
 // In an answer that tells the access, a status or what a change did, a repeated

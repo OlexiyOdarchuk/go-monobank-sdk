@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -26,17 +28,22 @@ import (
 // even with monobank.WithUnsafeRetries: if the bank opened the request
 // and only the answer was lost, a retry would be refused with 400 as a
 // second open request and report work that was done as a failure.
-// After a timeout or a 5xx the request may already be open. So it may after an
-// answer without renameRequest, which is an error wrapping
-// monobank.ErrEmptyResponse, and after one whose renameRequest has another name,
-// which may be an older request; that is the same error, with the result beside
-// it. An answer without the name is not an error, as the spec does not require
-// it. [Client.GetSettings] shows the request in [Settings.RenameRequest].
-// Another field of an unexpected JSON type reads as absent.
+// After a timeout or a 5xx the request may already be open:
+// [Client.GetSettings] shows it in [Settings.RenameRequest].
 //
-// A nil error means only that the bank took the call. The request in the
-// answer can be one that was declined, so check [RenameRequestView.Status] of
-// the result.
+// The spec promises the company with an open renameRequest, so other answers
+// are errors, with the result beside them:
+//   - renameRequest, its status or its name is missing, or the name is another
+//     one, spaces aside: it may be an older request. The error wraps
+//     monobank.ErrEmptyResponse and says that the change may have been requested,
+//     so look at GetSettings.
+//   - The status is [RenameDeclined], [RenameSignRejected], [RenameCanceled],
+//     [RenameExpired] or [RenameFailed], in any letter case. The error names it,
+//     and [RenameRequestView.Cause] of the result may say why.
+//
+// After a nil error the request is normally in [RenameWaitSign] or
+// [RenameReview]. A status that the SDK does not know is no error and may be a
+// refusal. Another field of an unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
 	if err := checkCompanyName(name); err != nil {
@@ -63,11 +70,25 @@ func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error)
 	if err := requireRename(seen, &out, may); err != nil {
 		return &out, err
 	}
-	// The spec does not require the name, so a blank one tells nothing.
-	if got := strings.TrimSpace(out.RenameRequest.Name); got != "" && got != strings.TrimSpace(name) {
+	// The name comes before the status: the refusal of an older request says
+	// nothing of this one. The bank may tidy up spaces.
+	got, asked := strings.Fields(out.RenameRequest.Name), strings.Fields(name)
+	if len(got) == 0 {
+		return &out, renameUnknown(seen.Missing("renameRequest.name",
+			nofield.Error("corporate: the response has no renameRequest.name")), may)
+	}
+	if !slices.Equal(got, asked) {
 		seen.Drop()
 
 		return &out, renameUnknown(nofield.Error("corporate: the renameRequest of the response has another name"), may)
+	}
+	for _, refused := range []RenameStatus{RenameDeclined, RenameSignRejected, RenameCanceled, RenameExpired, RenameFailed} {
+		if out.RenameRequest.Status.is(refused) {
+			seen.Drop()
+
+			return &out, jsonfield.Unusable(fmt.Errorf(
+				"corporate: the response has a renameRequest with the status %s, not an open one", refused))
+		}
 	}
 
 	return &out, nil

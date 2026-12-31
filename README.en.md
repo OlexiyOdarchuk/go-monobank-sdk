@@ -437,6 +437,13 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+`IsSigned` repeats what the bank says and is false if a listed signer has no `tin` or no
+`signature`; the SDK does not verify the signature itself.
+
+`cli.Rename` requests a new company name and `cli.RenameCancel` cancels the request. An
+answer that does not show an open (or, for the second, a canceled) request is an error, with
+the result beside it. If its text says that the change may have been requested or canceled,
+look at `RenameRequest` of `cli.GetSettings`.
 
 `corporate.NewBankRequestHandler` receives the events of the corporate webhook: it
 checks the signature and gives the raw body to `OnRequest`. By default it skips a

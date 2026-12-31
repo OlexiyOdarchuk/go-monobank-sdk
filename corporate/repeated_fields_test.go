@@ -25,7 +25,8 @@ func TestRepeatedFieldIsAnError(t *testing.T) {
 	}
 	const access = `"validUntil":"2027-01-31T10:00:00Z"`
 	const signature = `"requestId":"rq-1","documents":[{"status":"signed"}]`
-	const rename = `"renameRequest":{"status":"review"}`
+	const rename = `"renameRequest":{"status":"review","name":"New"}`
+	const canceled = `"renameRequest":{"status":"canceled"}`
 	for name, tc := range map[string]struct {
 		good     string
 		repeated map[string]string
@@ -39,7 +40,7 @@ func TestRepeatedFieldIsAnError(t *testing.T) {
 		"RegistrationCancel": {`"status":"Canceled"`, map[string]string{"status": `"STATUS":"New"`}},
 		"RevokeGrant":        {`"requestId":"rq-1"`, map[string]string{"requestId": `"requestId":"rq-1"`}},
 		"Rename":             {rename, map[string]string{"renameRequest": rename, "status": `"status":"New","Status":"New"`}},
-		"RenameCancel":       {rename, map[string]string{"renameRequest": rename}},
+		"RenameCancel":       {canceled, map[string]string{"renameRequest": canceled}},
 		"UpdateCompany":      {`"status":"New"`, map[string]string{"status": `"Status":"New"`}},
 	} {
 		_, err := calls[name](answering(t, `{`+tc.good+`,"new":1,"new":2}`))

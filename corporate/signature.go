@@ -233,7 +233,9 @@ type SignatureStatusResponse struct {
 }
 
 // IsSigned reports whether every document has the status [DocSigned]. It is
-// false when there are no documents.
+// false when there are no documents, and when a listed signer has no TIN or no
+// Signature: the spec requires both, and without them there is nothing to
+// check. A signed document without Signers counts, as the list is optional.
 //
 // It repeats what the bank says: the SDK does not verify the signatures. Before
 // you rely on them, compare the documents and their Hash with those you sent,
@@ -243,7 +245,11 @@ type SignatureStatusResponse struct {
 // documents come with the list of signers and the client's signature, which can
 // be verified there among other places).
 func (r SignatureStatusResponse) IsSigned() bool {
-	return r.every(func(s DocumentStatus) bool { return s == DocSigned })
+	return r.every(func(d Document) bool {
+		return d.Status == DocSigned && !slices.ContainsFunc(d.Signers, func(s Signer) bool {
+			return strings.TrimSpace(s.TIN) == "" || strings.TrimSpace(s.Signature) == ""
+		})
+	})
 }
 
 // IsFinished reports whether every document has a status it will not leave:
@@ -253,12 +259,14 @@ func (r SignatureStatusResponse) IsSigned() bool {
 // early; stop after [SignatureRequestTTL] in any case. It is false when there
 // are no documents.
 func (r SignatureStatusResponse) IsFinished() bool {
-	return r.every(func(s DocumentStatus) bool { return s == DocSigned || s == DocCanceled || s == DocExpired })
+	return r.every(func(d Document) bool {
+		return d.Status == DocSigned || d.Status == DocCanceled || d.Status == DocExpired
+	})
 }
 
-func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
+func (r SignatureStatusResponse) every(ok func(Document) bool) bool {
 	return len(r.Documents) > 0 &&
-		!slices.ContainsFunc(r.Documents, func(d Document) bool { return !ok(d.Status) })
+		!slices.ContainsFunc(r.Documents, func(d Document) bool { return !ok(d) })
 }
 
 // SignatureCreate creates a request to sign documents via monoKEP.

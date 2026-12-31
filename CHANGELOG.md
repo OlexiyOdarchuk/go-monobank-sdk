@@ -44,7 +44,8 @@
   разом із повторами; повторений банком курсор завершує його помилкою
   `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
   додати метод `GrantsIter` (#596).
-- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
+- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`. **Увага:** `IsSigned` дає `false`,
+  якщо підписант у списку не має `tin` чи `signature` (#695). `corporate.KeyReasonOf` з типом
   `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
   `KeyReasonInvalidSign`) (#596).
 - `corporate` читає `inn` (`MonoID`) і `tin` підписанта також як число; `auth.Corp` маскується у
@@ -645,11 +646,8 @@
     як і будь-яке інше тіло. Обидва методи оцінюють відповідь однаково: якщо поля статусу не вдалося
     прочитати або `prolongStatus` прийшов без `validUntil`, це `ErrAccessStatusUnreadable`. Кому досить
     знати, що банк відповів 200, перевіряє її через `errors.Is`.
-  - `RevokeGrant` без `requestId`, `Rename` і `RenameCancel` без `renameRequest` — помилка
-    (`monobank.ErrEmptyResponse`), яка каже, що дію могло бути виконано, і де це перевірити:
-    `Grants` чи `GetSettings`. Помилка `nil` від `Rename` і `RenameCancel` означає лише, що банк
-    прийняв виклик: дивіться `RenameRequest.Status`. Така сама помилка, разом із результатом, у
-    `Rename`, коли `renameRequest` має іншу назву, ніж у запиті: це може бути давніша заявка.
+  - `RevokeGrant` без `requestId` — помилка (`monobank.ErrEmptyResponse`), яка каже, що дію могло
+    бути виконано, і що перевірити це можна в `Grants`.
   - `SignatureStatus`, `PaymentStatus`, `CancelPayment` і `RevokeGrant`: відповідь з іншим ID, ніж у
     запиті, — помилка без результату.
   - Повторений ключ поля, яке читається, — помилка в `CheckAuth`, `CheckAuthStatus`,
@@ -660,6 +658,15 @@
     каже, що операцію могло бути виконано.
 
   Якщо ваші тести підставляють такі відповіді, доповніть їх.
+- **Увага: `corporate.Rename` і `RenameCancel` перевіряють стан заявки у відповіді (#666, #695).**
+  Результат повертається разом із помилкою; регістр літер у статусі не важливий.
+  - `Rename`: `renameRequest` без статусу чи назви, з іншою назвою, ніж у запиті (зайві пробіли не
+    враховуються), або його відсутність — помилка (`monobank.ErrEmptyResponse`), яка каже, що зміну
+    могло бути подано: перевірте `GetSettings`. Заявка зі статусом `declined`, `signRejected`,
+    `canceled`, `expired` чи `failed` — помилка, яка називає цей статус. Невідомий статус помилкою
+    не є.
+  - `RenameCancel`: статус, відмінний від `canceled`, або його відсутність — помилка, яка каже, що
+    зміну могло бути скасовано.
 - **Увага: виписка в `personal` і `corporate` та `bank.DrainWindow` не приймають `from`, не
   пізніший за 1970-01-01 UTC (#666).** Це нульовий `time.Time` або незаданий Unix-час; помилка —
   `bank.ErrInvalidTimeRange`, запит не надсилається. Щоб прочитати всю історію, передайте дату,
