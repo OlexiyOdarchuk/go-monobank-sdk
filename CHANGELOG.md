@@ -1031,6 +1031,9 @@
   вона повертається поруч із помилкою. Відповідь без цього посилання — не помилка.
 - `openbanking.StartAuthorisationResponse` у `fmt` та `slog` показує не ID авторизації, а лише те, чи
   він є (#672).
+- `openbanking.AccountOptions` і `openbanking.CreateConsentResponse` у `fmt` та `slog` показують лише
+  кінець ID згоди, як monobank-rs: `***` і останні 4 символи, а якщо в ID до 8 символів — `***`
+  (#693). JSON і самі значення не змінилися.
 
 - **Увага: неповні відповіді `personal`, `corporate` і `bank` тепер є помилкою (#593).** `null`
   замість виписки чи курсів, дані клієнта без `clientId` (лише `personal`), статус або скасування

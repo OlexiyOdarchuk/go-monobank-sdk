@@ -1070,7 +1070,8 @@ What is covered:
   `corporate` mask requests and responses alike: phones and emails are
   hidden in full, the names of goods, of the store and of the merchant are
   reduced to whether they are set, lists of goods and `sendIds` to their
-  number. A webhook event (`webhook.Response`,
+  number; of a consent id in `openbanking` only the last 4 characters are
+  shown, and nothing of one shorter than 9. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
