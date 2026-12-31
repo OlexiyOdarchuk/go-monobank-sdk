@@ -71,7 +71,9 @@ type grantsModel struct {
 }
 
 // LogValue and Format mask it as they do a [grantsWire].
-func (w grantsModel) LogValue() slog.Value { return slog.GroupValue(slog.Int("grants_count", len(w.Grants))) }
+func (w grantsModel) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("grants_count", len(w.Grants)))
+}
 
 func (w grantsModel) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 

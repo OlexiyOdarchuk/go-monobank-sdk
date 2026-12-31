@@ -1,0 +1,478 @@
+package undoc_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+)
+
+// The bodies have SECRET in every text that belongs to a client of the bank.
+// ENUM(x) is the value x of an enum.
+const (
+	accountJSON     = `{"id":"SECRET","sendId":"SECRET","balance":10,"creditLimit":0,"currencyCode":980,"type":"ENUM(black)","maskedPan":["SECRET"],"iban":"SECRET"}`
+	clientInfoJSON  = `{"clientId":"SECRET","name":"SECRET","permissions":"psfj","accounts":[` + accountJSON + `],"jars":[]}`
+	statementJSON   = `[{"id":"SECRET","time":1700000000,"description":"SECRET","mcc":"5411","amount":-100,"operationAmount":-100,"currencyCode":980,"counterEdrpou":123}]`
+	paymentJSON     = `{"paymentId":"SECRET","externalId":"SECRET","status":"ENUM(success)","amount":10000,"ccy":980,"legs":[{"maskedPan":"SECRET","amount":1,"status":"success"}]}`
+	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)"}`
+	businessAccJSON = `{"iban":"SECRET","balance":12.5}`
+	businessRowJSON = `{"id":"SECRET","time":1700000000,"amount":100,"currencyCode":"980","status":"ENUM(DONE)","counterName":"SECRET"}`
+	contactJSON     = `{"id":"SECRET","leClientID":5,"fullName":"SECRET","inn":"SECRET","documentType":"ENUM(ID_CARD)","iban":"SECRET"}`
+	contactsJSON    = `{"hasMore":false,"contacts":[` + contactJSON + `]}`
+	balancesJSON    = `[{"balanceAmount":{"currency":"UAH","amount":"1"},"balanceType":"ENUM(interimAvailable)"}]`
+	authorisedJSON  = `{"authorisationId":"SECRET","scaStatus":"ENUM(started)"}`
+	obPaymentJSON   = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
+)
+
+// answers are the bodies of the good answers, by endpoint, or by method where
+// one endpoint has two. An endpoint that is not here answers without a model.
+var answers = map[string]string{
+	"GET /bank/currency": `[{"currencyCodeA":840,"currencyCodeB":980,"date":1700000000,"rateSell":41.5}]`,
+	"GET /bank/sync":     `{"serverKeyId":"SECRET","serverPubKey":"SECRET","serverTimeMsec":1700000000000}`,
+
+	"GET /personal/client-info":                     clientInfoJSON,
+	"GET /personal/statement/{account}/{from}/{to}": statementJSON,
+	"POST /personal/payment/create":                 `{"paymentId":"SECRET","status":"ENUM(processing)","payer":{"maskedPan":"SECRET","type":"iron"}}`,
+	"POST /personal/payment/status":                 paymentJSON,
+	"POST /personal/payment/cancel":                 paymentJSON,
+
+	"corporate.Client.CheckAuth":              "", // it does not look at the body
+	"corporate.Client.MonoID":                 `{"clientId":"SECRET","firstName":"SECRET","gender":"ENUM(man)","inn":123}`,
+	"POST /personal/auth/request":             `{"tokenRequestId":"SECRET","acceptUrl":"https://mbnk.app/SECRET"}`,
+	"GET /personal/auth/request":              `{"validUntil":"2026-01-02T15:04:05Z","prolongStatus":"ENUM(waitDecision)"}`,
+	"GET /personal/corp/grants":               `{"grants":[{"requestIdMask":"SECRET","name":"SECRET","grantedAt":"2026-01-02T15:04:05Z"}]}`,
+	"POST /personal/corp/grants/revoke":       `{"requestId":"SECRET","expiresAt":"SECRET"}`,
+	"POST /personal/auth/registration":        `{"status":"ENUM(New)"}`,
+	"POST /personal/auth/registration/status": `{"status":"ENUM(Approved)","keyId":"SECRET"}`,
+	"POST /personal/auth/registration/cancel": `{"status":"ENUM(Canceled)"}`,
+	"GET /personal/corp/settings":             `{"id":"SECRET","pubkey":"SECRET","name":"SECRET","status":"ENUM(Approved)"}`,
+	"POST /personal/corp/rename":              providerJSON,
+	"POST /personal/corp/rename/cancel":       providerJSON,
+	"POST /personal/corp/update":              providerJSON,
+	"POST /personal/signature/create":         `{"requestId":"SECRET","deeplink":"https://mbnk.app/SECRET"}`,
+	"GET /personal/signature/status":          `{"requestId":"SECRET","documents":[{"name":"SECRET","hash":"SECRET","status":"ENUM(pending)","signers":[{"name":"SECRET","tin":123}]}]}`,
+
+	"GET /ext/v1/accounts":                               `[` + businessAccJSON + `]`,
+	"GET /ext/v1/accounts/{IBAN}":                        businessAccJSON,
+	"GET /ext/v1/accounts/{iban}/balances":               `[{"date":"2026-01-02","balance":"12.5"}]`,
+	"GET /ext/v1/statement":                              businessRowJSON,
+	"GET /ext/v1/statement/{account}/{from}/{to}":        `[` + businessRowJSON + `]`,
+	"GET /ext/v1/salary-contacts":                        contactsJSON,
+	"GET /ext/v1/salary-contacts/search":                 contactsJSON,
+	"GET /ext/v1/salary-contacts/{id}":                   contactJSON,
+	"POST /ext/v1/payment/prepare":                       `{"id":"SECRET"}`,
+	"GET /ext/v1/payment/{id}/state":                     `{"id":"SECRET","state":"ENUM(DRAFT)"}`,
+	"GET /ext/v1/payment/state":                          `{"id":"SECRET","state":"ENUM(DRAFT)"}`,
+	"POST /ext/v1/payments/salary/registries":            `{"id":"SECRET","state":"SECRET"}`,
+	"GET /ext/v1/payments/salary/registries/types":       `[{"alias":"SECRET","description":"SECRET"}]`,
+	"GET /ext/v1/payments/salary/registries/{id}/status": `{"status":"ENUM(SAVED)"}`,
+	"POST /ext/v2/payments/salary/registries":            `{"id":"SECRET","registryReference":"SECRET"}`,
+	"POST /ext/v2/payments/salary/registries/recipients/search": `{"registryId":"SECRET","registryState":"DONE",` +
+		`"recipients":[{"id":"SECRET","status":"ENUM(DONE)"}]}`,
+	"POST /ext/v1/payslips/batch": `{"result":{"status":"SECRET","period":"2026-01",` +
+		`"batchStats":{"employeesInBatch":1,"successInBatch":0,"failedInBatch":1},` +
+		`"overallStats":{"totalEmployees":1,"totalSuccessEmployees":0,"totalFailedEmployees":1},` +
+		`"failedEmployees":[{"identification":"SECRET","reason":"ENUM(CONTACT_NOT_FOUND)"}]}}`,
+	"GET /ext/v1/payslip-imports/status": `{"result":{"period":"2026-01","status":"ENUM(LOADED)","totalEmployees":1,` +
+		`"totalSuccessEmployees":0,"totalFailedEmployees":1}}`,
+	"POST /ext/v1/payslip-imports/send": `{"result":{"period":"2026-01","status":"SECRET","employeesSent":1}}`,
+
+	"GET /v2/accounts":                      `{"accounts":[{"resourceId":"SECRET","iban":"SECRET","currency":"UAH","balances":` + balancesJSON + `}]}`,
+	"GET /v2/accounts/{accountId}/balances": `{"account":{"iban":"SECRET"},"balances":` + balancesJSON + `}`,
+	"GET /v2/accounts/{accountId}/transactions": `{"account":{"iban":"SECRET"},"transactions":{"booked":[{"transactionId":"SECRET",` +
+		`"transactionAmount":{"currency":"UAH","amount":1}}]}}`,
+	"POST /v2/consents/account-access":                            `{"consentId":"SECRET","consentStatus":"ENUM(received)"}`,
+	"POST /v2/consents/account-access/{consentId}/authorisations": authorisedJSON,
+	"GET /v2/consents/account-access/{consentId}": `{"access":{},"consentType":"detailed","recurringIndicator":true,` +
+		`"validTo":"2026-01-02","frequencyPerDay":4,"consentStatus":"ENUM(valid)"}`,
+	"GET /v2/consents/account-access/{consentId}/status":                             `{"consentStatus":"ENUM(valid)"}`,
+	"POST /v2/payments/{paymentProduct}":                                             obPaymentJSON,
+	"GET /v2/payments/{paymentProduct}/{paymentId}":                                  obPaymentJSON,
+	"GET /v2/payments/{paymentProduct}/{paymentId}/status":                           `{"transactionStatus":"ENUM(RCVD)"}`,
+	"POST /v2/payments/{paymentProduct}/{paymentId}/authorisations":                  authorisedJSON,
+	"GET /v2/payments/{paymentProduct}/{paymentId}/authorisations":                   `{"authorisationIds":["SECRET"]}`,
+	"GET /v2/payments/{paymentProduct}/{paymentId}/authorisations/{authorisationId}": `{"scaStatus":"ENUM(started)"}`,
+	"POST /test-integration/cert-request":                                            `{"status":"ENUM(pending)"}`,
+	"POST /test-integration/cert-request/status":                                     `{"status":"ENUM(pending)"}`,
+}
+
+// answerer is the transport of a client: it answers as the test says and
+// writes down what the client, its hooks and its log do, in order.
+type answerer struct {
+	client undoc.Client
+	by     string
+	answer answerFunc
+	left   int
+	cancel context.CancelFunc
+
+	where string
+	trace []string
+	warns []string
+}
+
+// answerFunc makes the answer of attempt out of a good one.
+type answerFunc func(attempt int, body string, status int) (int, string)
+
+func (a *answerer) note(format string, args ...any) {
+	a.trace = append(a.trace, fmt.Sprintf(format, args...))
+}
+
+func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
+	a.note("send %s %s", req.Method, req.URL)
+	path := req.URL.EscapedPath()
+	a.where = undoc.EndpointOf(a.client, req.Method, path).Where().String()
+	body, status := goodBody(a.by, a.where), http.StatusOK
+	switch openBanking := a.client == undoc.ClientOpenBanking; {
+	case openBanking && req.Method == http.MethodPost && !strings.HasSuffix(path, "/status"):
+		status = http.StatusCreated
+	case req.Method == http.MethodDelete && (openBanking || strings.Contains(path, "payslip")):
+		status = http.StatusNoContent
+	}
+	a.left--
+	status, body = a.answer(maxRequests-a.left, body, status)
+	if a.left <= 0 {
+		a.cancel() // ends a poll and an iteration over pages
+	}
+
+	return &http.Response{
+		StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}, "X-Secret": {"SECRET"}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: req,
+	}, nil
+}
+
+const maxRequests = 4
+
+func goodBody(method, where string) string {
+	if body, ok := answers[method]; ok {
+		return body
+	}
+
+	return answers[where]
+}
+
+func (*answerer) Enabled(context.Context, slog.Level) bool { return true }
+
+func (a *answerer) Handle(_ context.Context, r slog.Record) error {
+	line := r.Message
+	r.Attrs(func(at slog.Attr) bool {
+		line += " " + at.String()
+
+		return true
+	})
+	if strings.Contains(r.Message, "undocumented API behaviour") {
+		a.warns = append(a.warns, line)
+	} else {
+		a.note("log %s %s", r.Level, line)
+	}
+
+	return nil
+}
+
+func (a *answerer) WithAttrs([]slog.Attr) slog.Handler { return a }
+func (a *answerer) WithGroup(string) slog.Handler      { return a }
+
+func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
+	t.Helper()
+	o := []monobank.Option{
+		monobank.WithHTTPClient(&http.Client{Transport: a}), monobank.WithLogger(slog.New(a)),
+		monobank.WithRequestHook(func(r *http.Request) { a.note("request hook %s", r.URL) }),
+		monobank.WithResponseHook(func(r *http.Response, err error) {
+			if r != nil {
+				a.note("response hook %d", r.StatusCode)
+			}
+			a.note("response hook %v", err)
+		}),
+	}
+	corp, err := corporate.New(corpAuth{}, o...)
+	require.NoError(t, err)
+
+	return map[undoc.Client]any{
+		undoc.ClientBank: bank.New(o...), undoc.ClientPersonal: personal.New("SECRET", o...), undoc.ClientCorporate: corp,
+		undoc.ClientBusiness: business.New("SECRET", o...), undoc.ClientOpenBanking: openbanking.NewSandbox(o...),
+	}
+}
+
+// outcome is all that a call did.
+type outcome struct {
+	where   string
+	trace   []string
+	results []any
+	err     string
+	causes  []error
+	warns   []string
+	reports []*undoc.Report
+}
+
+// callAll calls each method of the clients once.
+func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[string]outcome {
+	t.Helper()
+	installed := undocopt.Of
+	defer func() { undocopt.Of = installed }()
+	if !reporting {
+		undocopt.Of = func(any) *func() *undocopt.Package { return new(func() *undocopt.Package) }
+	}
+	all := map[string]outcome{}
+	synctest.Test(t, func(t *testing.T) {
+		a := &answerer{answer: answer}
+		own := calls(csr)
+		for client, c := range reportingClients(t, a) {
+			v := reflect.ValueOf(c)
+			for i := range v.NumMethod() {
+				m := v.Method(i)
+				if m.Type().NumIn() == 0 || m.Type().In(0) != reflect.TypeFor[context.Context]() {
+					continue
+				}
+				name := strings.TrimPrefix(v.Type().String(), "*") + "." + v.Type().Method(i).Name
+				undoc.ResetForTests()
+				var got outcome
+				stop, ok := undoc.Capture(func(r *undoc.Report) { got.reports = append(got.reports, r) })
+				require.True(t, ok)
+				ctx, cancel := context.WithCancel(t.Context())
+				a.client, a.by, a.left, a.cancel, a.trace, a.warns, results = client, name, maxRequests, cancel, nil, nil, nil
+				var err error
+				if call := own[name]; call != nil {
+					err = call(ctx, c)
+				} else {
+					err = callWith(ctx, m)
+				}
+				cancel()
+				synctest.Wait()
+				stop()
+				got.where, got.trace, got.results, got.warns = a.where, a.trace, results, a.warns
+				if err != nil {
+					got.err = err.Error()
+				}
+				for _, cause := range []error{monobank.ErrEmptyResponse, context.Canceled, monobank.ErrNotFound} {
+					if errors.Is(err, cause) {
+						got.causes = append(got.causes, cause)
+					}
+				}
+				all[name] = got
+			}
+		}
+	})
+	undoc.ResetForTests()
+
+	return all
+}
+
+var (
+	enumValue = regexp.MustCompile(`ENUM\((\w*)\)`)
+	envField  = regexp.MustCompile(`"sdk":"[^"]*"(.*"date":")[^"]*"`)
+)
+
+// Each method of the clients does the same with and without reports, whatever
+// the answer, and shows what is undocumented in it once.
+func TestClientCalls(t *testing.T) {
+	csr := certificateRequest(t)
+	good := func(body string) string { return enumValue.ReplaceAllString(body, "$1") }
+	hasBody := func(_, body string) bool { return body != "" }
+	// with gives a model's answers another body.
+	with := func(another string) answerFunc {
+		return func(_ int, body string, status int) (int, string) {
+			if body == "" {
+				return status, ""
+			}
+
+			return status, another
+		}
+	}
+	for name, tc := range map[string]struct {
+		answer answerFunc
+		// kind is what a call reports if reports says so of its endpoint and
+		// its good answer.
+		kind    string
+		reports func(where, body string) bool
+		// local is a report that the server has no form for.
+		local bool
+	}{
+		"ordinary": {answer: func(_ int, body string, status int) (int, string) { return status, good(body) }},
+		"unknown value": {
+			answer: func(_ int, body string, status int) (int, string) {
+				return status, enumValue.ReplaceAllString(body, "SECRET value")
+			},
+			kind: "unknown-value", reports: func(_, body string) bool { return strings.Contains(body, "ENUM") },
+		},
+		"another type": {answer: with(`"SECRET"`), kind: "unparsed", reports: hasBody},
+		"not JSON":     {answer: with(`<html>SECRET</html>`), kind: "unparsed", reports: hasBody, local: true},
+		"cut":          {answer: with(`{"SECRET":`)},
+		"undocumented status": {
+			answer: func(int, string, int) (int, string) { return http.StatusTeapot, `{"SECRET":"SECRET"}` },
+			kind:   "unexpected-status", reports: func(string, string) bool { return true },
+		},
+		"documented error": {
+			answer: func(int, string, int) (int, string) {
+				return http.StatusBadRequest, `{"errorDescription":"SECRET","message":"SECRET","tppMessages":[{"code":"SECRET","text":"SECRET"}]}`
+			},
+			// The specs list other errors for these two.
+			kind: "unexpected-status", reports: func(where, _ string) bool {
+				return where == "GET /bank/currency" || where == "DELETE /ext/v1/payslip-imports"
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reporting, plain := callAll(t, csr, true, tc.answer), callAll(t, csr, false, tc.answer)
+			require.Len(t, reporting, len(plain))
+			for name, got := range reporting {
+				want := plain[name]
+				require.NotEmpty(t, got.trace, name)
+				assert.Equal(t, want.trace, got.trace, name)
+				assert.Equal(t, want.results, got.results, name)
+				assert.Equal(t, want.err, got.err, name)
+				assert.Equal(t, want.causes, got.causes, name)
+				assert.Empty(t, want.warns, name)
+
+				for _, said := range slices.Concat(got.warns, texts(got.reports)) {
+					assert.NotContains(t, said, "SECRET", name)
+					assert.NotContains(t, said, callID, name)
+				}
+				if tc.reports == nil || !tc.reports(got.where, goodBody(name, got.where)) {
+					assert.Empty(t, got.warns, name)
+
+					continue
+				}
+				if assert.Len(t, got.reports, 1, "%s: %s", name, got.err) {
+					report := string(got.reports[0].JSON())
+					assert.Contains(t, report, `"kind":"`+tc.kind+`"`, name)
+					assert.Contains(t, report, `"where":"`+got.where+`"`, name)
+					if tc.local {
+						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
+
+						continue
+					}
+					// The version of a test binary and the date of the bubble are not the server's.
+					report = envField.ReplaceAllString(report, `"sdk":"go-monobank-sdk 2.4.0"${1}2026-12-31"`)
+					assert.NoError(t, undoc.Validate([]byte(report), undoc.SharedVocab()), name)
+				}
+			}
+		})
+	}
+}
+
+func texts(reports []*undoc.Report) (out []string) {
+	for _, r := range reports {
+		out = append(out, string(r.JSON()), r.Warn(), r.IssueURL())
+	}
+
+	return out
+}
+
+// transport answers with what f gives.
+type transportFunc func(*http.Request) (status int, body string)
+
+func (f transportFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	status, body := f(req)
+
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+}
+
+func capture(t *testing.T) *[]*undoc.Report {
+	t.Helper()
+	undoc.ResetForTests()
+	t.Cleanup(undoc.ResetForTests)
+	var mu sync.Mutex
+	got := new([]*undoc.Report)
+	stop, ok := undoc.Capture(func(r *undoc.Report) {
+		mu.Lock()
+		defer mu.Unlock()
+		*got = append(*got, r)
+	})
+	require.True(t, ok)
+	t.Cleanup(stop)
+
+	return got
+}
+
+// Only the last attempt of a call is looked at, after all that the call does.
+func TestClientCalls_LastAttempt(t *testing.T) {
+	const unknown = `{"clientId":"a","accounts":[{"id":"b","type":"zz","currencyCode":980}]}`
+	for name, tc := range map[string]struct {
+		bodies []string // "" is a 500, which the spec does not list
+		want   []string
+	}{
+		"fails to the end":   {[]string{"", "", ""}, []string{`"kind":"unexpected-status"`, `"attempt":3`}},
+		"then a new value":   {[]string{"", unknown}, []string{`"kind":"unknown-value"`, `"attempt":2`}},
+		"then a good answer": {[]string{"", "", `{"clientId":"a"}`}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				got := capture(t)
+				sent, answered := 0, 0
+				c := personal.New("t", monobank.WithLogger(slog.New(slog.DiscardHandler)),
+					monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
+						body := tc.bodies[sent]
+						if sent++; body == "" {
+							return http.StatusInternalServerError, `{"x":1}`
+						}
+
+						return http.StatusOK, body
+					})}),
+					monobank.WithResponseHook(func(*http.Response, error) {
+						answered++
+						assert.Empty(t, *got)
+					}))
+				_, _ = c.ClientInfo(t.Context())
+				assert.Equal(t, len(tc.bodies), sent)
+				assert.Equal(t, len(tc.bodies), answered)
+				if tc.want == nil {
+					assert.Empty(t, *got)
+
+					return
+				}
+				require.Len(t, *got, 1)
+				for _, want := range tc.want {
+					assert.Contains(t, string((*got)[0].JSON()), want)
+				}
+			})
+		})
+	}
+}
+
+// Calls at once do not take each other's answers.
+func TestClientCalls_AtOnce(t *testing.T) {
+	got := capture(t)
+	c := personal.New("t", monobank.WithLogger(slog.New(slog.DiscardHandler)),
+		monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(r *http.Request) (int, string) {
+			if r.Method == http.MethodGet {
+				return http.StatusOK, `{"clientId":"a","accounts":[{"id":"b","type":"zz","currencyCode":980}]}`
+			}
+
+			return http.StatusTeapot, "{}"
+		})}))
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() { _, _ = c.ClientInfo(t.Context()) })
+		wg.Go(func() { _, _ = c.PaymentStatus(t.Context(), "p") })
+	}
+	wg.Wait()
+	kinds := map[string]bool{}
+	for _, r := range *got {
+		kinds[r.Kind().String()+" "+r.Where().String()] = true
+	}
+	assert.Equal(t, map[string]bool{
+		"unknown-value GET /personal/client-info":         true,
+		"unexpected-status POST /personal/payment/status": true,
+	}, kinds)
+	assert.Len(t, *got, 2)
+}

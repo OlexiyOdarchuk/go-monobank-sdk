@@ -2,7 +2,9 @@ package undocopt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"reflect"
 
@@ -62,8 +64,12 @@ func (a *Answer) Set(r Response) { *a = Answer{Response: r} }
 // did not decode into v. v is a pointer to the type that has the names of the
 // body in its JSON tags. body is nil when it is not JSON.
 //
-// Do not call it for an empty body and for one that was not read to its end.
+// A body that breaks off is no behaviour of the API and is passed over. Do not
+// call it for an empty one.
 func (a *Answer) Decoded(v any, body []byte, err error) {
+	if brokeOff(err) {
+		return
+	}
 	a.model, a.body = reflect.TypeOf(v), body
 	a.look(func(pkg *Package) {
 		missing, isMissing := errors.AsType[interface {
@@ -79,6 +85,17 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 			a.answer(pkg, undoc.DecodedAsUnknown).Values(v)
 		}
 	})
+}
+
+// brokeOff reports whether err, of encoding/json, says that a body ends in the
+// middle of a value.
+func brokeOff(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	syntax, ok := errors.AsType[*json.SyntaxError](err)
+
+	return ok && syntax.Error() == "unexpected end of JSON input"
 }
 
 // Missing gives the warn that the answer, already given to [Answer.Decoded],
