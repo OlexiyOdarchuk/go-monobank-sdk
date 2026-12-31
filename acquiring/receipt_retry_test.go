@@ -143,7 +143,7 @@ func TestReceipt_letterMayHaveBeenSent(t *testing.T) {
 		}
 	}
 
-	c := acquiring.New("tok", monobank.WithBaseURL("http://bank.example"),
+	c := acquiring.New("tok", monobank.WithBaseURL("https://bank.example"),
 		monobank.WithHTTPClient(refusedtest.After(0)), monobank.WithRetry(1, 0, 0))
 	_, err := c.Receipt(t.Context(), "p2_x", "me@mail.com")
 	require.ErrorIs(t, err, syscall.ECONNREFUSED)
