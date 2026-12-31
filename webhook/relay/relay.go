@@ -97,7 +97,8 @@ func (t Target) Format(s fmt.State, verb rune) { redact.Format(s, verb, t.LogVal
 // Options configures [New].
 //
 // [Options.LogValue] and [Options.Format] mask the targets' URLs and the
-// account ids.
+// account ids. Do not keep the options after the relay is built: their fields
+// hold the targets' URLs and the secrets as they are.
 type Options struct {
 	// Targets are the programs events are forwarded to.
 	Targets []Target

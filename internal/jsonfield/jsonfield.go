@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -28,7 +30,7 @@ func Unmarshal(data []byte, out any) error {
 	return Explain(err, data, reflect.TypeOf(out))
 }
 
-// decodeError is an error of encoding/json with a text of this package.
+// decodeError is the error of an answer, with a text of this package.
 type decodeError struct {
 	msg string
 	err error
@@ -37,12 +39,22 @@ type decodeError struct {
 func (e *decodeError) Error() string { return e.msg }
 func (e *decodeError) Unwrap() error { return e.err }
 
+// UnusableAnswer marks the error of an answer that came and cannot be used.
+// laravelmonobank, another module, looks for the method with errors.As.
+func (e *decodeError) UnusableAnswer() {}
+
+// Unusable returns err with the mark of an answer that cannot be used.
+func Unusable(err error) error { return &decodeError{msg: err.Error(), err: err} }
+
 // Explain returns err, which decoding data into a value of type t gave, with
 // the path of the field and without the value, at every level of its chain.
 // A [*json.UnmarshalTypeError], a [*json.SyntaxError] and a
 // [*time.ParseError] can still be found with errors.As, the first and the
 // last without the value; so can the error of a type that decodes itself, if
 // its own text does not repeat the value.
+//
+// The path has the names of t only: where the data has another key, inside of a
+// type that decodes itself, the path ends before it.
 func Explain(err error, data []byte, t reflect.Type) error {
 	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return NotJSON(err)
@@ -52,7 +64,7 @@ func Explain(err error, data []byte, t reflect.Type) error {
 	}
 	// encoding/json does not name the field that an UnmarshalJSON failed for,
 	// or not in every Go version, so the field is looked for here.
-	path, value, cause := unreadable(data, t)
+	path, inside, value, cause := unreadable(data, t)
 	if cause == nil { // in a repeated key, of which unreadable sees one value
 		return &decodeError{msg: "a field has a value of another type", err: withoutValue(err)}
 	}
@@ -61,10 +73,11 @@ func Explain(err error, data []byte, t reflect.Type) error {
 		clean := *withoutValue(te).(*json.UnmarshalTypeError) //nolint:errorlint,forcetypeassert // the type is kept
 		clean.Field = listIndex.ReplaceAllString(path, "")    // as encoding/json writes it
 		_, large := errors.AsType[*somewhereIn](cause)
+		inside = inside || large
 		switch {
-		case large && path != "":
+		case inside && path != "":
 			return &decodeError{msg: fmt.Sprintf("a value inside field %q has another type", path), err: &clean}
-		case large:
+		case inside:
 			return &decodeError{msg: "a value has another type", err: &clean}
 		case path != "":
 			return &decodeError{msg: fmt.Sprintf("field %q is not %s", path, wanted(te.Type)), err: &clean}
@@ -75,29 +88,38 @@ func Explain(err error, data []byte, t reflect.Type) error {
 		}
 	}
 	name := "the value"
-	if path != "" {
+	switch {
+	case inside && path != "":
+		name = fmt.Sprintf("a value inside field %q", path)
+	case inside:
+		name = "a value"
+	case path != "":
 		name = fmt.Sprintf("field %q", path)
 	}
 	if pe, ok := errors.AsType[*time.ParseError](cause); ok {
 		return &decodeError{msg: name + " is not a date", err: withoutValue(pe)}
 	}
 	if namesField(cause) && path == "" {
-		return cause
+		return Unusable(cause)
 	}
 	cause = redact.Error(cause, maskOf(value))
 	if path == "" {
-		return cause
+		return Unusable(cause)
 	}
 
-	return fmt.Errorf("%s: %w", name, cause)
+	return &decodeError{msg: name + ": " + cause.Error(), err: cause}
 }
 
 // NotJSON returns err, of a [json.Decoder], with a text of this package if data
-// was not JSON, and as it is otherwise. The text of encoding/json quotes a
-// character of the data.
+// was not JSON: the text of encoding/json quotes a character of the data. An
+// end in the middle of the JSON keeps its text, and any other error, of the
+// reader, is returned as it is.
 func NotJSON(err error) error {
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return &decodeError{msg: fmt.Sprintf("not JSON (offset %d)", se.Offset), err: se}
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return Unusable(err)
 	}
 
 	return err
@@ -205,9 +227,10 @@ func wanted(t reflect.Type) string {
 
 // unreadable finds the first part of data, JSON for a value of type t, that
 // does not decode, and returns its path, "orders[2].commission" for example,
-// its JSON and the error it gives. The path is empty for data itself. The
-// error is nil when everything decodes.
-func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.RawMessage, err error) {
+// the JSON that the error may quote and the error it gives. The path is empty
+// for data itself; inside says that the part is somewhere inside of what the
+// path names. The error is nil when everything decodes.
+func unreadable(data json.RawMessage, t reflect.Type) (path string, inside bool, value json.RawMessage, err error) {
 	if t.Kind() == reflect.Pointer {
 		return unreadable(data, t.Elem())
 	}
@@ -223,12 +246,12 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 			if json.Unmarshal(item, reflect.New(t.Elem()).Interface()) == nil {
 				continue
 			}
-			if path, value, err = unreadable(item, t.Elem()); err != nil {
-				return joinPath("["+strconv.Itoa(i)+"]", path), value, err
+			if path, inside, value, err = unreadable(item, t.Elem()); err != nil {
+				return joinPath("["+strconv.Itoa(i)+"]", path), inside, value, err
 			}
 		}
 
-		return "", nil, nil
+		return "", false, nil, nil
 	case !leaf && t.Kind() == reflect.Struct:
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(data, &fields) != nil {
@@ -241,8 +264,8 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 				continue
 			}
 			if name == "" && f.Anonymous {
-				if path, value, err = unreadable(data, f.Type); err != nil {
-					return path, value, err
+				if path, inside, value, err = unreadable(withoutFieldsOf(t, data, fields), f.Type); err != nil {
+					return path, inside, value, err
 				}
 
 				continue
@@ -255,29 +278,111 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 				if !f.IsExported() || !strings.EqualFold(key, name) {
 					continue
 				}
-				if path, value, err = unreadable(v, f.Type); err != nil {
-					return joinPath(name, path), value, err
+				if path, inside, value, err = unreadable(v, f.Type); err != nil {
+					return joinPath(name, path), inside, value, err
 				}
 			}
 		}
 
-		return "", nil, nil
+		return "", false, nil, nil
 	}
 	decode := func(data json.RawMessage) error { return json.Unmarshal(data, reflect.New(t).Interface()) }
 	err = decode(data)
 	if err == nil || !leaf {
-		return "", data, err
+		return "", false, data, err
 	}
 	if namesField(err) {
-		return "", data, err
+		return "", false, data, err
 	}
 	p := prober{refused: err, bytes: maxProbed}
-	path, data = p.probe(data, frame{}, decode)
+	path, inside = named(p.probe(data, frame{}, decode), t)
 	if p.spent() {
-		return path, data, &somewhereIn{p.refused}
+		return path, inside, data, &somewhereIn{p.refused}
 	}
 
-	return path, data, p.refused
+	// The error is about a part, but the type saw all of data and may quote it.
+	return path, inside, data, p.refused
+}
+
+// named returns the path of the parts, which [prober] read in the data, as far
+// as t knows them: a key that t has no field for could be anything. more says
+// that the path goes on. Of a field without a tag the key is taken, which
+// differs in its case only.
+func named(parts []part, t reflect.Type) (path string, more bool) {
+	for _, next := range parts {
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if next.key == nil {
+			path += next.name
+			t = rowOf(t)
+
+			continue
+		}
+		name, of := fieldOf(t, next.name)
+		if of == nil {
+			return path, true
+		}
+		path, t = joinPath(path, name), of
+	}
+
+	return path, false
+}
+
+// rowOf returns the type of the rows of t, a list or a struct that holds
+// nothing but one; of another type nothing is known.
+func rowOf(t reflect.Type) reflect.Type {
+	if t.Kind() == reflect.Struct && t.NumField() == 1 {
+		t = t.Field(0).Type
+	}
+	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+		return t.Elem()
+	}
+
+	return reflect.TypeFor[any]()
+}
+
+// fieldOf returns the name and the type of the field of t, or of a struct
+// embedded in it, that encoding/json fills from key; the type is nil if there
+// is none.
+func fieldOf(t reflect.Type, key string) (string, reflect.Type) {
+	if t.Kind() != reflect.Struct {
+		return "", nil
+	}
+	for _, f := range reflect.VisibleFields(t) {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch {
+		case !f.IsExported() || name == "-" || name == "" && f.Anonymous:
+		case name == "" && strings.EqualFold(f.Name, key):
+			return key, f.Type
+		case name != "" && strings.EqualFold(name, key):
+			return name, f.Type
+		}
+	}
+
+	return "", nil
+}
+
+// withoutFieldsOf returns data, whose members are fields, without those that t
+// has a field of its own for: it takes them before a struct embedded in it.
+func withoutFieldsOf(t reflect.Type, data json.RawMessage, fields map[string]json.RawMessage) json.RawMessage {
+	rest := maps.Clone(fields)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" && !f.Anonymous {
+			name = f.Name
+		}
+		if f.IsExported() && name != "" {
+			maps.DeleteFunc(rest, func(key string, _ json.RawMessage) bool { return strings.EqualFold(key, name) })
+		}
+	}
+	if len(rest) == len(fields) {
+		return data
+	}
+	left, _ := json.Marshal(rest) // read from JSON before
+
+	return left
 }
 
 // somewhereIn is the error of a value that was too large to find the part of it
@@ -323,22 +428,20 @@ func (p *prober) spend(n int) bool {
 
 func (p *prober) spent() bool { return p.bytes <= 0 }
 
-// probe returns the path of the guilty part of data, which stands in f, and
-// its JSON, or no path and data when no part can be told.
-func (p *prober) probe(data json.RawMessage, f frame, decode func(json.RawMessage) error) (path string, value json.RawMessage) {
+// probe returns the parts that lead to the guilty one in data, which stands in
+// f, each inside of the one before it. There are none when it cannot be told.
+func (p *prober) probe(data json.RawMessage, f frame, decode func(json.RawMessage) error) []part {
 	if !p.spend(len(data)) {
-		return "", data
+		return nil
 	}
 	whole := split(data)
 	for _, keep := range []bool{false, true} {
 		if i, inner := p.guilty(whole, f, keep, decode); i >= 0 {
-			path, value = p.probe(whole.parts[i].value, inner, decode)
-
-			return joinPath(whole.parts[i].name, path), value
+			return append([]part{whole.parts[i]}, p.probe(whole.parts[i].value, inner, decode)...)
 		}
 	}
 
-	return "", data
+	return nil
 }
 
 // guilty finds by halves the first part that makes decode give the error, and
@@ -379,8 +482,8 @@ type container struct {
 
 // part is an item of a list, or a member of an object with its key and colon.
 type part struct {
-	name  string
-	key   []byte
+	name  string // the key, or the place in the list: "[2]"
+	key   []byte // nil in a list
 	value json.RawMessage
 }
 
@@ -441,7 +544,7 @@ func (c container) around(f frame, lo int, keep bool) frame {
 }
 
 func joinPath(first, rest string) string {
-	if rest == "" || rest[0] == '[' {
+	if first == "" || rest == "" || rest[0] == '[' {
 		return first + rest
 	}
 
