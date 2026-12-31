@@ -345,7 +345,8 @@ func TestDefaultRetry_limiterErrorEndsCall(t *testing.T) {
 
 			err = New(WithHTTPDoer(d), WithRateLimiter(limiterFunc(func() error { return errDown }))).Do(req, nil)
 
-			assert.Same(t, errDown, err, "returned as it is")
+			require.ErrorIs(t, err, errDown)
+			require.EqualError(t, err, errDown.Error())
 			assert.Empty(t, d.at)
 		})
 	}

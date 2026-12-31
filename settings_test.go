@@ -8,12 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 )
 
 // The rules are those of installment.New (#600): a scheme, a host and a port
@@ -373,4 +376,16 @@ func TestAPIError_longDescriptionInJSON(t *testing.T) {
 		assert.Contains(t, e.Error(), want)
 		assert.Contains(t, e.LogValue().String(), want)
 	}
+}
+
+// A request made without a constructor may have no Header.
+func TestDo_tokenOnARequestWithoutHeader(t *testing.T) {
+	var got string
+	c := New(WithAuth(auth.NewPersonal("token")), WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Get("X-Token")
+
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	})))
+	require.NoError(t, c.Do(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/x"}}, nil))
+	assert.Equal(t, "token", got)
 }
