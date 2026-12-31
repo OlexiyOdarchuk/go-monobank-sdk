@@ -40,8 +40,7 @@ internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
 internal/redact        masking rules; masked text for fmt and error chains   -
-internal/relayseal     seals webhook.Relay; marks a Forward error for 503,
-                       and a Forward call for an event processed before;
+internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
@@ -892,7 +891,9 @@ So do `installment`, `corporate.BankRequestHandler` with `X-Sign` and `X-Key-Id`
 all its `X-Bank-*` headers, `business`. An answer given before the
 body is read closes the connection (`bodyread.Begin`). Only the personal and the corporate handler have to know
 first whether the body is empty, as an empty `POST` is answered 200 whatever its headers are:
-`Body.Empty` goes by `Content-Length`, and for a body without one reads a byte for at most 1 s.
+`Body.Empty` goes by `Content-Length`, and for a body without one reads a byte
+for at most 1 s, or less under a shorter `BodyTimeout` or server `ReadTimeout`. Behind a
+`ResponseWriter` that cannot set a read deadline only the server's `ReadTimeout` bounds that.
 
 In every handler what a signature covers is acted on only after it verified: until then no
 function but `OnError` is called, the deduper is not asked and the delivery takes no place in
@@ -1209,10 +1210,13 @@ after a failed `OnEvent`, is not queued again.
 
 An event at the hop limit, or with a malformed counter, is processed and not queued. Its
 record key goes into `Relay.held` (`internal/memdedup`, the last 10,000, in memory only).
-For an event the deduper knows, the handler calls `Forward` with the mark
-`relayseal.Repeat` in the context, and `Forward` drops it at once unless its key is held. So
+For an event the deduper knows, the handler calls `Relay.ForwardRepeat`, which drops it at
+once unless its key is held. The method is not in the `webhook.Relay` interface, and its
+parameter type in `internal/relayseal` keeps it for this module: a type that embeds
+`*relay.Relay` and has a `Forward` of its own gets only new events there. So
 when the event comes again, verified and with a counter below the limit, it is queued once,
-and the caller's functions do not run again; queuing it takes the key out. A loop still ends:
+and the caller's functions do not run again; the key is taken out
+when the event is queued or found in the record. A loop still ends:
 its counter only grows, and an event queued before is in the record. The set belongs to the
 relay and not to the handler, so handlers that share a relay share it.
 
