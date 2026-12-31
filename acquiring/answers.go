@@ -990,16 +990,16 @@ func (o object) pageNumber() pageNumber {
 
 // walkPages yields the rows of every page from the given one on, and after them
 // an error for each that cannot be read. fetch returns a page and the error of
-// its rows, or no page and what ends the walk. key returns what tells a row from every other one, "" if nothing does:
-// a row that an earlier page has given is left out by it. The walk ends with an
-// error if the bank does not follow the page number: another currentPage
-// than the one asked for, rows of a page past its own totalPages (with no
-// currentPage only if one of them is new: a bank may give its last page once
-// more), or, with no currentPage, the same page maxSamePages times in a row
-// while more are promised. So it does after maxEmptyPages in a
-// row, as the number of pages is then hardly right, and after maxStalePages in
-// a row without a new row, readable or not: the caller could not stop at a page
-// that yields nothing.
+// its rows, or no page and what ends the walk. key returns what tells a row
+// from every other one, "" if nothing does: a row that an earlier page has
+// given is left out by it. The walk ends with an error if the bank does not
+// follow the page number: another currentPage than the one asked for, rows of
+// a page past its own totalPages (with no currentPage only if one of them is
+// new: a bank may give its last page once more), or, with no currentPage, the
+// same page maxSamePages times in a row while more are promised. So it does
+// after maxEmptyPages in a row, as the number of pages is then hardly right,
+// and after maxStalePages in a row without a new row, readable or not: the
+// caller could not stop at a page that yields nothing.
 func walkPages[T comparable](
 	ctx context.Context, page int, key func(T) string, yield func(T, error) bool, fetch func(page int) (*rowsPage[T], error),
 ) {
@@ -1009,6 +1009,7 @@ func walkPages[T comparable](
 		numbers            pageNumbers
 		repeats            pageRepeats[T]
 		given              = map[string]bool{}
+		keyless            = map[T]bool{} // the rows without a key
 		before             = &rowsPage[T]{}
 		lostBefore         []string
 		reported           = map[string]bool{} // the texts of the rows that cannot be read
@@ -1057,10 +1058,18 @@ func walkPages[T comparable](
 		}
 		stale++
 		for _, row := range got.rows {
-			if given[key(row)] {
+			id := key(row)
+			if given[id] {
 				continue
 			}
-			stale = 0
+			// Two without a key may be alike, so each is given, but one that
+			// equals an earlier one does not show that the walk moves on.
+			if id != "" || !keyless[row] {
+				stale = 0
+			}
+			if id == "" {
+				keyless[row] = true
+			}
 			if !yield(row, nil) {
 				return
 			}

@@ -216,7 +216,7 @@ func TestPollInvoice_noCommonTLSEndsIt(t *testing.T) {
 		t.Helper()
 		hc := &http.Client{Transport: &http.Transport{TLSClientConfig: conf}}
 		_, err := acquiring.New("tok", monobank.WithBaseURL(url), monobank.WithHTTPClient(hc), monobank.WithRetry(1, 1, 1)).
-			PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: timeout})
+			PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: timeout, Interval: 500 * time.Millisecond})
 
 		return err
 	}

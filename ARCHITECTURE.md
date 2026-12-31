@@ -488,7 +488,8 @@ not show the order, so before it is reported as an overflow the walk checks once
 older was hidden. A row that cannot be read keeps its place if its time can be read: a stand-in with that
 time moves the walk, as in `internal/statement`, and its `monobank.RowError` comes there. One without a
 time, or with one that does not fit between its neighbours, gives its error before the operations of its
-page; a full page of nothing else ends the walk.
+page. When such rows fill a full page, alone or with rows of one second, nothing tells whether that second
+is too full or what they hid, so the walk ends with an error that says so, after theirs.
 
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
@@ -572,9 +573,13 @@ one.
   nothing of this one. One that is declined, not signed, canceled, expired or failed is an error with
   that status, and an unknown status is none. `RenameCancel` needs `canceled`. The letter case does
   not matter. `IsSigned` is false while a listed signer lacks `tin` or `signature`.
-- In an answer that tells an access, a status or what a change did, a repeated key of a field that
-  is read is an error (`lenient.Repeated`), in any letter
-  case as `encoding/json` reads it; no report is made of it.
+- A field that the SDK reads and that comes twice in one object, in any letter case as `encoding/json`
+  reads it, is an error in every answer of a package (`lenient.Repeated`): which value the bank means is
+  not known. The three error fields count in every answer. In a row of a list it costs that row. After a write the
+  error says that it may have been done, and the result with the id comes beside it if the id came once.
+  A repeated key that the SDK does not read is no error, and no report is made of either. One cheap pass
+  over the bytes tells whether an answer can have such a key at all, so nearly every answer is decoded
+  as before. `Client.Do` with a type of the application does not look for them.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
@@ -622,7 +627,9 @@ one.
   the others are returned next to an error, so that the answer is not taken for a complete one.
   `ReconcileStatement` cannot see such rows, so a statement with an error must not go to it.
   `PollInvoice` waits out a 408, a 429, a 5xx but 501 and 505, and a request without a whole answer
-  until its deadline; any other error ends it. When the context ends it, the error also wraps the failure
+  until its deadline; any other error ends it, and so do a certificate that does not verify, a side that
+  does not speak TLS and one without a common TLS version (`crypto/tls` has no type for the last, so it is
+  told by the text). When the context ends it, the error also wraps the failure
   of the last finished poll, if that one failed (decision of 2026-12-31).
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
@@ -1031,7 +1038,8 @@ cannot read, in `webhook`, `acquiring`, `business` and `installment`: which valu
 meant is not known. `undoc.Registry.RepeatedKey` finds it in one pass over the tokens. Names
 of the model count as one key in any letter case where `encoding/json` reads the body, and
 exactly in `business`, which reads exact names; keys the model does not have, and those of a
-map, are compared exactly. The reason has the names of the model, and "?" for any other key.
+map, are compared exactly. The reason has the names of the model; for any other key it is
+`the body has a key twice`, as in monobank-rs.
 `Parse`, `ParseWebhook` and `ParseCallback` refuse such a body too. The relay gets the body
 as it came and the event with the last value, so what it selects does not depend on this.
 

@@ -34,8 +34,9 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 // [Client.Balances] and [Client.Transactions] return beside the result when a row
 // of the list was left out of it: an account without resourceId, a balance without
 // a readable balanceAmount, an entry of a statement that is not an object. There
-// is a [monobank.RowError] for each row, but not for a balance inside an account of [Client.Accounts]. The text names the rows by their place in the answer, from 0,
-// and never a value.
+// is a [monobank.RowError] for each row, but not for a balance inside an
+// account of [Client.Accounts]. The text names the rows by their place in the
+// answer, from 0, and never a value.
 var ErrUnreadableRow = errors.New("openbanking: a row of the answer could not be read")
 
 // AcceptedError is returned by [Client.CreateConsent],

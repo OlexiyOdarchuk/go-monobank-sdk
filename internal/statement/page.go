@@ -75,7 +75,7 @@ func (p *Page) oneByOne(data []byte) error {
 	p.Rows = make(bank.Transactions, 0, len(rows))
 	for i, raw := range rows {
 		var good pageRow // most rows are
-		if json.Unmarshal(raw, &good) == nil && good.missing == "" {
+		if lenient.Repeated(raw, &good.tx) == nil && json.Unmarshal(raw, &good) == nil && good.missing == "" {
 			p.Rows = append(p.Rows, good.tx)
 
 			continue

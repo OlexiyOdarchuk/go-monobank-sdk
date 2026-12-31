@@ -35,8 +35,8 @@ const maxGrantsLimit = 100
 // page, and the walk goes on. The loop above stops there; to read the rest, go on
 // after such an error. Any other error is the last element and ends the walk
 // early, so the rest was not read; the grants before it are valid. A cursor that
-// the bank returns a second time is [ErrGrantCursorRepeated]. Each range over the sequence starts from the
-// first page.
+// the bank returns a second time is [ErrGrantCursorRepeated]. Each range over
+// the sequence starts from the first page.
 //
 // The bank allows 10 requests a minute per X-Key-Id, and every one counts,
 // retries and refused ones included. GrantsIter keeps to that: before a

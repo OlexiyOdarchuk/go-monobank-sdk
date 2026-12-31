@@ -226,10 +226,10 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // error beside the page has a [monobank.RowError] for it, which matches
 // [ErrGrantsUnreadable] too; the other rows and the cursor are there, so a caller
 // can go on. A nextCursor that cannot be read is an ErrGrantsUnreadable without a
-// RowError: there may be more grants, and nothing leads to them. An answer without grants is an
-// error wrapping monobank.ErrEmptyResponse, without a page. In the text
-// fields of a row a number is kept as text, and a value of another type is
-// left empty.
+// RowError: there may be more grants, and nothing leads to them. An answer
+// without grants is an error wrapping monobank.ErrEmptyResponse, without a
+// page. In the text fields of a row a number is kept as text, and a value of
+// another type is left empty.
 //
 // The bank allows 10 requests per minute per X-Key-Id. Every HTTP request
 // counts, invalid ones and automatic retries included, and with the default

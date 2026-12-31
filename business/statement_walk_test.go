@@ -148,7 +148,11 @@ func pagesFrom(t *testing.T, rows []timedRow) *Client {
 		var out []string
 		for _, row := range rows {
 			if row.ts >= from && row.ts <= to && len(out) < limit {
-				out = append(out, fmt.Sprintf(`{"time":%d,%s}`, row.ts, row.fields))
+				own := fmt.Sprintf(`"time":%d,`, row.ts)
+				if strings.Contains(row.fields, `"time":`) {
+					own = ""
+				}
+				out = append(out, "{"+own+row.fields+"}")
 			}
 		}
 		_, _ = fmt.Fprintf(w, "[%s]", strings.Join(out, ","))
@@ -775,6 +779,48 @@ func TestStatementAll_unreadableRowOutOfOrder(t *testing.T) {
 		}
 		assert.Equal(t, want, rows)
 	}
+}
+
+// Rows without a readable time that fill a page: which second they are of, nothing
+// tells, so it is not said that one second is too full, and neither that they hid
+// something. Their errors come first.
+func TestStatementAll_manyRowsWithoutATime(t *testing.T) {
+	for _, n := range []int{499, 500, 700} {
+		for _, at := range []int64{t0, t0 + 5} {
+			rows := []fakeRow{{id: "g1", ts: at}}
+			for i := range n {
+				rows = append(rows, fakeRow{id: "bad", ts: at + 1 + int64(i), fields: fmt.Sprintf(`"id":"b%d","amount":1,"time":"x"`, i)})
+			}
+			end := at + int64(n) + 1
+			bank := newFakeBank(t, rows, []fakeRow{{id: "g2", ts: end}})
+			got := drain(bank.inProcessClient().StatementAll(t.Context(), "UA293220010000026000000000001",
+				time.Unix(t0, 0), time.Unix(end, 0), 0), false)
+			assert.Equal(t, []string{"g1"}, got.ids, n)
+			require.Len(t, got.errs, StatementMaxLimit, "%d, %d", n, at)
+			for _, err := range got.errs[:StatementMaxLimit-1] {
+				_, ok := errors.AsType[*monobank.RowError](err)
+				require.True(t, ok, "%v", err)
+			}
+			last := got.errs[StatementMaxLimit-1]
+			require.ErrorIs(t, last, ErrStatementOrder)
+			require.NotErrorIs(t, last, ErrStatementOverflow)
+			require.ErrorContains(t, last, "499 operations of a full page have no usable time")
+			_, ok := errors.AsType[*monobank.RowError](last)
+			assert.False(t, ok)
+			assert.LessOrEqual(t, len(bank.requests()), 4)
+		}
+	}
+}
+
+// One between two of the same second is of that second.
+func TestStatementAll_overflowAroundARowWithoutATime(t *testing.T) {
+	crowd := rowsAt("x", t0, StatementMaxLimit+1)
+	crowd[3] = fakeRow{id: "bad", ts: t0, fields: `"id":"b","amount":1,"time":"x"`}
+	got := drain(newFakeBank(t, crowd, spread("next", t0+1, 1)).inProcessClient().StatementAll(t.Context(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+9, 0), 0), false)
+	require.Len(t, got.errs, 2)
+	require.ErrorIs(t, got.errs[1], ErrStatementOverflow)
+	assert.Len(t, got.ids, StatementMaxLimit)
 }
 
 // The number of a row without a time counts the unreadable rows before it, and
