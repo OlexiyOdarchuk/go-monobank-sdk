@@ -537,8 +537,15 @@ one.
   stays strict: ids, and the lists of accounts, jars, managed clients and signers with their TIN and
   EDRPOU. It is the call that is lenient, not the models, so a webhook still refuses such an event.
   An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `CancelPayment`,
-  `RevokeGrant`) is an error without a result. In an answer that tells an access, a status or what a
-  change did, a repeated key of a field that is read is an error (`lenient.Repeated`), in any letter
+  `RevokeGrant`) is an error without a result. `Rename` and `RenameCancel` check the state the spec
+  promises (decision of 2026-12-31, as in monobank-rs), and return the result beside the error.
+  `Rename` needs a `renameRequest` with a status and the name asked for, spaces aside, or the change
+  may have been requested; the name is compared first, because a refusal of an older request says
+  nothing of this one. One that is declined, not signed, canceled, expired or failed is an error with
+  that status, and an unknown status is none. `RenameCancel` needs `canceled`. The letter case does
+  not matter. `IsSigned` is false while a listed signer lacks `tin` or `signature`.
+- In an answer that tells an access, a status or what a change did, a repeated key of a field that
+  is read is an error (`lenient.Repeated`), in any letter
   case as `encoding/json` reads it; no report is made of it.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
@@ -1606,6 +1613,7 @@ used, the package passes it over itself. No report changes the result of a call,
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
 `internal/undoc` compares them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
+`corporate.RenameCause` is no enum there: the spec allows the operator's comment in it.
 
 A key that the model lacks (`newfields.go`) breaks nothing, so it is looked for only when the
 application asked for the reports, by `OnReport` or `Autoreport`. A look walks the whole body

@@ -83,8 +83,11 @@ func TestAnswersWithAnError(t *testing.T) {
 		"SetWebHook":      func(c *Client) error { return c.SetWebHook(t.Context(), "https://example.com/hook") },
 		"SignatureCancel": func(c *Client) error { return c.SignatureCancel(t.Context(), "rq-1") },
 	}
-	const whole = `,"permissions":"s","validUntil":null,"requestId":"rq-1","renameRequest":{"id":"r"}}`
 	for name, call := range calls {
+		whole := `,"permissions":"s","validUntil":null,"requestId":"rq-1","renameRequest":{"status":"canceled"}}`
+		if name == "Rename" {
+			whole = `,"renameRequest":{"status":"review","name":"New"}}`
+		}
 		for _, field := range []string{`"errorDescription":"X-Request-Id unauthorized"`, `"errorCode":"NO"`, `"errCode":"NO"`} {
 			err := call(answering(t, `{`+field+whole))
 			var answer *monobank.APIError
@@ -111,7 +114,7 @@ func TestWritesWithoutTheirResult(t *testing.T) {
 		field, where string
 	}{
 		"RevokeGrant":  {revoke, []string{`{}`, `{"requestId":null}`, `{"requestId":" "}`, `{"expiresAt":"MARK"}`}, `{"requestId":"rq-1"}`, "requestId", "Grants"},
-		"Rename":       {rename, []string{`{}`, `{"renameRequest":null}`, `{"renameRequest":{}}`, `{"email":"MARK"}`, `{"renameRequest":5}`}, `{"renameRequest":{"status":"waitSign"}}`, "renameRequest", "GetSettings"},
+		"Rename":       {rename, []string{`{}`, `{"renameRequest":null}`, `{"renameRequest":{}}`, `{"email":"MARK"}`, `{"renameRequest":5}`}, `{"renameRequest":{"status":"waitSign","name":"New"}}`, "renameRequest", "GetSettings"},
 		"RenameCancel": {cancel, []string{`{}`, `{"renameRequest":null}`, `{"renameRequest":{}}`, `{"email":"MARK"}`}, `{"renameRequest":{"status":"canceled"}}`, "renameRequest", "GetSettings"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -140,19 +143,6 @@ func TestRevokeGrant_ofAnotherRequest(t *testing.T) {
 	assert.NotContains(t, err.Error(), "MARK")
 	assert.NotContains(t, err.Error(), "rq-1")
 	assert.Nil(t, out)
-}
-
-// The bank took the call, and the request it names may have been declined.
-func TestRename_statusOfTheRequest(t *testing.T) {
-	for _, status := range []RenameStatus{RenameDeclined, RenameFailed, RenameExpired} {
-		c := answering(t, `{"renameRequest":{"id":"r","status":"`+string(status)+`"}}`)
-		out, err := c.Rename(t.Context(), "New")
-		require.NoError(t, err)
-		assert.Equal(t, status, out.RenameRequest.Status)
-		out, err = c.RenameCancel(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, status, out.RenameRequest.Status)
-	}
 }
 
 // Neither answer has anything the caller needs, but a page of a proxy is not
@@ -224,30 +214,6 @@ func TestErrorsOfAnUnusableAnswer(t *testing.T) {
 		var unusable interface{ UnusableAnswer() }
 		require.ErrorAs(t, tc.call(answering(t, tc.body)), &unusable, tc.body)
 	}
-}
-
-// The spec does not promise the name, so only another one tells of another
-// request.
-func TestRename_ofAnotherName(t *testing.T) {
-	for _, body := range []string{
-		`{"renameRequest":{"status":"waitSign","name":"New"}}`, `{"renameRequest":{"status":"waitSign","name":" New\n"}}`,
-		`{"renameRequest":{"status":"waitSign"}}`, `{"renameRequest":{"status":"waitSign","name":" "}}`,
-		`{"renameRequest":{"status":"waitSign","name":null}}`, `{"renameRequest":{"status":"waitSign","name":5}}`,
-	} {
-		_, err := answering(t, body).Rename(t.Context(), " New ")
-		require.NoError(t, err, body)
-	}
-	const other = `{"renameRequest":{"status":"declined","name":"MARK"}}`
-	out, err := answering(t, other).Rename(t.Context(), "Sent")
-	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-	require.ErrorContains(t, err, "the name change may have been requested, look at RenameRequest of GetSettings")
-	assert.NotContains(t, err.Error(), "MARK")
-	assert.NotContains(t, err.Error(), "Sent")
-	require.NotNil(t, out)
-	assert.Equal(t, RenameDeclined, out.RenameRequest.Status)
-
-	_, err = answering(t, other).RenameCancel(t.Context())
-	require.NoError(t, err)
 }
 
 func TestGetSettings_hasPermission(t *testing.T) {

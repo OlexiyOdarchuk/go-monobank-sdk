@@ -41,7 +41,7 @@ const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example"
 	"merchantId":"m","shortQrId":"q","subscriptionId":"a1","payments":[],"list":[],"checks":[],"wallet":[],"contacts":[],"recipients":[],"key":"k","iban":"UA1","balance":1,
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
-	"found":true,"renameRequest":{"id":"r"},"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
+	"found":true,"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
 	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
@@ -56,6 +56,8 @@ var ofItsOwn = map[string]string{
 	"personal.CancelPayment":            `"paymentId":"a1"`,
 	"corporate.SignatureStatus":         `"requestId":"a1"`,
 	"corporate.RevokeGrant":             `"requestId":"a1"`,
+	"corporate.Rename":                  `"renameRequest":{"status":"review","name":"a1"}`,
+	"corporate.RenameCancel":            `"renameRequest":{"status":"canceled"}`,
 	"business.ImportStatus":             `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
 	"business.SendPayslipsToMobile":     `"result":{"status":"ok","employeesSent":1}`,
 	"openbanking.Consent":               `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,

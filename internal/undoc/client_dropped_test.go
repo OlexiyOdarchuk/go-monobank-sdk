@@ -1,8 +1,11 @@
 package undoc_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -42,6 +45,13 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 
 			return err
 		},
+		"cancel": func(t *testing.T) error {
+			c, err := corporate.New(corpAuth{})
+			require.NoError(t, err)
+			_, err = c.RenameCancel(t.Context())
+
+			return err
+		},
 		"settings": func(t *testing.T) error {
 			c, err := corporate.New(corpAuth{})
 			require.NoError(t, err)
@@ -72,7 +82,11 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 		"no code in a row":       {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":-1}]`, true, []string{"unparsed returned-decode-error [].currencyCode integer"}},
 		"no code in the rates":   {"rates", `[{"currencyCodeA":1000,"currencyCodeB":980}]`, true, []string{"unparsed returned-decode-error [].currencyCodeA integer"}},
 		// A report has no form for a field that came twice.
-		"repeated":           {"rename", `{"renameRequest":{"id":"a"},"renameRequest":{"id":"b"}}`, true, nil},
+		"repeated": {"rename", `{"renameRequest":{"id":"a"},"renameRequest":{"id":"b"}}`, true, nil},
+		// The call does not take the answer, so its new field is not looked at.
+		"another name":       {"rename", `{"renameRequest":{"name":"SECRET","status":"review"},"fresh":1}`, true, nil},
+		"a refused rename":   {"rename", `{"renameRequest":{"name":"New","status":"declined"},"fresh":1}`, true, nil},
+		"not canceled":       {"cancel", `{"renameRequest":{"status":"review"},"fresh":1}`, true, nil},
 		"text of a currency": {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":"UAH"}]`, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -97,5 +111,40 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 				assert.ElementsMatch(t, tc.want, got)
 			})
 		})
+	}
+}
+
+// The spec: cause is "Коментар оператора (declined/approved) або машинний код
+// причини" (the operator's comment, or the code of a failure), so any text is
+// documented.
+func TestClientCalls_CauseOfARename(t *testing.T) {
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	var logged bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	for name, call := range map[string]func(ctx context.Context, c *corporate.Client) error{
+		"Rename":      func(ctx context.Context, c *corporate.Client) error { _, err := c.Rename(ctx, "New"); return err },
+		"GetSettings": func(ctx context.Context, c *corporate.Client) error { _, err := c.GetSettings(ctx); return err },
+	} {
+		for _, status := range []string{"approved", "declined", "failed"} {
+			t.Run(name+" "+status, func(t *testing.T) {
+				logged.Reset()
+				id := ""
+				if name == "GetSettings" {
+					id = `"id":"k",`
+				}
+				answerAll(t, `{`+id+`"renameRequest":{"name":"New","status":"`+status+`","cause":"comment"}}`)
+				synctest.Test(t, func(t *testing.T) {
+					reports := capture(t)
+					c, err := corporate.New(corpAuth{})
+					require.NoError(t, err)
+					err = call(t.Context(), c)
+					assert.Equal(t, name == "Rename" && status != "approved", err != nil)
+					synctest.Wait()
+					assert.Empty(t, *reports)
+					assert.Empty(t, logged.String())
+				})
+			})
+		}
 	}
 }

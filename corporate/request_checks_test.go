@@ -218,7 +218,7 @@ func TestRenameChecksTheName(t *testing.T) {
 	}
 	for _, name := range []string{"Я", strings.Repeat("Ї", 200)} {
 		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"renameRequest":{"status":"waitSign"}}`))
+			_, _ = w.Write([]byte(`{"renameRequest":{"status":"waitSign","name":"` + name + `"}}`))
 		})
 		_, err := c.Rename(context.Background(), name)
 		require.NoError(t, err)
