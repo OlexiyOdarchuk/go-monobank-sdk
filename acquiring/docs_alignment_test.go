@@ -146,12 +146,12 @@ func cmsExtraCalls() []acquiringCall {
 	return []acquiringCall{
 		{"SyncPayment", func(ctx context.Context, c *acquiring.Client) error {
 			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-				Amount: 100, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+				Amount: 100, Currency: currency.UAH, CardData: docsSyncCard(),
 			}))
 		}},
 		{"SyncPayment/with order data", func(ctx context.Context, c *acquiring.Client) error {
 			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-				Amount: 100, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+				Amount: 100, Currency: currency.UAH, CardData: docsSyncCard(),
 				MerchantPaymInfo: &acquiring.SyncMerchantPaymInfo{Reference: "ref-1", Destination: "order"},
 			}))
 		}},
@@ -161,7 +161,7 @@ func cmsExtraCalls() []acquiringCall {
 			}))
 		}},
 		{"PaymentDirect", func(ctx context.Context, c *acquiring.Client) error {
-			return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100}))
+			return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, CardData: docsCard()}))
 		}},
 		{"MonoPayKeyImport", func(ctx context.Context, c *acquiring.Client) error {
 			return errOf(c.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "key"}))

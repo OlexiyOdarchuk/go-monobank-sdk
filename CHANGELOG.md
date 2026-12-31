@@ -747,6 +747,26 @@
   справжнім U+FFFD, надсилається тими самими байтами. Текст, що йде лише в заголовок
   (`Idempotency-Key` у `PreparePayment`, `Consent-ID`), і те, що додає `WithRequestHook`, не
   перевіряються: байти там не змінюються. Перекодуйте старі вивантаження в UTF-8 до виклику.
+- **Увага: `acquiring`: відповідь про інший рахунок, підписку, платіж, ключ чи QR-касу, ніж
+  просили, — помилка (#681)**, що відповідає `monobank.ErrEmptyResponse`, у кожному методі, де у
+  відповіді є цей ID, також у `PollInvoice`. ID порівнюються точно, з урахуванням регістру; лише
+  два UUID у `T2PPaymentStatus` — без нього, бо iOS пише їх великими літерами. Помилка запису каже,
+  що операцію могло бути виконано. У тексті є обидва ID, крім токена картки й `walletId`.
+  Відсутній ID — помилка лише там, де його обіцяє документація.
+- **Увага: `acquiring.Client.Statement` без `list` у відповіді повертає помилку, а не порожню виписку
+  (#681).** Так само `SubscriptionList`, `QRList`, `Submerchants`, `Employees`, `SplitReceivers`,
+  `FiscalChecks` і `MonoPayKeyList`. `null` — порожній список. `Terminals` може не мати списку, як
+  каже документація; так само відповідь, де `pagination.totalItems` дорівнює 0.
+- **Увага: `acquiring.ReconcileStatement`: рядок `hold` чи `processing` поруч із локальним записом без
+  статусу — розбіжність `status` (#681).**
+- **Увага: `acquiring` перевіряє дані картки до надсилання (#681).** `PaymentDirect` і `SyncPayment`
+  повертають `ErrInvalidRequest`, якщо номер не з 12–19 цифр, строк дії не `MMYY` з місяцем від 01 до
+  12 (також в `ApplePay` і `GooglePay`) або CVV не з 3–4 цифр, а `SyncPayment` ще й якщо
+  заповнений `EciIndicator` не з 1–3 цифр. Помилка називає поле, а не значення.
+  Контрольна цифра номера й прострочена дата не перевіряються.
+- `acquiring.APIError` друкує через `fmt` і `slog` лише текст `Error()`, як `monobank.APIError`,
+  і як значення, і як покажчик (#681). Godoc нагадує, що `CancelInvoice` може повернути статус
+  `failure` без помилки, а `WRONG_CANCEL_AMOUNT` не доводить, що гроші повернуто.
 - **Увага: `acquiring` не вважає успіхом відповідь, яка нічого не доводить (#664).**
   - `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `QRResetAmount`, `DeleteCard`,
     `MonoPayKeyDelete` і `POSTransactionCancel`: 200 з тілом, яке не є цілим JSON (HTML-сторінка

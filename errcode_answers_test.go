@@ -35,10 +35,10 @@ var errCodeIsData = map[string]bool{
 	"acquiring.SyncPayment": true, "acquiring.PaymentDirect": true, "acquiring.WalletPayment": true,
 }
 
-// completeAnswer has every field that a method needs, and ofItsOwn those that
-// another method needs with another value.
-const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
-	"merchantId":"m","shortQrId":"q","subscriptionId":"s","payments":[],"wallet":[],"contacts":[],"recipients":[],"key":"k","iban":"UA1","balance":1,
+// completeAnswer has every field that a method needs, with the id "a1" that the
+// calls ask for, and ofItsOwn those that another method needs with another value.
+const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
+	"merchantId":"m","shortQrId":"q","subscriptionId":"a1","payments":[],"list":[],"checks":[],"wallet":[],"contacts":[],"recipients":[],"key":"k","iban":"UA1","balance":1,
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
 	"found":true,"renameRequest":{"id":"r"},"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
@@ -49,6 +49,7 @@ var ofItsOwn = map[string]string{
 	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
 	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
 	"acquiring.MonoPayKeyImport":        `"result":{"keyId":"k"}`,
+	"acquiring.MonoPayKeyList":          `"result":[]`,
 	"acquiring.Receipt":                 `"file":"JVBERi0="`,
 	"business.Account":                  `"currency":980`,
 	"personal.PaymentStatus":            `"paymentId":"a1"`, // the id that was asked for, as in those below

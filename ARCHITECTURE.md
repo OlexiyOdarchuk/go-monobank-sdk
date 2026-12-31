@@ -561,7 +561,10 @@ one.
   the structs that embed it. A write needs its id and status (or the page's URL), a row of
   money its id, status, amount and currency, as far as the spec requires them there; any
   other field may be absent or unreadable and stays empty. A missing field matches
-  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  `monobank.ErrEmptyResponse`. So does an answer about another object than the one asked for,
+  wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs; ids of
+  the bank exactly, `externalPaymentId`, which the application makes, by `internal/sameid`), and one without its list, except for the list of
+  terminals, which the spec lets be absent, and one beside a `totalItems` of 0. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
   is an `APIError` from the root client, but for the `errCode` of the four answers that have it as
@@ -689,7 +692,8 @@ one.
   payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
-  `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
+  `WalletPayment` and `SyncPayment`, their required fields, the form of a card's number (12 to 19
+  digits), expiry (`mmyy`), CVV (3 or 4 digits) and ECI (1 to 3 digits, may be empty), the form of a subscription's
   interval, its only action, the page of a list, a blank monopay key or email, the two
   languages of a POS refund. An initiation kind the SDK does not know goes out.
   `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of

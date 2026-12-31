@@ -151,7 +151,7 @@ func TestSyncPayment_apiError(t *testing.T) {
 		Amount:           100,
 		Currency:         980,
 		MerchantPaymInfo: &SyncMerchantPaymInfo{Reference: "order-8"},
-		CardData:         &SyncCardData{},
+		CardData:         &SyncCardData{PAN: "4242424242424242", Exp: "0642"},
 	})
 	assert.Nil(t, out)
 	var apiErr *monobank.APIError

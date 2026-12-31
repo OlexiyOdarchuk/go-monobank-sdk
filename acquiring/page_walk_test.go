@@ -21,13 +21,13 @@ import (
 // charge has no id, so there the letter is the second of its chargedAt.
 // pagination is JSON.
 func pageBody(pagination string, ids ...string) string {
-	rows := make([]string, len(ids))
+	subscriptions, charges := make([]string, len(ids)), make([]string, len(ids))
 	for i, id := range ids {
-		rows[i] = fmt.Sprintf(`{"subscriptionId":%q,"chargedAt":"2026-01-01T00:00:%02dZ","status":"success","amount":2,"ccy":980}`, id, id[0]-'a')
+		subscriptions[i] = fmt.Sprintf(`{"subscriptionId":%q,"status":"active","amount":2}`, id)
+		charges[i] = fmt.Sprintf(`{"chargedAt":"2026-01-01T00:00:%02dZ","status":"success","amount":2,"ccy":980}`, id[0]-'a')
 	}
-	list := "[" + strings.Join(rows, ",") + "]"
 
-	return `{"list":` + list + `,"payments":` + list + `,"pagination":` + pagination + `}`
+	return `{"list":[` + strings.Join(subscriptions, ",") + `],"payments":[` + strings.Join(charges, ",") + `],"pagination":` + pagination + `}`
 }
 
 func paging(current, total int) string {

@@ -68,10 +68,10 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 			return fails(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m"}))
 		}),
 		"acquiring.SubscriptionEdit": on(func(ctx context.Context, c *acquiring.Client) error {
-			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a", Action: acquiring.SubscriptionCancel})
+			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a1", Action: acquiring.SubscriptionCancel})
 		}),
 		"acquiring.SyncPayment": on(func(ctx context.Context, c *acquiring.Client) error {
-			return fails(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a"}}))
+			return fails(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0642"}}))
 		}),
 		"business.CreateSalaryRegistry": on(func(ctx context.Context, c *business.Client) error {
 			return fails(c.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients}))

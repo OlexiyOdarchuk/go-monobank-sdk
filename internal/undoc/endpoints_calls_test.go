@@ -507,7 +507,7 @@ func calls(csr string) map[string]func(context.Context, any) error {
 		}),
 		"acquiring.Client.SyncPayment": on(func(ctx ctx, c *acquiring.Client) error {
 			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-				Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+				Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0130"},
 			}))
 		}),
 		"acquiring.Client.WalletPayment": on(func(ctx ctx, c *acquiring.Client) error {
