@@ -302,6 +302,7 @@ func (t *target) close(removed bool, why string) []error {
 	t.mu.Lock()
 	t.removed = t.removed || removed
 	t.paused, t.why = true, why
+	t.closes++
 	n := len(t.waiting) + len(t.starting)
 	t.dropped += uint64(n)
 	for _, j := range t.starting {

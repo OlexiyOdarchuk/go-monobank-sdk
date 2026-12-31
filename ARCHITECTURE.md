@@ -1126,7 +1126,8 @@ lists is added to the known ids: an id never changes owner, so an answer without
 nothing away. What it does not list is someone else's only for events that arrived before the
 read began; a later one may be of a jar made since. An answer without accounts is a failed
 read that tells nothing about the ids it lacks, but those it names, and its clientId, are
-used. An event whose account stays unknown (the
+used. The reason of a failed read is in the reports of the events that waited for it and of
+those that come within the minute; the read itself reports nothing. An event whose account stays unknown (the
 time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
 one report to `OnError`, without the id; one of an account known to be someone else's is
 silent. While the relay is stopping, the
@@ -1269,8 +1270,9 @@ reachable; those of the account and the admin have their own, which
 (`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
 The count is in memory only; the state file has the time. An event counts when it is given
 up, not at a failed attempt, so a short outage after a quiet day does not remove a target
-whose retries would succeed. A paused target is not removed, and an attempt that fails after
-the pause changes neither the time nor the count. Validation GETs are limited (`checkLimiter`): one in flight
+whose retries would succeed. A paused target is not removed, and an attempt that a pause
+overtook and that fails, during the pause or after it, changes neither the time nor the count
+(`job.closes`). Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
@@ -1410,10 +1412,12 @@ The SDK starts goroutines in four packages, at ten `go` statements.
   connection made cancels the others, and one made all the same is closed.
 - `owner.begin` starts `read` for a read of the owner's client-info, at most one at a time
   and one a minute. It exits when `Options.Owner` returns; its context ends after 5 s, or
-  when `Relay.Shutdown` cancels it. A panic of `Options.Owner` is recovered there and counts
-  as a failed read.
+  when `Relay.Shutdown` cancels it. `Shutdown` waits for it last, and not past its own
+  context, so a reader that ignores its context can outlive the relay; its answer then changes
+  memory only. A panic of `Options.Owner` is recovered there and counts as a failed read, and
+  so does `runtime.Goexit`.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
-  when all workers and attempts and a read of client-info have finished.
+  when all workers and attempts have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
   behaviour, only when the application set `Autoreport` or `OnReport`. It sends the report
   (at most 5 s) and calls `OnReport`, and exits. At most two run at a time and 20 start in an
@@ -1441,8 +1445,10 @@ released, so `Shutdown` does not wait for the callback. A delivery is either que
 before draining starts or refused with 503. If the shutdown context ends first, the
 relay cancels in-flight attempts and still waits for the workers and attempts to exit.
 It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
-returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
-The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client),
+except a read of client-info whose reader ignores its context, and then only when the
+shutdown context has ended.
+Another exception is a concurrent call: a second `Shutdown` whose own context ends while
 it waits for the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: the worker of a target (the queues and

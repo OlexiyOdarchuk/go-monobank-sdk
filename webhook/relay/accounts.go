@@ -107,9 +107,6 @@ func (a *accounts) allow(ctx context.Context, e *event, arrived time.Time) (ok b
 // reads.
 type owner struct {
 	reader ClientInfoReader
-	// reads counts the goroutine of a read. None is added once stopped is
-	// set.
-	reads sync.WaitGroup
 
 	// mu guards what follows. It is held for a look or a change only, never
 	// during a read, so an account known already is answered at once.
@@ -223,6 +220,11 @@ func (o *owner) readFor(ctx context.Context, account string, arrived time.Time) 
 			return nil, errAccountLate
 		}
 		if !o.begin(ctx) {
+			if o.last != nil && o.last.err != nil {
+				// The events that waited may have left before it failed.
+				return nil, fmt.Errorf("%w; that read failed: %w", errAccountNotDue, o.last.err)
+			}
+
 			return nil, errAccountNotDue
 		}
 	}
@@ -244,7 +246,6 @@ func (o *owner) begin(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
 	r := &ownerRead{began: now, cancel: cancel, done: make(chan struct{})}
 	o.last = r
-	o.reads.Add(1)
 	go o.read(ctx, r)
 
 	return true
@@ -252,23 +253,28 @@ func (o *owner) begin(ctx context.Context) bool {
 
 // read makes the read r and keeps its answer.
 func (o *owner) read(ctx context.Context, r *ownerRead) {
-	defer o.reads.Done()
-	defer r.cancel()
-	info, err := readClientInfo(ctx, o.reader)
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if info != nil {
-		o.remember(info)
-	}
-	if err == nil {
-		for _, account := range r.asked {
-			if _, known := o.lookLocked(account); !known {
-				o.notOwner.add(account)
+	var info *bank.ClientInfo
+	// Stays if the reader ends the goroutine with runtime.Goexit.
+	err := errors.New("relay: the owner's accounts could not be read from client-info; " +
+		"events of accounts not known yet are not relayed until a later read: ClientInfo did not return")
+	defer func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if info != nil {
+			o.remember(info)
+		}
+		if err == nil {
+			for _, account := range r.asked {
+				if _, known := o.lookLocked(account); !known {
+					o.notOwner.add(account)
+				}
 			}
 		}
-	}
-	r.asked, r.err = nil, err
-	close(r.done)
+		r.asked, r.err = nil, err
+		close(r.done)
+	}()
+	defer r.cancel()
+	info, err = readClientInfo(ctx, o.reader)
 }
 
 // readClientInfo calls reader; its error is what an event reports. An
@@ -315,25 +321,23 @@ func readClientInfo(ctx context.Context, reader ClientInfoReader) (info *bank.Cl
 	return info, nil
 }
 
-// stop cancels a read in progress; none starts from then on. A nil *owner
-// has none.
-func (o *owner) stop() {
+// stop cancels a read in progress; none starts from then on. The channel is
+// closed when that read has ended, or already if there is none.
+func (o *owner) stop() (done <-chan struct{}) {
+	none := make(chan struct{})
+	close(none)
 	if o == nil {
-		return
+		return none
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.stopped = true
-	if o.last != nil {
-		o.last.cancel()
+	if o.last == nil {
+		return none
 	}
-}
+	o.last.cancel()
 
-// wait returns when the goroutine of the read that stop cancelled has ended.
-func (o *owner) wait() {
-	if o != nil {
-		o.reads.Wait()
-	}
+	return o.last.done
 }
 
 // recent is a set of at most limit ids; the oldest goes first.
@@ -390,7 +394,8 @@ func (o *owner) remember(info *bank.ClientInfo) {
 // the account rule. ok is false when it could not be read; problem is then
 // what the caller is to report, if anything: only the one that started the
 // read has something. ctx ends the wait for another's read. The one who
-// started it waits for its end, 5 s at most, to report a failure also when
+// started it waits for its end, 5 s at most if the reader follows its
+// context, to report a failure also when
 // the API client has left.
 func (o *owner) clientID(ctx context.Context) (id string, ok bool, problem error) {
 	o.mu.Lock()

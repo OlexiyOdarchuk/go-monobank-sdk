@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -382,4 +384,115 @@ func TestReadIsOneRequest(t *testing.T) {
 			})
 		}
 	}
+}
+
+// deafInfo answers after d and ignores its context.
+func deafInfo(d time.Duration) *fakeInfo {
+	return &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+		time.Sleep(d)
+
+		return ownerInfo(ctx)
+	}}
+}
+
+// A reader that ignores its context holds Shutdown until its deadline and no
+// longer, and nothing else waits for it: what was lost is reported at once.
+func TestShutdownDoesNotOutwaitADeafReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var lossAt time.Time
+		l := &attemptLog{answer: answerWith(outcome{kind: retry, reason: "HTTP 503"})}
+		r := newRelay(t, Options{Owner: deafInfo(time.Hour), Accounts: []string{"known"}, OnError: func(err error) {
+			if strings.Contains(err.Error(), "not sent before Shutdown ended") {
+				lossAt = time.Now()
+			}
+		}}, l)
+		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("known", "1", 1))))
+		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("card", "2", 1))))
+		start := time.Now()
+		for range 2 { // the second call finds the reader still there
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
+			cancel()
+		}
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.Equal(t, start, lossAt)
+
+		time.Sleep(time.Hour) // the late answer changes memory only
+		require.NoError(t, r.Shutdown(t.Context()))
+		assert.Equal(t, 1, l.count())
+	})
+}
+
+func TestShutdownFromTheReaderEndsAtItsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r *Relay
+		got := make(chan error, 1)
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			got <- r.Shutdown(ctx)
+
+			return nil, errors.New("down")
+		}}
+		r = newRelay(t, Options{Owner: info}, &attemptLog{answer: answerWith(ok200)})
+		start := time.Now()
+		require.ErrorIs(t, r.Forward(context.Background(), delivery(t, stmt("card", "1", 1))), webhook.ErrShuttingDown)
+		require.ErrorIs(t, <-got, context.DeadlineExceeded)
+		assert.Equal(t, time.Second, time.Since(start))
+	})
+}
+
+// runtime.Goexit (t.FailNow in a test's reader, for one) ends the goroutine
+// without an answer. That is a failed read, and the next one is made.
+func TestReaderThatExitsItsGoroutineIsAFailedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) { runtime.Goexit(); return nil, nil }}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		start := time.Now()
+		assert.False(t, relayed(t, r, l, stmt("card", "1", 1)))
+		assert.Zero(t, time.Since(start))
+		assert.Contains(t, log.text(), "could not be read from client-info")
+		time.Sleep(time.Minute)
+		_, ok, problem := r.owner.clientID(t.Context())
+		assert.False(t, ok)
+		require.EqualError(t, problem, reportClientID)
+		time.Sleep(time.Minute)
+		info.answer = ownerInfo
+		assert.True(t, relayed(t, r, l, stmt("card", "2", 1)))
+	})
+}
+
+// The event that asked is gone when the read fails. The next ones say why
+// client-info is of no help, until a read succeeds.
+func TestLateFailureIsToldByTheNextEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		down := errors.New("HTTP 403 bad token")
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			time.Sleep(4 * time.Second)
+
+			return nil, down
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", 1)))
+		time.Sleep(10 * time.Second)
+		assert.Equal(t, reportLate+"\n", log.text(), "the read reports nothing itself")
+		for i, id := range []string{"2", "3"} {
+			assert.False(t, relayed(t, r, l, stmt("card", id, 1)))
+			require.Len(t, log.all, i+2, "one report for each event")
+			require.ErrorIs(t, log.all[i+1], errAccountNotDue)
+			require.ErrorIs(t, log.all[i+1], down)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		info.answer = ownerInfo
+		assert.True(t, relayed(t, r, l, stmt("card", "4", 1)))
+		d := delivery(t, stmt("new", "5", 1))
+		require.NoError(t, r.Forward(t.Context(), d))
+		assert.Equal(t, 4, log.count())
+		require.NotErrorIs(t, log.all[3], down)
+	})
 }

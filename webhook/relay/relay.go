@@ -108,7 +108,9 @@ type Options struct {
 	// FOP accounts and are left out). Usually personal.New(token), with
 	// a client of its own. See "Whose events" in the package
 	// documentation. ClientInfo is called in a goroutine of the relay and
-	// has to return when its context ends: Shutdown waits for it.
+	// has to return when its context ends: Shutdown waits for it, though
+	// not past its own context. It must not call Shutdown with a context
+	// that has no deadline: each would wait for the other.
 	Owner ClientInfoReader
 
 	// Accounts are more account and jar ids whose events are relayed: a
@@ -692,7 +694,9 @@ func incomingHops(h http.Header) (int, bool) {
 // queued before Shutdown takes the queues, and then sent like the rest,
 // or answered 503. Shutdown returns when every goroutine of the relay
 // has ended: when everything is sent, when all that is left are retries
-// due after the deadline, or when ctx ends, then with ctx.Err(). A nil ctx
+// due after the deadline, or when ctx ends, then with ctx.Err(). Only a
+// read of client-info can be left then, if ClientInfo of [Options.Owner] has
+// not returned yet; its late answer is not used. A nil ctx
 // is an error, and the relay is not stopped: call Shutdown again with a
 // context. Without a deadline it waits for the retries too, up to 11
 // minutes.
@@ -703,7 +707,7 @@ func incomingHops(h http.Header) (int, bool) {
 //
 // An OnError that a delivery called is part of that delivery: Shutdown
 // waits for it to return, even past ctx, because it promises that no
-// goroutine of the relay is left. It does not wait for an OnError called
+// delivery is still being made. It does not wait for an OnError called
 // by Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
 // RevokeKey or AdoptExisting: such a report may come after Shutdown has
 // returned. It reports what it dropped before it returns, so an OnError
@@ -734,7 +738,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	}
 	r.gate.Unlock()
 	// Its answer is of no use now: the events that wait for it get 503.
-	r.owner.stop()
+	readDone := r.owner.stop()
 
 	select {
 	case r.shutdownSem <- struct{}{}:
@@ -759,7 +763,6 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		r.wg.Wait()
-		r.owner.wait()
 		close(done)
 	}()
 	var err error
@@ -802,7 +805,18 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	}
 	r.reportLosses(lostMail)
 
-	return err
+	// Last, because the caller's reader may ignore that it was cancelled.
+	select {
+	case <-readDone:
+		return err
+	default:
+	}
+	select {
+	case <-readDone:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // TargetStatus is how a target is doing, from [Relay.Targets].

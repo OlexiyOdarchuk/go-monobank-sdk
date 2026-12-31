@@ -67,6 +67,8 @@ type job struct {
 	// lost is set when the target closed before the attempt began to send:
 	// the job is counted with the queue then. The target's mu guards it.
 	lost bool
+	// closes is target.closes when the last attempt began to send.
+	closes int
 }
 
 // target is a destination with its queue.
@@ -85,8 +87,11 @@ type target struct {
 	// of the queue.
 	removed bool
 	paused  bool
-	// why is why the target closed last.
-	why string
+	// why is why the target closed last, and closes how many times it did:
+	// a failed attempt that began before a pause does not count, also when
+	// the pause is over.
+	why    string
+	closes int
 	// holds counts the removal and the revocation being saved, which can
 	// overlap: no attempt starts while there is one, and the queue is
 	// dropped only once the state file has it.
@@ -354,6 +359,7 @@ func (r *Relay) attempt(t *target, j *job) {
 
 		return
 	}
+	j.closes = t.closes
 	t.mu.Unlock()
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
@@ -407,8 +413,8 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	var report error
 	registered := r.api != nil && t.client != nil
 	// An attempt that Shutdown cancelled says nothing about the target, and a
-	// failure after its owner paused it does not count.
-	says := o.kind == delivered || r.ctx.Err() == nil && !t.paused
+	// failure does not count if its owner paused it since the attempt began.
+	says := o.kind == delivered || r.ctx.Err() == nil && j.closes == t.closes
 	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
 	again := o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil
 	if says && !again && o.kind != delivered {

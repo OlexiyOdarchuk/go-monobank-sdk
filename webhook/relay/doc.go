@@ -103,7 +103,9 @@
 //
 // A read may take 5 s, and with a *personal.Client it is one request, not
 // repeated when it fails. It goes on when its event no longer waits: a late
-// answer serves the events that come after it.
+// answer serves the events that come after it. When it fails, the reports
+// of the events that wait for it, and of those that come within the minute,
+// wrap the reason. If none does, the reason is not reported.
 //
 // The reads share the token's limit of one client-info call a minute: if
 // your program read client-info less than a minute ago, the relay's read is
@@ -141,13 +143,15 @@
 // one goroutine that sends them, and one more per delivery in flight; while
 // a target registered over HTTP or adopted is being connected to, there is
 // one per address tried, and all end with the connection; a read of the
-// owner's client-info has one, for 5 s at most, and Shutdown cancels it; a
+// owner's client-info has one, cancelled after 5 s or by Shutdown; a
 // target with nothing to send has none, so an idle relay has none of its
 // own (the idle keep-alive connections of its HTTP client have net/http
 // goroutines until Shutdown closes them). [Relay.Shutdown] stops them:
 // from then on the handler answers every POST 503, so the bank delivers
 // it again later, and the queued deliveries get until the context's
-// deadline. When it returns, none is left. http.Server.Shutdown does not
+// deadline. When it returns, none is left, except the read of client-info
+// if ClientInfo of [Options.Owner] ignores its context: Shutdown waits for
+// it no longer than its own context lasts. http.Server.Shutdown does not
 // wait for them; call Relay.Shutdown first. OnError runs on the goroutine
 // that met the problem, so one that blocks in a delivery keeps Shutdown
 // waiting past its context, and one that waits for Shutdown there may
@@ -448,8 +452,8 @@
 // [APIOptions.FailureTTL] (24 hours) after it began to fail, if at least
 // three events have been given up for it since then. The attempts of one
 // event count once, and an event lost to a pause, a full queue or Shutdown
-// does not count. A paused target is not removed, and an attempt that fails
-// after the pause does not count. One that gets no events is not failing. Both the time and
+// does not count. A paused target is not removed, and an attempt that began
+// before a pause and fails after it began does not count. One that gets no events is not failing. Both the time and
 // the events count anew after a success, once it has answered the GET of a
 // new registration, or is no longer paused; the events also after a restart.
 //

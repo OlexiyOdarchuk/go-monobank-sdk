@@ -242,3 +242,30 @@ func TestTargetPausedJustBeforeItsRemovalStays(t *testing.T) {
 		assert.True(t, r.api.targets[0].paused)
 	})
 }
+
+// Nor does an attempt count that began before a pause and fails after it
+// ended. One that delivers its event does.
+func TestAttemptFromBeforeAPauseDoesNotCountAfterIt(t *testing.T) {
+	for _, status := range []outcome{{kind: refused, reason: "HTTP 400"}, ok200} {
+		synctest.Test(t, func(t *testing.T) {
+			r, key, now := failingRelay(t)
+			held := make(chan struct{})
+			r.send = func(context.Context, *target, *forward) outcome { <-held; return *now }
+			sendTo(t, r, "held")
+			setPaused(t, r, key, "true")
+			setPaused(t, r, key, "false")
+			*now = status
+			close(held)
+			synctest.Wait()
+			g := r.api.targets[0].target
+			assert.Zero(t, g.failingSince)
+			assert.Zero(t, g.lost)
+			assert.Equal(t, status.kind == delivered, !g.lastSuccess.IsZero())
+
+			*now = outcome{kind: refused, reason: "HTTP 400"}
+			sendTo(t, r, "after")
+			assert.Equal(t, time.Now(), g.failingSince)
+			assert.Equal(t, 1, g.lost)
+		})
+	}
+}
