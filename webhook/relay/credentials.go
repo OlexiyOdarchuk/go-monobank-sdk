@@ -20,6 +20,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -903,7 +904,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 ) {
 	ctx, cancel := context.WithTimeout(noretry.With(context.WithoutCancel(ctx)), bankCheckTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
+	req, err := http.NewRequestWithContext(errcode.Strict(ctx), http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return checkUnavailable, nil, bankCheckInterval, nil
 	}

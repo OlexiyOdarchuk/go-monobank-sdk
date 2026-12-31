@@ -111,7 +111,7 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // a repeat could register a second payment. After a timeout or a 5xx the
 // payment may be registered.
 //
-// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// After a 201 whose answer cannot be used or has an errCode the error is an [AcceptedError],
 // and the result has what could be read. Do not repeat the call then.
 //
 // product selects the rail: [CreditTransfers] or
@@ -259,7 +259,7 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 // a repeat could start a second process. After a timeout or a 5xx
 // [Client.PaymentAuthorisations] lists the processes that were started.
 //
-// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// After a 201 whose answer cannot be used or has an errCode the error is an [AcceptedError],
 // and the result has what could be read. Do not repeat the call then.
 //
 // Under [SCARedirect] the response carries Links.SCARedirect — send

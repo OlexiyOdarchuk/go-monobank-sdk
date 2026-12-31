@@ -233,3 +233,42 @@ func pathSecret(secret string) web.Middleware {
 		return next(r)
 	})
 }
+
+// WaitForHandlers waits until the events that the package's webhook routes
+// are processing are finished, or ctx ends. It is for an application behind
+// an http.Server of its own: over HTTP/2 http.Server.Shutdown does not wait
+// for an event whose connection the bank has closed, and the program would
+// close the database while OnEvent runs. When the program stops, call it
+// after http.Server.Shutdown and before [laravel.App.Close], with a context
+// longer than EventTimeout; "Stopping" in the package documentation has the
+// numbers.
+//
+// It waits for the mounted routes in turn within the one ctx and stops
+// nothing, so stop the server first: an event that arrives meanwhile is
+// waited for only on a route it has not finished with yet. If ctx ends first,
+// the error wraps ctx.Err() and says for each receiver that is still busy, by
+// the name of its package, how many events are left. Without a route it
+// returns nil at once.
+//
+// Under Laravel's own server ([laravel.Run], [laravel.App.Serve]) there is
+// no need for it: that server speaks HTTP/1 only, and its stop waits for the
+// events, up to SERVER_SHUTDOWN_TIMEOUT.
+func (m *Monobank) WaitForHandlers(ctx context.Context) error {
+	var errs []error
+	// In turn, which takes as long as the slowest: once ctx has ended, the
+	// rest answer at once.
+	if m.personalWebhook != nil {
+		errs = append(errs, m.personalWebhook.WaitForHandlers(ctx))
+	}
+	if m.acquiringWebhook != nil {
+		errs = append(errs, m.acquiringWebhook.WaitForHandlers(ctx))
+	}
+	if m.businessWebhook != nil {
+		errs = append(errs, m.businessWebhook.WaitForHandlers(ctx))
+	}
+	if m.installmentCallback != nil {
+		errs = append(errs, m.installmentCallback.WaitForHandlers(ctx))
+	}
+
+	return errors.Join(errs...)
+}
