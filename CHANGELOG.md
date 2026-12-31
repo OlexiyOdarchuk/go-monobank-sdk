@@ -631,6 +631,30 @@
 
 ### Changed
 
+- **Увага: код валюти — від 1 до 999 (#690).** `currency.Parse` відмовляє `"1000"` і більшим (як і
+  раніше, `"000"`); невідомий код у цих межах читається. У відповідях банку 0 означає «валюти нема», а
+  інше число поза межами — значення, яке не вдалося прочитати:
+  - помилка виклику: `bank.Client.Rates`, `ClientInfo` і виписки в `personal` та `corporate`,
+    `business.Client.Accounts` і `Account`, `jar.Client.ByLongID`, а також декодування `bank.Account`,
+    `bank.Jar`, `bank.Transaction` і `bank.Rate` із JSON, який ви зберегли;
+  - `acquiring`: рядок списку пропущено й названо в помилці; у стані інвойсу чи підписки — помилка;
+  - код 0 без помилки: `personal.PaymentStatus`, `jar.Client.ByShortID`, `Amount` рядка виписки `business`,
+    `T2PPaymentStatus` і відповіді `acquiring` на оплату;
+  - вебхуки (`webhook`, `acquiring`, `business`): подія йде в `OnUnparsed`, а не в `OnEvent` чи
+    `OnPayment`; `webhook.Parse` і `acquiring.ParseWebhook` повертають помилку. Подія `webhook` з кодом 0 —
+    теж `OnUnparsed`, як і без коду.
+
+  Запити `acquiring` з таким кодом (`CreateInvoice`, `PaymentDirect`, `WalletPayment`, `SyncPayment`,
+  `SubscriptionCreate`) повертають `ErrInvalidRequest` і не надсилаються. Якщо ваші тести мають вигаданий код
+  на зразок 7777, замініть його.
+- **Увага: після 501 і 505 запит не повторюється (#690).** Вони кажуть, що сервер не підтримує запиту,
+  тож відповідь була б та сама. Правило одне для спільного клієнта, `installment` і `jar`: повтор після
+  429 і решти 5xx. `installment` тепер повторює читання після кожного з них, а не лише після 500, 502,
+  503 і 504. Запити, які SDK не повторює, не змінилися.
+- **Увага: `acquiring.PollInvoice` закінчується на 501 і 505 одразу, як на 4xx, а його помилка завжди має
+  останню невдачу (#690).** Якщо контекст скасовано чи його час вийшов після невдалого опитування, помилка
+  містить і її: `errors.As` знаходить `*monobank.APIError`. `ErrPollTimeout`, `context.DeadlineExceeded` і
+  `context.Canceled` шукайте через `errors.Is`, а не порівнянням `==`.
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
   - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;

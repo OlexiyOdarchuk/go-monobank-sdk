@@ -156,10 +156,6 @@ func repeatedKey(body []byte) string {
 	return path + ": repeated"
 }
 
-// notACurrency is the reason for a number that is no currency code, in the
-// words of [undoc.Mismatch] for one that does not fit the type.
-const notACurrency = ": expected an integer, got an integer out of range"
-
 // readWebhookEvent reads a verified body for OnEvent. reason is "" when it
 // can be given to OnEvent; otherwise it says what is wrong, without a value
 // from the body, and inv is nil.
@@ -200,15 +196,10 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 		return nil, "amount: missing"
 	case absent(has.Currency) || inv.Currency == 0: // a blank ccy is read as 0
 		return nil, "ccy: missing"
-	case !isCurrency(inv.Currency):
-		return nil, "ccy" + notACurrency
 	}
 	for _, op := range inv.CancelList {
 		if strings.TrimSpace(string(op.Status)) == "" { // a null entry has none either
 			return nil, "cancelList[].status: missing"
-		}
-		if op.Currency != 0 && !isCurrency(op.Currency) {
-			return nil, "cancelList[].ccy" + notACurrency
 		}
 	}
 

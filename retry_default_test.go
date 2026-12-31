@@ -70,7 +70,7 @@ func (s *scripted) pauses() []time.Duration {
 }
 
 func TestDefaultRetry_succeedsAfterTransientStatus(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable, 599} {
+	for _, status := range []int{429, 500, 502, 503, 504, 599} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := &scripted{steps: []scriptedStep{{status: status}, {status: 200}}}

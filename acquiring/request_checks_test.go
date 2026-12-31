@@ -471,7 +471,7 @@ func TestNegativeCurrencyOrValidity(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, ccy := range []currency.Code{-1, -980} {
-				assert.Equal(t, "acquiring: invalid request: "+name+".Currency must not be negative",
+				assert.Equal(t, "acquiring: invalid request: "+name+".Currency must be a code from 1 to 999",
 					requireRefused(t, acquiring.ErrInvalidRequest, func(c *acquiring.Client) error { return call(c, ccy, 60) }))
 			}
 			for _, validity := range []int64{-1, -3600} {

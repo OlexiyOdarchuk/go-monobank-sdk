@@ -440,7 +440,7 @@ type StatementItem struct {
 // UnmarshalJSON attaches a currency.Code to Amount by resolving
 // currencyCode, which corp-api ships either as an alpha-3 name ("UAH")
 // or as the numeric code ("980"); [currency.Parse] handles both. For
-// unrecognized currencies Code stays zero (Amount.Minor is still
+// unrecognized currencies, a number outside 1 to 999 included, Code stays zero (Amount.Minor is still
 // parsed correctly). currencyCode and counterEdrpou are strings in the
 // spec; a JSON number is read as the text it is written with, since the
 // spec's own example of counterEdrpou is a number. A null time or

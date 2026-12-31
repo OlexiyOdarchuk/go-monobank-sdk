@@ -38,6 +38,7 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -217,20 +218,23 @@ type Account struct {
 
 // UnmarshalJSON decodes Account, records whether balance and
 // creditLimit were present, and sets Code on the money-typed fields
-// from the adjacent Currency.
+// from the adjacent Currency. A currencyCode that is neither 0, which is no
+// currency, nor 1 to 999 is an error.
 func (a *Account) UnmarshalJSON(data []byte) error {
 	type raw Account
 	var r struct {
 		raw
 		// Shallower than raw's fields, so encoding/json fills these: a
 		// nil pointer tells an absent (or null) amount from a zero one.
-		Balance     *int64 `json:"balance"`
-		CreditLimit *int64 `json:"creditLimit"`
+		Balance     *int64   `json:"balance"`
+		CreditLimit *int64   `json:"creditLimit"`
+		Currency    ccy.Code `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*a = Account(r.raw)
+	a.Currency = currency.Code(r.Currency)
 	if r.Balance != nil {
 		a.Balance.Minor = *r.Balance
 		a.HasBalance = true
@@ -264,18 +268,21 @@ type Jar struct {
 }
 
 // UnmarshalJSON decodes Jar, records whether balance was present, and
-// sets Code on the money-typed fields from the adjacent Currency.
+// sets Code on the money-typed fields from the adjacent Currency. The
+// currencyCode is checked as in [Account.UnmarshalJSON].
 func (j *Jar) UnmarshalJSON(data []byte) error {
 	type raw Jar
 	var r struct {
 		raw
 		// Shallower than raw.Balance; see [Account.UnmarshalJSON].
-		Balance *int64 `json:"balance"`
+		Balance  *int64   `json:"balance"`
+		Currency ccy.Code `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*j = Jar(r.raw)
+	j.Currency = currency.Code(r.Currency)
 	if r.Balance != nil {
 		j.Balance.Minor = *r.Balance
 		j.HasBalance = true
@@ -678,7 +685,8 @@ type Transaction struct {
 // UnmarshalJSON decodes Transaction and attaches Currency to the money
 // fields by the rule in the note on [Transaction]. A null time leaves
 // Time zero, as an absent one does; epoch.Seconds alone would fail on it.
-// The numeric codes may also come as text, and counterEdrpou as a number.
+// The numeric codes may also come as text, and counterEdrpou as a number. The
+// currencyCode is checked as in [Account.UnmarshalJSON].
 //
 // A row without id, time or amount decodes here; the statement calls of the
 // clients refuse it.
@@ -692,7 +700,7 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 		Time        *epoch.Seconds  `json:"time"`
 		MCC         numericCode     `json:"mcc"`
 		OriginalMCC numericCode     `json:"originalMcc"`
-		Currency    numericCode     `json:"currencyCode"`
+		Currency    ccy.CodeOrText  `json:"currencyCode"`
 		EDRPOU      json.RawMessage `json:"counterEdrpou"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {

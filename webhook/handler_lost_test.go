@@ -99,6 +99,8 @@ func statementBody(account, item string) string {
 	return `{"type":"StatementItem","data":{` + account + `"statementItem":{` + item + `}}}`
 }
 
+const currencyRange = "data.statementItem.currencyCode: expected an integer, got an integer out of range"
+
 const wholeItem = `"id":"tx","time":1554466347,"amount":-95000,"currencyCode":980`
 
 // The spec shows account, id, time, amount and currencyCode in every event.
@@ -114,6 +116,10 @@ func TestHandler_incompleteEventsGoToOnUnparsed(t *testing.T) {
 		"no amount":         {statementBody(acc, `"id":"tx","time":1,"currencyCode":980`), "data.statementItem.amount: missing"},
 		"null amount":       {statementBody(acc, `"id":"tx","time":1,"amount":null,"currencyCode":980`), "data.statementItem.amount: missing"},
 		"no currency":       {statementBody(acc, `"id":"tx","time":1,"amount":1`), "data.statementItem.currencyCode: missing"},
+		"currency 0":        {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":0`), "data.statementItem.currencyCode: missing"},
+		"currency 1000":     {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":1000`), currencyRange},
+		"currency below 0":  {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":-980`), currencyRange},
+		"currency \"000\"":  {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":"000"`), "data.statementItem.currencyCode: expected an integer, got a string"},
 		"null currency":     {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":null`), "data.statementItem.currencyCode: missing"},
 		"no statement item": {`{"type":"StatementItem","data":{"account":"acc"}}`, "data.statementItem: missing"},
 		"only a type":       {`{"type":"StatementItem"}`, "data.statementItem: missing"},
@@ -277,6 +283,9 @@ func TestHandler_OnPayment(t *testing.T) {
 		`{"paymentId":"p","status":"success","amount":"1","ccy":980}`: "amount: expected an integer, got a string",
 		`{"paymentId":"p","status":"success","amount":1}`:             "ccy: missing",
 		`{"paymentId":"p","status":"success","amount":1,"ccy":"UAH"}`: "ccy: expected an integer, got a string",
+		`{"paymentId":"p","status":"success","amount":1,"ccy":0}`:     "ccy: missing",
+		`{"paymentId":"p","status":"success","amount":1,"ccy":1000}`:  "ccy: expected an integer, got an integer out of range",
+		`{"paymentId":"p","status":"success","amount":1,"ccy":-980}`:  "ccy: expected an integer, got an integer out of range",
 	} {
 		g.unparsed = nil
 		assert.Equal(t, http.StatusOK, post(body), body)

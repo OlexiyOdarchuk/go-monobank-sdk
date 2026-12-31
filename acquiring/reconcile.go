@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -82,19 +83,23 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //     golang.org/x/time/rate) or the pause before a retry would last past
 //     that deadline; the status is nil if no poll
 //     had answered yet;
-//   - the last observed status and ctx.Err() if the context is
-//     cancelled;
+//   - the last observed status and an error that wraps [context.Canceled] if
+//     the context is cancelled: compare it with [errors.Is];
 //   - the last observed status, nil if there was none, and any other error
 //     from InvoiceStatus that waiting does not help: a 4xx other than a
-//     408 and a rate limit, an answer that cannot be used, a failure of the client
+//     408 and a rate limit, a 501 and a 505, an answer that cannot be used, a failure of the client
 //     itself. If only the refund history cannot be read, that status is the
 //     one just received.
 //
-// A 408, a 429, a 5xx and a request without a whole answer do not end the
-// polling: it asks again after Interval, or after the bank's Retry-After
-// if that is longer. If the pause would pass the deadline, it returns the
-// timeout at once, and that error also wraps the failure, so [errors.Is]
-// and [errors.As] find it. This is on top of the client's own retries
+// A 408, a 429, a 5xx but 501 and 505, and a request without a whole answer do
+// not end the polling: it asks again after Interval, or after the bank's
+// Retry-After if that is longer. If the pause would pass the deadline, it
+// returns the timeout at once.
+//
+// When the context or Timeout ends the polling and the last poll that was
+// finished had failed, the error also wraps that failure, so [errors.Is]
+// and [errors.As] find both. A failure that a later poll was answered after
+// is not in it. The polling is on top of the client's own retries
 // ([monobank.WithRetry]). Without Timeout and a context deadline an
 // unreachable bank is asked until the context is cancelled, so set one.
 //
@@ -134,10 +139,11 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	defer timer.Stop()
 
 	var last *InvoiceStatusResponse
+	var failure error // of the poll before, nil if it was answered
 	for {
 		select {
 		case <-ctx.Done():
-			return last, pollDone(ctx.Err(), last, ctx.Err())
+			return last, pollDone(ctx.Err(), last, nil, failure)
 		case <-timer.C:
 			callCtx, sent := notsent.Track(ctx)
 			inv, err := c.InvoiceStatus(callCtx, invoiceID)
@@ -150,13 +156,13 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 				// is the same timeout as one that fires in the sleep, so
 				// it gets the same answer.
 				if ctx.Err() != nil {
-					return last, pollDone(ctx.Err(), last, err)
+					return last, pollDone(ctx.Err(), last, err, failure)
 				}
 				// And so is a deadline the rate limiter sees coming: it
 				// fails at once, while ctx is still live. The client
 				// does the same with a retry pause that would outlast it.
 				if waitsPastDeadline(ctx, err) {
-					return last, pollDone(context.DeadlineExceeded, last, err)
+					return last, pollDone(context.DeadlineExceeded, last, err, failure)
 				}
 				pause, ok := pauseAfter(err, sent)
 				if !ok {
@@ -166,8 +172,9 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 				// A pause that outlasts the deadline would only delay the
 				// same answer.
 				if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= pause {
-					return last, pollDone(context.DeadlineExceeded, last, err)
+					return last, pollDone(context.DeadlineExceeded, last, nil, err)
 				}
+				failure = err
 				timer.Reset(pause)
 
 				continue
@@ -175,14 +182,16 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 			if terminal(inv.Status) {
 				return inv, nil
 			}
+			failure = nil
 			timer.Reset(interval)
 		}
 	}
 }
 
 // pauseAfter reports whether err of a status request passes by waiting: a
-// 408, a 429, a 5xx, or a request that got no whole answer. pause is what the bank
-// asked for, 0 if it did not say. Another 4xx, an answer that cannot be
+// 408, or an answer that the clients repeat a read after ([retry.Temporary]), or
+// a request that got no whole answer. pause is what the bank asked for, 0 if
+// it did not say. Another 4xx, a 501, a 505, an answer that cannot be
 // used, and a failure of the client itself (its rate limiter, a header)
 // would only repeat.
 func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool) {
@@ -192,7 +201,7 @@ func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool)
 		// that the client gave up, because its limiter failed for example.
 		temporary := onlyCause(err, apiErr) &&
 			(IsTooManyRequests(apiErr) || apiErr.StatusCode == http.StatusRequestTimeout ||
-				apiErr.StatusCode >= http.StatusInternalServerError)
+				retry.Temporary(apiErr.StatusCode))
 
 		return apiErr.RetryAfter, temporary
 	}
@@ -257,23 +266,29 @@ func isLimiterRefusal(err error) bool {
 	return false
 }
 
-// pollDone builds PollInvoice's error when ctxErr ends the polling. A
-// deadline, from Timeout or from the caller's context, is
-// [ErrPollTimeout] and also wraps cause, so errors.Is(err,
-// context.DeadlineExceeded) keeps working; cancellation is returned as
-// ctxErr.
-func pollDone(ctxErr error, last *InvoiceStatusResponse, cause error) error {
-	if !errors.Is(ctxErr, context.DeadlineExceeded) {
-		return ctxErr
-	}
-	if !errors.Is(cause, context.DeadlineExceeded) {
+// pollDone builds PollInvoice's error when ctxErr ends the polling: as
+// [ErrPollTimeout] for a deadline, from Timeout or from the caller's context,
+// and as it is for a cancellation. cause is the error of the poll that it cut
+// short, and failure that of the one before; either may be nil. The error wraps
+// ctxErr and both of them.
+func pollDone(ctxErr error, last *InvoiceStatusResponse, cause, failure error) error {
+	switch {
+	case cause == nil:
+		cause = ctxErr
+	case !errors.Is(cause, ctxErr):
 		cause = fmt.Errorf("%w: %w", ctxErr, cause)
 	}
-	if last != nil {
-		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	if failure != nil {
+		cause = fmt.Errorf("%w; the last poll failed: %w", cause, failure)
 	}
-
-	return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
+	switch {
+	case !errors.Is(ctxErr, context.DeadlineExceeded):
+		return cause
+	case last != nil:
+		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	default:
+		return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
+	}
 }
 
 // LocalPayment is the merchant-side record of an invoice, used by

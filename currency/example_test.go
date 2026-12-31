@@ -8,7 +8,7 @@ import (
 
 func ExampleCode_String() {
 	// Account.CurrencyCode arrives as int; wrap to get the alpha-3 name.
-	codes := []int{980, 840, 978, 7777}
+	codes := []int{980, 840, 978, 7}
 	for _, raw := range codes {
 		fmt.Printf("%d → %s\n", raw, currency.Code(raw))
 	}
@@ -16,5 +16,5 @@ func ExampleCode_String() {
 	// 980 → UAH
 	// 840 → USD
 	// 978 → EUR
-	// 7777 → 7777
+	// 7 → 7
 }

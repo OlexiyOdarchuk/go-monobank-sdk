@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
@@ -92,8 +93,9 @@ func (b *balanceValue) UnmarshalJSON(data []byte) error {
 
 type accountAnswer struct {
 	Account
-	// It hides the field of Account.
-	Balance balanceValue `json:"balance"`
+	// These hide the fields of Account.
+	Balance  balanceValue `json:"balance"`
+	Currency ccy.Code     `json:"currency"`
 }
 
 // account returns the account or the name of the field it lacks.
@@ -107,7 +109,7 @@ func (a accountAnswer) account() (out Account, missing string) {
 		return Account{}, "balance"
 	}
 	out = a.Account
-	out.Balance = a.Balance.value
+	out.Balance, out.Currency = a.Balance.value, int(a.Currency)
 
 	return out, ""
 }

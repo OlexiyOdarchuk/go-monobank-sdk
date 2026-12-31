@@ -3,7 +3,6 @@ package jar
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
@@ -31,7 +30,7 @@ import (
 // As far as the SDK has seen it only looks a jar up, so the SDK treats it
 // as safe to repeat, and it may be sent more than once, with the same body
 // each time. An answer other than a 429 or a 5xx is returned as it is, a
-// 404 and a 200 that reports an error among them, and so is one that breaks
+// 501, a 505, a 404 and a 200 that reports an error among them, and so is one that breaks
 // off. A failure of the network is retried too: a refused connection or a
 // timeout, and also one that will not pass by itself, such as a certificate
 // that is not trusted.
@@ -55,12 +54,6 @@ import (
 // reported: [APIError] has no field for it.
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) { c.retry = c.retry.With(attempts, baseDelay, maxDelay) }
-}
-
-// isTransientStatus reports whether an answer with this status is worth
-// asking for again: the limit, and the server's own failures.
-func isTransientStatus(code int) bool {
-	return code == http.StatusTooManyRequests || (code >= 500 && code <= 599)
 }
 
 // networkFailure is the error of an attempt that got no whole answer. Both

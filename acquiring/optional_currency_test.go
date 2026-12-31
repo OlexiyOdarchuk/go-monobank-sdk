@@ -21,7 +21,7 @@ var noCurrency = map[string]string{
 // badCurrency are the values that are no currency code, with the type that a
 // report gives.
 var badCurrency = map[string]string{
-	`"zz"`: "string", `"0"`: "string", `-980`: "integer", `3000000000`: "integer", `98.5`: "number", `true`: "boolean", `[]`: "array",
+	`"zz"`: "string", `"0"`: "string", `-980`: "integer", `1000`: "integer", `"1000"`: "string", `"000"`: "string", `3000000000`: "integer", `98.5`: "number", `true`: "boolean", `[]`: "array",
 }
 
 const (
@@ -238,7 +238,7 @@ func TestCurrency_webhook(t *testing.T) {
 	assert.Equal(t, "invoiceId: missing", reason, "the first that is missing")
 
 	for ccy, got := range map[string]string{
-		`"zz"`: "a string", `true`: "a boolean", `-5`: "an integer out of range", `3000000000`: "an integer out of range",
+		`"zz"`: "a string", `true`: "a boolean", `-5`: "an integer out of range", `1000`: "an integer out of range", `"000"`: "a string", `3000000000`: "an integer out of range",
 	} {
 		want := "ccy: expected an integer, got " + got
 		_, reason = readWebhookEvent([]byte(openInvoice + `,"ccy":` + ccy + `}`))

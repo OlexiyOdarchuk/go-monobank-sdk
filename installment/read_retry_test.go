@@ -204,7 +204,7 @@ func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 func TestTemporaryFailure_readsAreRepeatedAndWritesAreNot(t *testing.T) {
 	temporary := map[string]answer{
 		"429": status(429, `{"message":"m"}`), "500": status(500, `{"message":"m"}`), "502": status(502, "<html>"),
-		"503": status(503, ""), "504": status(504, ""), "transport": refused, "503 cut off": brokenBody(503),
+		"503": status(503, ""), "504": status(504, ""), "599": status(599, ""), "transport": refused, "503 cut off": brokenBody(503),
 	}
 	for name, c := range apiCalls() {
 		for fault, failure := range temporary {
@@ -246,7 +246,7 @@ func TestTemporaryFailure_readsAreRepeatedAndWritesAreNot(t *testing.T) {
 
 func TestFinalAnswers_areNotAskedForAgain(t *testing.T) {
 	for name, c := range apiCalls() {
-		for _, code := range []int{302, 400, 401, 403, 404, 409, 501, 505, 599} {
+		for _, code := range []int{302, 400, 401, 403, 404, 409, 501, 505} {
 			b := &bank{answers: []answer{status(code, "")}}
 			var apiErr *APIError
 			require.ErrorAs(t, c.call(t.Context(), b.client(t)), &apiErr, name)

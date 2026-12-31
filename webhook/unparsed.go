@@ -16,6 +16,8 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -205,6 +207,7 @@ var models = sync.OnceValue(func() *undoc.Registry {
 		personal.PaymentExpired, personal.PaymentCancelled)
 	undoc.Enum(r, personal.PaymentLegPlanned, personal.PaymentLegProcessing, personal.PaymentLegSuccess, personal.PaymentLegFailed)
 	undoc.Enum(r, personal.PaymentReceiverIBAN, personal.PaymentReceiverCard, personal.PaymentReceiverPhone)
+	r.ReadsLike(reflect.TypeFor[currency.Code](), reflect.TypeFor[ccy.Code]())
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[time.Time](), undoc.String)
@@ -357,10 +360,11 @@ func missingField(body []byte, account bool) string {
 		return "data.statementItem: missing"
 	}
 	var item struct {
-		ID       *string         `json:"id"`
-		Time     json.RawMessage `json:"time"`
-		Amount   json.RawMessage `json:"amount"`
-		Currency json.RawMessage `json:"currencyCode"`
+		ID     *string         `json:"id"`
+		Time   json.RawMessage `json:"time"`
+		Amount json.RawMessage `json:"amount"`
+		// A code that is none was refused before, but for 0.
+		Currency ccy.CodeOrText `json:"currencyCode"`
 	}
 	if json.Unmarshal(v.Data.Item, &item) != nil {
 		return unread
@@ -372,7 +376,7 @@ func missingField(body []byte, account bool) string {
 		return "data.statementItem.time: missing"
 	case absent(item.Amount):
 		return "data.statementItem.amount: missing"
-	case absent(item.Currency):
+	case item.Currency == 0:
 		return "data.statementItem.currencyCode: missing"
 	}
 
@@ -401,10 +405,10 @@ func hasKey(body []byte, key string) bool {
 // ones that say what happened to which payment. The rest is there for its
 // names, which a report shows.
 type paymentFields struct {
-	PaymentID *string `json:"paymentId"`
-	Status    *string `json:"status"`
-	Amount    *int64  `json:"amount"`
-	Currency  *int32  `json:"ccy"`
+	PaymentID *string  `json:"paymentId"`
+	Status    *string  `json:"status"`
+	Amount    *int64   `json:"amount"`
+	Currency  ccy.Code `json:"ccy"`
 
 	ExternalID json.RawMessage `json:"externalId"`
 	Purpose    json.RawMessage `json:"purpose"`
@@ -450,7 +454,7 @@ func readPayment(body []byte) (payment *personal.PaymentStatus, reason string) {
 		return nil, "status: missing"
 	case v.Amount == nil:
 		return nil, "amount: missing"
-	case v.Currency == nil:
+	case v.Currency == 0:
 		return nil, "ccy: missing"
 	}
 	payment = new(personal.PaymentStatus)

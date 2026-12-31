@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -228,7 +229,8 @@ type PaymentStatusReceiver struct {
 // kept as written. Another field that is absent, null or of an unexpected
 // JSON type is left at its zero value. So
 // an Amount of 0 means that the amount is not known: a payment has at least
-// 100 kopiykas. Without a currency its Code is 0 too.
+// 100 kopiykas. Without a currency its Code is 0 too, and a number that is not
+// 1 to 999 is no currency.
 type PaymentStatus struct {
 	PaymentID  string                `json:"paymentId"`
 	ExternalID string                `json:"externalId"`
@@ -274,12 +276,12 @@ type paymentCreateWire struct {
 
 // paymentStatusWire is the JSON of a [PaymentStatus].
 type paymentStatusWire struct {
-	PaymentID  lenient.Text            `json:"paymentId"`
-	ExternalID optional[string]        `json:"externalId"`
-	Status     PaymentState            `json:"status"`
-	Amount     optional[money.Money]   `json:"amount"`
-	Currency   optional[currency.Code] `json:"ccy"`
-	Purpose    optional[string]        `json:"purpose"`
+	PaymentID  lenient.Text          `json:"paymentId"`
+	ExternalID optional[string]      `json:"externalId"`
+	Status     PaymentState          `json:"status"`
+	Amount     optional[money.Money] `json:"amount"`
+	Currency   optional[ccy.Code]    `json:"ccy"`
+	Purpose    optional[string]      `json:"purpose"`
 	Receiver   optional[struct {
 		Type       optional[PaymentReceiverType] `json:"type"`
 		Masked     optional[string]              `json:"masked"`
@@ -322,7 +324,7 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
-	code := w.Currency.V
+	code := currency.Code(w.Currency.V)
 	*p = PaymentStatus{
 		PaymentID:  string(w.PaymentID),
 		ExternalID: w.ExternalID.V,

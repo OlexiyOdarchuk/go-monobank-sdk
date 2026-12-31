@@ -45,7 +45,7 @@ func TestRateLimit(t *testing.T) {
 }
 ```
 
-Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
+Safe requests are retried by default on 429 and 5xx (but 501 and 505): 3 attempts in total, 500 ms base
 delay. After a network failure, an answer that breaks off included, only reads and requests with
 an Idempotency-Key are retried, and if there was no answer at all also the deletes of the
 business client and the Open Banking calls that revoke a consent or cancel a payment; a request that could not connect was not sent, so any request is, a write

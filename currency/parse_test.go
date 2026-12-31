@@ -13,17 +13,24 @@ func TestParse(t *testing.T) {
 		want currency.Code
 		ok   bool
 	}{
-		"UAH":  {currency.UAH, true}, // alpha-3
-		"USD":  {currency.USD, true},
-		"980":  {currency.UAH, true}, // числовий код рядком
-		"840":  {currency.USD, true},
-		"7777": {currency.Code(7777), true}, // невідомий, але валідний числовий
-		"XYZ":  {0, false},                  // невідома alpha-3
-		"":     {0, false},                  // порожня
-		"uah":  {0, false},                  // case-sensitive
-		"0":    {0, false},                  // нуль не є валідним кодом
-		"-980": {0, false},                  // відʼємний
-		"98a":  {0, false},                  // не число і не alpha-3
+		"UAH":                  {currency.UAH, true}, // alpha-3
+		"USD":                  {currency.USD, true},
+		"980":                  {currency.UAH, true}, // числовий код рядком
+		"840":                  {currency.USD, true},
+		"1":                    {currency.Code(1), true},   // невідомий, але можливий
+		"008":                  {currency.Code(8), true},   // три цифри, як у ISO 4217
+		"999":                  {currency.Code(999), true}, // остання можлива
+		"1000":                 {0, false},                 // у ISO 4217 три цифри
+		"7777":                 {0, false},
+		"000":                  {0, false},
+		"-1":                   {0, false},
+		"99999999999999999999": {0, false},
+		"XYZ":                  {0, false}, // невідома alpha-3
+		"":                     {0, false}, // порожня
+		"uah":                  {0, false}, // case-sensitive
+		"0":                    {0, false}, // нуль не є валідним кодом
+		"-980":                 {0, false}, // відʼємний
+		"98a":                  {0, false}, // не число і не alpha-3
 	}
 	for s, tc := range tests {
 		got, ok := currency.Parse(s)

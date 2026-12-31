@@ -587,7 +587,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // the first fault gives the error, in this order: [ErrDestinationTooLong],
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
 // [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
-// InitiationKind [InitClient] without a RedirectURL.
+// InitiationKind [InitClient] without a RedirectURL. The last one is
+// [ErrInvalidRequest], for a Currency that is neither 0 nor a code from 1 to
+// 999.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
@@ -612,6 +614,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 		return nil, err
 	}
 	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
+		return nil, err
+	}
+	if err := checkRequestCurrency("PaymentDirectRequest", in.Currency); err != nil {
 		return nil, err
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)

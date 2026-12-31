@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
@@ -458,8 +458,7 @@ func unreadable(bad map[string]error, names ...string) error {
 }
 
 // need returns an error for the first of names that is absent, null, blank
-// or in bad. The currency also has to be a possible code: an int32 in the
-// spec, and no code of ISO 4217 is below 1.
+// or in bad. The currency also has to be a code, 1 to 999.
 func (o object) need(bad map[string]error, names ...string) error {
 	for _, name := range names {
 		raw := o.field(name)
@@ -483,13 +482,9 @@ func (o object) need(bad map[string]error, names ...string) error {
 	return nil
 }
 
-// isCurrency reports whether c can be a code: an int32 in the spec, and no code
-// of ISO 4217 is below 1.
-func isCurrency(c currency.Code) bool { return c >= 1 && c <= math.MaxInt32 }
-
 func checkCurrency(raw json.RawMessage) error {
 	var c wireCurrency
-	if err := c.UnmarshalJSON(raw); err != nil || !isCurrency(currency.Code(c)) {
+	if err := c.UnmarshalJSON(raw); err != nil || c == 0 {
 		// 0 is no currency, as if none had come.
 		zero := err == nil && c == 0
 
@@ -1030,7 +1025,7 @@ type wireCurrency currency.Code
 // currency. null leaves the code as it was, as it does for a plain number.
 func (c *wireCurrency) UnmarshalJSON(data []byte) error {
 	if len(data) == 0 || data[0] != '"' {
-		return json.Unmarshal(data, (*currency.Code)(c))
+		return (*ccy.Code)(c).UnmarshalJSON(data)
 	}
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
