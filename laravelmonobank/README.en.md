@@ -203,8 +203,20 @@ err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
 	app.Close()) // closes the database, so last
 ```
 
-The application stops its relay. Laravel's server has no hook before it stops, so call
-`Relay.Shutdown` in a `Tick` of your own:
+The application stops its relay. If you call `App.Serve` yourself, stop the relay after it and
+before `app.Close()`:
+
+```go
+err := app.Serve(ctx, ":8080")
+relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+```
+
+These 10 s come on top of `SERVER_SHUTDOWN_TIMEOUT`: count them in a container's grace period.
+
+`laravel.Run` closes the application itself, so under it call `Relay.Shutdown` in a `Tick` of
+your own:
 
 ```go
 laravel.Options{
@@ -212,16 +224,26 @@ laravel.Options{
 		Name:          "relay:stop",
 		Every:         math.MaxInt64, // only when the program stops
 		RunOnShutdown: true,
-		Run:           events.Shutdown,
+		Run: func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			return events.Shutdown(ctx)
+		},
 	}},
 }
 ```
 
-The server then stops first, and until then the relay still accepts events. After the server
-the relay sends its queue in what is left of `SERVER_SHUTDOWN_TIMEOUT`; what it could not send
-it drops and reports to the relay's `OnError`. The bank does not repeat those events, as it
-got a 200. A `GET /relay/v1/events/next` that waits for an event holds the server's stop for up
-to 25 s. Without this `Tick` the relay's queue is lost without a report.
+It needs the limit of its own: the `ctx` of this `Tick` has no deadline, so with a target that
+is down the stop would take the whole `SERVER_SHUTDOWN_TIMEOUT`. The `Tick` runs within that
+time, after the server. If your own `laravel.Background` work is still running at the end of
+it, Laravel does not run the `Tick` at all, and the relay's queue is lost without a report. It
+is lost the same way when nothing stops the relay.
+
+Either way the server stops first, and until then the relay still accepts events. Then the
+relay sends its queue; what it could not send it drops and reports to the relay's `OnError`.
+The bank does not repeat those events, as it got a 200. A `GET /relay/v1/events/next` that
+waits for an event holds the server's stop for up to 25 s.
 
 ## Versions
 

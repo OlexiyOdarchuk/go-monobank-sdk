@@ -2,6 +2,7 @@ package laravelmonobank_test
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -120,8 +121,7 @@ func TestWaitForHandlersOverHTTP2(t *testing.T) {
 					}
 					answers <- err
 				}()
-			}
-			for range busy {
+				// Before the next one, so that all of them share one connection.
 				select {
 				case <-entered:
 				case <-time.After(stopWithin):
@@ -221,22 +221,30 @@ func serveApp(t *testing.T, app *laravel.App) (address string, stop func()) {
 	}
 }
 
-// Under Laravel's own server the application stops its relay with a tick,
-// as the README shows. The tick runs after the server has stopped, and the
-// event the bank already got a 200 for still reaches the target; when the
-// time is used up, it is dropped and reported.
-func TestATickOfTheApplicationStopsTheRelay(t *testing.T) {
+// Under Laravel's own server the application stops its relay after the
+// server, in the two ways the README shows: a tick, or a call once Serve has
+// returned. The event the bank already got a 200 for still reaches the
+// target; when the time is used up, it is dropped and reported.
+func TestTheApplicationStopsTheRelay(t *testing.T) {
+	const never = 15 * time.Second // longer than any case waits
 	for name, tt := range map[string]struct {
-		shutdown time.Duration
-		slow     time.Duration
+		tick     bool
+		shutdown time.Duration // SERVER_SHUTDOWN_TIMEOUT
+		limit    time.Duration // of the relay's own stop
+		slow     time.Duration // the target's answer
 		want     bool
 	}{
-		"time enough": {stopWithin, 500 * time.Millisecond, true},
-		"time short":  {time.Second, 4 * time.Second, false},
+		"tick, time enough":         {true, stopWithin, 10 * time.Second, 500 * time.Millisecond, true},
+		"tick, own limit ends":      {true, stopWithin, time.Second, never, false},
+		"tick, shutdown time ends":  {true, time.Second, 10 * time.Second, never, false},
+		"after Serve, time enough":  {false, time.Second, 10 * time.Second, 2 * time.Second, true},
+		"after Serve, target stuck": {false, stopWithin, time.Second, never, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reached, delivered := make(chan struct{}, 1), make(chan struct{}, 1)
 			target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				// Read to its end, or the relay's hang-up is not noticed.
+				_, _ = io.Copy(io.Discard, r.Body)
 				reached <- struct{}{}
 				select {
 				case <-time.After(tt.slow):
@@ -254,6 +262,18 @@ func TestATickOfTheApplicationStopsTheRelay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stopRelay := func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, tt.limit)
+				defer cancel()
+
+				return events.Shutdown(ctx)
+			}
+			var ticks []laravel.Tick
+			if tt.tick {
+				ticks = []laravel.Tick{{
+					Name: "relay:stop", Every: math.MaxInt64, RunOnShutdown: true, Run: stopRelay,
+				}}
+			}
 			conf := laraveltest.Config()
 			conf.Server.ShutdownTimeout = tt.shutdown
 			bankServer := bank(t, monobanktest.NewAcquiringWebhookSigner(t))
@@ -267,9 +287,7 @@ func TestATickOfTheApplicationStopsTheRelay(t *testing.T) {
 					cfg.PersonalWebhook.Relay = events
 					cfg.PersonalWebhook.MaxEventAge = 100 * 365 * 24 * time.Hour // the event is a fixed vector
 				})},
-				Ticks: []laravel.Tick{{
-					Name: "relay:stop", Every: math.MaxInt64, RunOnShutdown: true, Run: events.Shutdown,
-				}},
+				Ticks: ticks,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -295,8 +313,20 @@ func TestATickOfTheApplicationStopsTheRelay(t *testing.T) {
 			if events.Stopping() {
 				t.Error("the relay stopped before the application did")
 			}
+			started := time.Now()
 			stop()
+			if !tt.tick {
+				if events.Stopping() {
+					t.Error("something else stopped the relay")
+				}
+				if err := stopRelay(context.Background()); (err == nil) != tt.want {
+					t.Errorf("Relay.Shutdown: %v, want no error: %v", err, tt.want)
+				}
+			}
 
+			if took := time.Since(started); took >= 10*time.Second {
+				t.Errorf("the stop took %v", took)
+			}
 			if !events.Stopping() {
 				t.Error("the relay was not stopped")
 			}

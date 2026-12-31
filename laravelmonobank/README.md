@@ -252,8 +252,19 @@ err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
 	app.Close()) // закриває базу, тож останнім
 ```
 
-Relay зупиняє застосунок. Під сервером Laravel гачка перед зупинкою сервера немає, тож
-викличте `Relay.Shutdown` у власному `Tick`:
+Relay зупиняє застосунок. Якщо ви самі викликаєте `App.Serve`, зупиніть relay після нього і
+перед `app.Close()`:
+
+```go
+err := app.Serve(ctx, ":8080")
+relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+```
+
+Ці 10 с додаються до `SERVER_SHUTDOWN_TIMEOUT`: врахуйте їх у часі на зупинку контейнера.
+
+`laravel.Run` закриває застосунок сам, тож під ним викличте `Relay.Shutdown` у власному `Tick`:
 
 ```go
 laravel.Options{
@@ -261,16 +272,26 @@ laravel.Options{
 		Name:          "relay:stop",
 		Every:         math.MaxInt64, // лише під час зупинки
 		RunOnShutdown: true,
-		Run:           events.Shutdown,
+		Run: func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			return events.Shutdown(ctx)
+		},
 	}},
 }
 ```
 
-Тоді першим зупиняється сервер, а relay до того приймає події й далі. Після сервера relay
-досилає чергу за час, що лишився від `SERVER_SHUTDOWN_TIMEOUT`; що не встиг, відкидає і
-повідомляє в `OnError` relay. Банк ці події вже не повторить, бо отримав 200. Запит
-`GET /relay/v1/events/next`, що чекає на подію, затримує зупинку сервера до 25 с. Без цього
-`Tick` черга relay губиться без повідомлення.
+Власна межа тут потрібна: `ctx` цього `Tick` не має дедлайну, тож із недоступною ціллю
+зупинка тривала б увесь `SERVER_SHUTDOWN_TIMEOUT`. `Tick` виконується в межах цього часу, після
+сервера. Якщо наприкінці його ще працює ваша робота з `laravel.Background`, Laravel не
+запускає `Tick` зовсім, і черга relay губиться без повідомлення. Так само вона губиться, коли
+relay ніхто не зупиняє.
+
+В обох випадках першим зупиняється сервер, а relay до того приймає події й далі. Потім relay
+досилає чергу; що не встиг, відкидає і повідомляє в `OnError` relay. Банк ці події вже не
+повторить, бо отримав 200. Запит `GET /relay/v1/events/next`, що чекає на подію, затримує
+зупинку сервера до 25 с.
 
 ## Версії
 

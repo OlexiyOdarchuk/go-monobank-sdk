@@ -243,11 +243,12 @@ func pathSecret(secret string) web.Middleware {
 // longer than EventTimeout; "Stopping" in the package documentation has the
 // numbers.
 //
-// It waits for every mounted route within the one ctx and stops nothing: an
-// event that arrives meanwhile is waited for as well. If ctx ends first, the
-// error wraps ctx.Err() and says for each receiver that is still busy, by the
-// name of its package, how many events are left. Without a route it returns
-// nil at once.
+// It waits for the mounted routes in turn within the one ctx and stops
+// nothing, so stop the server first: an event that arrives meanwhile is
+// waited for only on a route it has not finished with yet. If ctx ends first,
+// the error wraps ctx.Err() and says for each receiver that is still busy, by
+// the name of its package, how many events are left. Without a route it
+// returns nil at once.
 //
 // Under Laravel's own server ([laravel.Run], [laravel.App.Serve]) there is
 // no need for it: that server speaks HTTP/1 only, and its stop waits for the

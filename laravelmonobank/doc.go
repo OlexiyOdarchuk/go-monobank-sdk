@@ -144,10 +144,22 @@
 //	defer cancel()
 //	err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx), app.Close())
 //
-// Laravel's own server has no hook before it stops. There the application
-// calls Relay.Shutdown in a laravel.Tick with RunOnShutdown and an Every of
-// math.MaxInt64, so that it runs at no other time. It runs after the server
-// has stopped: the queue is sent in what is left of
-// SERVER_SHUTDOWN_TIMEOUT, and the rest is dropped and reported to the
-// relay's OnError.
+// Under Laravel's own server the relay is stopped after the server. An
+// application that calls [laravel.App.Serve] does it when Serve has returned,
+// before it closes the application:
+//
+//	err := app.Serve(ctx, ":8080")
+//	relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//	defer cancel()
+//	err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+//
+// [laravel.Run] closes the application itself. Under it call Relay.Shutdown
+// in a [laravel.Tick] with RunOnShutdown and an Every of math.MaxInt64, so
+// that it runs at no other time, and give it a limit of its own, such as
+// 10 s: the tick's context has no deadline, and with a target that is down
+// the stop would take the whole SERVER_SHUTDOWN_TIMEOUT. Laravel does not run
+// the tick at all when the application's own [laravel.Background] work is
+// still running at the end of that timeout; the relay's queue is then lost
+// without a report. Otherwise what the relay could not send is dropped and
+// reported to its OnError.
 package laravelmonobank
