@@ -186,10 +186,6 @@
   хост. Якщо ви показували такі значення користувачеві через `%v`, беріть потрібні поля
   напряму. JSON не змінився.
 
-- `laravelmonobank` приймає платіжні вебхуки corp-api через `Config.BusinessWebhook` (#297).
-  Шлях задає `Config.BusinessWebhookPath`, за замовчуванням `POST /webhooks/monobank/business`.
-  Додано `BusinessWebhookRoute` і `Monobank.BusinessWebhookPath()`.
-
 - **`webhook/relay`: програма може сама забирати події, `GET /relay/v1/events/next` (#461).**
   Програма, яка не приймає з'єднань, питає relay власним relay-ключем
   `?after=<курсор>&wait=<0..25>` і отримує одну подію такою, як її надіслав банк (тіло байт
@@ -504,6 +500,11 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`laravelmonobank`: маршрут `POST /webhooks/monobank/business` (#297)** (ім'я
+  `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
+  `Config.BusinessWebhook.OnEvent`. Інший шлях задає `Config.BusinessWebhookPath`, чинний
+  повертає `Monobank.BusinessWebhookPath()`. Адресу видачі токенів обслуговує застосунок,
+  приклад у README модуля.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,

@@ -56,7 +56,8 @@ var webhookSecretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 //	| PersonalWebhookPathSecret  | MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET  | /webhooks/monobank/personal/<secret>     |
 //	| AcquiringWebhookPathSecret | MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET | /webhooks/monobank/acquiring/<secret>    |
 //
-// The installment route, /webhooks/monobank/installment, has no path secret.
+// The installment route, /webhooks/monobank/installment, and the business
+// route, /webhooks/monobank/business, have no path secret.
 //
 // Laravel reads an empty variable, or one set to null or empty, as unset.
 //
@@ -117,14 +118,21 @@ type Config struct {
 	// set.
 	AcquiringWebhook acquiring.WebhookHandlerOptions
 
-	// BusinessWebhook mounts the corp-api payment receiver when non-nil.
-	// Supply SigningSecrets, Tokens, OnEvent and OnUnparsed. The application
-	// serves the token endpoint separately. BusinessToken is not needed.
-	BusinessWebhook *business.WebhookHandlerOptions
+	// BusinessWebhook configures the receiver of corp-api payment webhooks
+	// (business.NewWebhookHandler). Setting OnEvent mounts the route, which
+	// has no path secret; SigningSecrets, Tokens and OnUnparsed are then
+	// required, and any of them set without OnEvent stops the start. When
+	// no deduper is set, an in-memory one is used.
+	//
+	// The route does not need MONOBANK_BUSINESS_TOKEN. The endpoint where
+	// the bank gets its access tokens is the application's own, for example
+	// a business.TokenHandler, whose Tokens method goes here.
+	BusinessWebhook business.WebhookHandlerOptions
 
-	// BusinessWebhookPath overrides /webhooks/monobank/business. Use a
-	// public absolute path with segments of letters (ASCII), digits, -
-	// or _. Route parameters and secrets do not belong here.
+	// BusinessWebhookPath is the path of the business route; empty means
+	// /webhooks/monobank/business. It has to begin with "/" and consist of
+	// segments of ASCII letters, digits, "-" and "_". Logs and
+	// route:list show it as it is, so it is no place for a secret.
 	BusinessWebhookPath string
 
 	// InstallmentCallback configures the handler of Покупка частинами

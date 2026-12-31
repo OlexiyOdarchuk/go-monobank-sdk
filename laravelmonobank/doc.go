@@ -70,11 +70,16 @@
 // [PersonalWebhookRoute] and [AcquiringWebhookRoute] build the whole address
 // with urls.Route and the secret.
 //
-// A non-nil Config.BusinessWebhook mounts POST /webhooks/monobank/business
-// or Config.BusinessWebhookPath. Supply SigningSecrets, Tokens, OnEvent
-// and OnUnparsed. The business handler checks the Bearer token and HMAC.
-// Use urls.Route with [BusinessWebhookRoute] or [Monobank.BusinessWebhookPath]
-// for the path alone. The application serves the token endpoint separately.
+// Setting BusinessWebhook.OnEvent mounts POST /webhooks/monobank/business,
+// or Config.BusinessWebhookPath, handled by business.WebhookHandler. It has
+// no path secret: the handler checks the access token the application issued
+// and the signature. [BusinessWebhookRoute] builds the address for
+// business.Client.SaveWebhook with urls.Route, and
+// [Monobank.BusinessWebhookPath] returns the path. The application serves
+// the token endpoint itself, as a bare route, for example with
+// business.NewTokenHandler, and gives its Tokens method to
+// BusinessWebhook.Tokens; the README has the whole setup. An error of the
+// application's functions goes only to BusinessWebhook.OnError.
 //
 // Setting InstallmentCallback.OnEvent mounts POST
 // /webhooks/monobank/installment, handled by installment.CallbackHandler;
@@ -91,7 +96,7 @@
 // limit of the handler's own. The limit that ends first applies.
 //
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
-// for a missing or wrong signature, 500 when OnEvent returned an error (the
+// for a missing or wrong signature (or access token), 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
 // [From], the database or the queue. The default deduper keeps the last

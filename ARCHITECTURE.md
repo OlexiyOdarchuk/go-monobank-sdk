@@ -863,9 +863,10 @@ how long it repeats. Events are serialized by payment id, not by key, so `PENDIN
 and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
 function still finishes and is recorded.
 
-`laravelmonobank` mounts the optional corp-api payment
-receiver as a bare POST route. The business handler checks the Bearer token and HMAC.
-The application supplies the token source and serves the token endpoint separately.
+`laravelmonobank` mounts this receiver as a bare POST route when its `OnEvent` is set. The
+path is public and can be configured, as the handler checks the token and the signature
+itself. The application serves the token endpoint and supplies `Tokens`; an error of its
+functions goes only to `OnError`, never to Laravel's log.
 
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or

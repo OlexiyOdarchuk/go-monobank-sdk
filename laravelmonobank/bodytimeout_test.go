@@ -2,7 +2,6 @@ package laravelmonobank_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +37,10 @@ func (d *deadlines) SetReadDeadline(at time.Time) error {
 // application sets another or none.
 func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	businessHeader := map[string]string{}
+	for name, values := range businessDelivery(t, businessPath, businessSigningSecret, businessAccessToken).Header {
+		businessHeader[name] = values[0]
+	}
 	routes := []struct {
 		path, body string
 		header     map[string]string
@@ -45,20 +48,8 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 		{personalPath, personalBody, map[string]string{"X-Sign": personalSign, "X-Key-Id": personalKeyID}},
 		{acquiringPath, acquiringBody, map[string]string{"X-Sign": signer.Sign(t, []byte(acquiringBody))}},
 		{installmentPath, installmentBody, map[string]string{installment.HeaderSignature: installmentSignature}},
+		{businessPath, businessBody, businessHeader},
 	}
-	payment := paymentRequest(t, businessPath, "test-signing-secret", "access-token")
-	paymentBody, err := io.ReadAll(payment.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	paymentHeader := map[string]string{}
-	for name := range payment.Header {
-		paymentHeader[name] = payment.Header.Get(name)
-	}
-	routes = append(routes, struct {
-		path, body string
-		header     map[string]string
-	}{businessPath, string(paymentBody), paymentHeader})
 	for name, tt := range map[string]struct{ laravel, route time.Duration }{
 		"nothing set":                      {},
 		"Laravel's limit":                  {laravel: 30 * time.Second},
@@ -87,7 +78,7 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 					cfg.PersonalWebhook.OnEvent = func(context.Context, *webhook.Response) error { return nil }
 					cfg.AcquiringWebhook.BodyTimeout = tt.route
 					cfg.AcquiringWebhook.OnEvent = func(context.Context, *acquiring.InvoiceStatusResponse) error { return nil }
-					cfg.BusinessWebhook = businessOptions(new(runs))
+					cfg.BusinessWebhook = businessOptions(t, new(runs))
 					cfg.BusinessWebhook.BodyTimeout = tt.route
 					cfg.InstallmentCallback.BodyTimeout = tt.route
 					cfg.InstallmentCallback.OnEvent = func(context.Context, *installment.OrderStateInfo) error { return nil }

@@ -25,7 +25,7 @@ to another. A handler gets a client with `laravelmonobank.From(r).Personal()` (a
 - The app does not start when a variable is set but blank, only half of the installment
   pair is set, both acquiring variables are set, `MONOBANK_ACQUIRING_TOKEN` equals
   `MONOBANK_PERSONAL_TOKEN`, a webhook path secret is shorter than 32 characters, or a
-  webhook route is mounted without its `OnEvent`, its secret or its variables. The message names the variable, never its value. No call to the bank at
+  webhook route is mounted without its `OnEvent`, its secret, its variables or its required options. The message names the variable, never its value. No call to the bank at
   startup.
 
 ## Webhooks
@@ -81,30 +81,65 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)` builds the whole address
 with the host.
 
-Set `cfg.BusinessWebhook` for corp-api payments. The application serves the token
-endpoint separately. Here `tokenHandler` comes from `business.NewTokenHandler`
-and `signingSecret` is the same secret you supplied to `SaveWebhook`.
+The corp-api payment webhook is mounted when `cfg.BusinessWebhook.OnEvent` is set;
+`SigningSecrets`, `Tokens` and `OnUnparsed` are then required. Options without `OnEvent`
+stop the start. It has no path secret: the handler checks the Bearer token your application
+issued and the HMAC signature. The route does not need `MONOBANK_BUSINESS_TOKEN`.
+
+The package does not mount the address where the bank gets its tokens: the application
+serves it, most simply with `business.NewTokenHandler`. A Laravel package of your own can
+hold both parts, reading the secrets from `.env` and adding `laravelmonobank` itself;
+`laravel.Options.Packages` then lists only `Payments{}`:
 
 ```go
-laravelmonobank.New(func(cfg *laravelmonobank.Config) {
-    cfg.BusinessWebhook = &business.WebhookHandlerOptions{
-        SigningSecrets: []string{signingSecret},
-        Tokens:         tokenHandler.Tokens,
-        OnEvent:        savePayment,
-        OnUnparsed:     saveUnparsed,
-        OnError:        reportError,
-    }
-})
+// app/payments/package.go
+type Payments struct{}
+
+func (Payments) Register(app *laravel.Registrar) error {
+	env := app.Env()
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{
+			Login:       env.String("PAYMENTS_LOGIN"),
+			TokenSecret: env.String("PAYMENTS_TOKEN_SECRET"), // at least 32 bytes
+		}},
+		OnError: reportError,
+	})
+	if err != nil {
+		return err
+	}
+	app.Bare(func(route *routing.Router, _ *config.Config) {
+		route.Post("/webhooks/monobank/business/token", web.WrapHandler(tokens))
+	})
+	app.Packages(laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+		cfg.BusinessWebhook = business.WebhookHandlerOptions{
+			SigningSecrets: []string{env.String("PAYMENTS_SIGNING_SECRET")},
+			Tokens:         tokens.Tokens,
+			OnEvent:        savePayment,
+			OnUnparsed:     saveUnparsed,
+			OnError:        reportError,
+		}
+	}))
+
+	return nil
+}
 ```
 
-`Tokens` returns all unexpired tokens. Store the event in `OnEvent` or the unreadable
-signed body in `OnUnparsed` before returning `nil`. A token store failure returns 503
-to the bank. Only the optional `OnError` receives the cause. Mask it before logging.
-
-The handler checks the Bearer token and HMAC signature. The path carries no secret.
-Override it with `cfg.BusinessWebhookPath`, for example `/payments/incoming`.
-Use `urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)` for the full address
-or `laravelmonobank.From(ctx).BusinessWebhookPath()` for the path alone.
+- The login and both secrets are the same texts as `Login`, `TokenSecret` and
+  `SigningSecret` of `business.Client.SaveWebhook`. `urls.Route(ctx,
+  laravelmonobank.BusinessWebhookRoute)` gives `HookURL`,
+  `laravelmonobank.From(ctx).BusinessWebhookPath()` the path alone, and `TokenURL` is the
+  address of your token route. The bank asks for a token while `SaveWebhook` runs, so start
+  the application with both routes first.
+- The token route has to be bare (`app.Bare`), as in the example: in the `web` group CSRF
+  would answer the bank 403.
+- Store the event in `OnEvent`, and the signed body the SDK could not read in `OnUnparsed`,
+  and only then return `nil`: the bank does not repeat an event after a 200. The godoc of
+  `business.WebhookEvent` says which payments count as received.
+- An error of `Tokens` or of the deduper answers the bank 503, one of `OnEvent` or
+  `OnUnparsed` 500. Only `OnError` gets the cause; the package does not log it. It has the
+  text of your store's error, so check that it holds no token before you log it.
+- `cfg.BusinessWebhookPath` sets another path, for example `/payments/incoming`: segments of
+  ASCII letters, digits, `-` and `_`.
 
 The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
 give its address as an order's `result_callback`

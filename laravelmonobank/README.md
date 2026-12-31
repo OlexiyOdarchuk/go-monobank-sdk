@@ -54,7 +54,7 @@ func Balance(r *web.Request) *web.Response {
   Покупки частинами, задані обидві змінні еквайрингу, `MONOBANK_ACQUIRING_TOKEN`
   дорівнює `MONOBANK_PERSONAL_TOKEN` (тестовий токен на місці бойового: оплати не
   списують гроші), секрет шляху вебхука коротший за 32 символи, або маршрут вебхука
-  змонтовано без `OnEvent`, секрету чи його змінних.
+  змонтовано без `OnEvent`, секрету, його змінних чи обов'язкових опцій.
   Повідомлення називає змінну й ніколи її значення. На старті пакет не звертається до
   банку.
 - Будь-яке поле `Config` можна змінити в коді: `laravelmonobank.New(func(cfg
@@ -121,31 +121,65 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 Повну адресу з хостом дає й `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute,
 secret)`.
 
-Для платежів corp-api задайте `cfg.BusinessWebhook`. Застосунок окремо
-обслуговує адресу видачі токенів. У прикладі `tokenHandler` створено через
-`business.NewTokenHandler`. `signingSecret` той самий, що й у `SaveWebhook`.
+Вебхук платежів corp-api монтується, коли задано `cfg.BusinessWebhook.OnEvent`; разом із
+ним обов'язкові `SigningSecrets`, `Tokens` і `OnUnparsed`. Опції без `OnEvent` не дають
+застосунку стартувати. Секрету в адресі немає: обробник звіряє Bearer-токен, який видав
+ваш застосунок, і підпис HMAC. `MONOBANK_BUSINESS_TOKEN` маршруту не потрібен.
+
+Адресу, за якою банк отримує токени, пакет не монтує: її обслуговує застосунок, найпростіше
+через `business.NewTokenHandler`. Обидві частини зручно тримати у власному пакеті Laravel,
+який читає секрети з `.env` і сам додає `laravelmonobank`; у `laravel.Options.Packages` тоді
+стоїть лише `Payments{}`:
 
 ```go
-laravelmonobank.New(func(cfg *laravelmonobank.Config) {
-    cfg.BusinessWebhook = &business.WebhookHandlerOptions{
-        SigningSecrets: []string{signingSecret},
-        Tokens:         tokenHandler.Tokens,
-        OnEvent:        savePayment,
-        OnUnparsed:     saveUnparsed,
-        OnError:        reportError,
-    }
-})
+// app/payments/package.go
+type Payments struct{}
+
+func (Payments) Register(app *laravel.Registrar) error {
+	env := app.Env()
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{
+			Login:       env.String("PAYMENTS_LOGIN"),
+			TokenSecret: env.String("PAYMENTS_TOKEN_SECRET"), // щонайменше 32 байти
+		}},
+		OnError: reportError,
+	})
+	if err != nil {
+		return err
+	}
+	app.Bare(func(route *routing.Router, _ *config.Config) {
+		route.Post("/webhooks/monobank/business/token", web.WrapHandler(tokens))
+	})
+	app.Packages(laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+		cfg.BusinessWebhook = business.WebhookHandlerOptions{
+			SigningSecrets: []string{env.String("PAYMENTS_SIGNING_SECRET")},
+			Tokens:         tokens.Tokens,
+			OnEvent:        savePayment,
+			OnUnparsed:     saveUnparsed,
+			OnError:        reportError,
+		}
+	}))
+
+	return nil
+}
 ```
 
-`Tokens` повертає всі ще чинні токени. Збережіть подію в `OnEvent`, а підписане
-тіло, яке не вдалося розібрати, у `OnUnparsed` перед поверненням `nil`.
-За помилки сховища токенів банк отримує 503. Причину отримує лише необов’язковий
-`OnError`. Не записуйте її в лог без маскування.
-
-Обробник перевіряє Bearer-токен і підпис HMAC. Секрету в адресі немає.
-`cfg.BusinessWebhookPath` дозволяє змінити шлях, наприклад на `/payments/incoming`.
-Адресу дає `urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)`, сам шлях —
-`laravelmonobank.From(ctx).BusinessWebhookPath()`.
+- Логін і обидва секрети — ті самі тексти, що в `Login`, `TokenSecret` і `SigningSecret`
+  виклику `business.Client.SaveWebhook`. `HookURL` дає `urls.Route(ctx,
+  laravelmonobank.BusinessWebhookRoute)`, сам шлях —
+  `laravelmonobank.From(ctx).BusinessWebhookPath()`, а `TokenURL` — адреса вашого маршруту
+  токенів. Банк звертається по токен, поки триває `SaveWebhook`, тож спершу запустіть
+  застосунок з обома маршрутами.
+- Маршрут токенів має бути «голим» (`app.Bare`), як у прикладі: у групі `web` CSRF відповів би
+  банку 403.
+- Збережіть подію в `OnEvent`, а підписане тіло, яке SDK не прочитав, в `OnUnparsed` і лише
+  тоді поверніть `nil`: після 200 банк подію не повторює. Які платежі вважати отриманими,
+  описує godoc `business.WebhookEvent`.
+- Помилка `Tokens` чи дедуплікатора дає банку 503, помилка `OnEvent` чи `OnUnparsed` — 500.
+  Причину отримує лише `OnError`, пакет її в журнал не пише. Вона містить текст помилки
+  вашого сховища, тож перед записом у журнал перевірте, що в ньому немає токенів.
+- Інший шлях задає `cfg.BusinessWebhookPath`, наприклад `/payments/incoming`: сегменти з
+  латинських літер, цифр, `-` і `_`.
 
 Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
 адресу маршруту передайте в `result_callback` замовлення (її дає

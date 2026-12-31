@@ -91,11 +91,13 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //   - MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET or
 //     MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET is shorter than 32 characters
 //     or has characters other than letters, digits, "-" and "_";
-//   - the business receiver options or path are invalid, or its path is
-//     set without Config.BusinessWebhook;
-//   - a personal or acquiring webhook's OnEvent is set without its path secret, or the path
-//     secret without OnEvent, or the acquiring route without an acquiring
-//     token, or the installment route without the installment client.
+//   - the personal or acquiring webhook's OnEvent is set without its path
+//     secret, or the path secret without OnEvent, or the acquiring route
+//     without an acquiring token, or the installment route without the
+//     installment client;
+//   - Config.BusinessWebhook is set in part, or Config.BusinessWebhookPath
+//     is not a plain path, is that of another route of the package, or is
+//     set without Config.BusinessWebhook.OnEvent.
 //
 // With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
 // application starts and logs a warning. So it does with

@@ -60,3 +60,18 @@ func TestPrintsZeroAndNilMonobank(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintsNoSecretOfTheBusinessRoute(t *testing.T) {
+	var cfg laravelmonobank.Config
+	m := laravelmonobank.From(businessApp(t, &runs{}, func(c *laravelmonobank.Config) { cfg = *c }).Context())
+	for _, v := range []any{m, *m, holder{value: *m}, holder{ptr: m}} {
+		for _, shown := range printed(t, v) {
+			assertNotContains(t, shown, businessSigningSecret)
+			assertNotContains(t, shown, hex.EncodeToString([]byte(businessSigningSecret)))
+		}
+	}
+	assertContains(t, m.LogValue().String(), "business_webhook=true")
+	for _, shown := range []string{fmt.Sprintf("%v %+v %#v", cfg, &cfg, cfg), cfg.LogValue().String()} {
+		assertNotContains(t, shown, businessSigningSecret)
+	}
+}

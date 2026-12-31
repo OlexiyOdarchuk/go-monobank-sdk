@@ -35,8 +35,13 @@ const (
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"
 )
 
-// BusinessWebhookRoute names the corp-api payment receiver for urls.Route.
-// The Bearer token and signature authenticate deliveries without a path secret.
+// BusinessWebhookRoute is the name of the route of corp-api payment
+// webhooks, for urls.Route without parameters, to build the HookURL of
+// business.Client.SaveWebhook:
+//
+//	url, err := urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)
+//
+// [Monobank.BusinessWebhookPath] returns the path alone.
 const BusinessWebhookRoute = "monobank.webhooks.business"
 
 // InstallmentCallbackRoute is the name of the route of Покупка частинами
@@ -52,13 +57,22 @@ const (
 	// installmentCallbackPath has no secret segment: a callback is signed
 	// with the store's own secret, so one that verifies is this store's.
 	installmentCallbackPath = "/webhooks/monobank/installment"
+	// defaultBusinessWebhookPath has no secret segment: the handler checks
+	// the access token the application issued and the signature with the
+	// secret the application gave to the bank.
+	defaultBusinessWebhookPath = "/webhooks/monobank/business"
 )
+
+// businessPathFormat keeps route parameters, wildcards and what a URL would
+// escape or clean out of the route's pattern.
+var businessPathFormat = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)+$`)
 
 // buildWebhooks builds the handler of each webhook route that cfg mounts,
 // and refuses a route that would answer the bank 200 and lose its events,
 // has no secret path, or could not fetch the key or check the signature.
 func (m *Monobank) buildWebhooks(cfg *Config) error {
-	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg), m.buildInstallmentCallback(cfg), m.buildBusinessWebhook(cfg))
+	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg), m.buildInstallmentCallback(cfg),
+		m.buildBusinessWebhook(cfg))
 }
 
 // webhookSecret returns the route's path secret, or why the route cannot be
@@ -147,39 +161,41 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 	return nil
 }
 
-var businessPathPattern = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)+$`)
-
+// buildBusinessWebhook builds the handler of the business route when
+// cfg.BusinessWebhook.OnEvent is set. Options set without it are refused:
+// the bank does not repeat an event that got a 404.
 func (m *Monobank) buildBusinessWebhook(cfg *Config) error {
-	path := cfg.BusinessWebhookPath
-	if cfg.BusinessWebhook == nil {
+	opts, path := cfg.BusinessWebhook, cfg.BusinessWebhookPath
+	if opts.OnEvent == nil && len(opts.SigningSecrets) == 0 && opts.Tokens == nil && opts.OnUnparsed == nil {
 		if path != "" {
-			return errors.New("laravelmonobank: BusinessWebhookPath requires BusinessWebhook")
+			return errors.New("laravelmonobank.Config.BusinessWebhookPath is set, but Config.BusinessWebhook.OnEvent is nil, " +
+				"so the route is not mounted: set OnEvent, or leave the path empty")
 		}
+
 		return nil
 	}
 	if path == "" {
-		path = "/webhooks/monobank/business"
+		path = defaultBusinessWebhookPath
 	}
-	// A literal route must not shadow either {secret} route.
-	if !businessPathPattern.MatchString(path) || path == installmentCallbackPath ||
+	// The errors do not quote the path: it could hold a secret put here by
+	// mistake.
+	if !businessPathFormat.MatchString(path) {
+		return errors.New("laravelmonobank.Config.BusinessWebhookPath must begin with / and consist of segments of " +
+			"letters (ASCII), digits, - or _, for example " + defaultBusinessWebhookPath)
+	}
+	// Laravel would start with a path below a {secret} route's prefix, as
+	// it is the more specific pattern.
+	if path == installmentCallbackPath ||
 		strings.HasPrefix(path, personalWebhookPrefix) || strings.HasPrefix(path, acquiringWebhookPrefix) {
-		return errors.New("laravelmonobank: invalid or reserved BusinessWebhookPath")
+		return errors.New("laravelmonobank.Config.BusinessWebhookPath is the address of another webhook route of the package")
 	}
-	handler, err := business.NewWebhookHandler(*cfg.BusinessWebhook)
+	handler, err := business.NewWebhookHandler(opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: business webhook: %w", err)
 	}
 	m.businessWebhook, m.businessWebhookPath = handler, path
-	return nil
-}
 
-// BusinessWebhookPath returns the public payment receiver path or an
-// error wrapping [ErrNotConfigured] when the route is disabled.
-func (m *Monobank) BusinessWebhookPath() (string, error) {
-	if m.businessWebhook == nil {
-		return "", fmt.Errorf("%w: set Config.BusinessWebhook to mount the payment receiver", ErrNotConfigured)
-	}
-	return m.businessWebhookPath, nil
+	return nil
 }
 
 // mountWebhooks adds the webhook routes as bare routes: without the web
@@ -195,7 +211,7 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 	acquiringHandler, acquiringSecret := m.acquiringWebhook, heldSecret(m.acquiringWebhookSecret)
 	installmentHandler := m.installmentCallback
 	businessHandler, businessPath := m.businessWebhook, m.businessWebhookPath
-	if businessHandler == nil && personalHandler == nil && acquiringHandler == nil && installmentHandler == nil {
+	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil && businessHandler == nil {
 		return
 	}
 	app.Bare(func(route *routing.Router, _ *config.Config) {
