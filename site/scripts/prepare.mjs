@@ -19,8 +19,7 @@ import { checkCounterparts } from './rust-pages.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const brand = join(site, '..', 'assets', 'brand');
-// Pictures the site uses, with no plate behind them: this SDK's courier (the header logo
-// and the home page) and the shared passing picture, each with a black card for the
+// Pictures the site uses, with no plate behind them: this SDK's courier (the header logo) and the shared passing picture, each with a black card for the
 // light theme and a white card for the dark one. The other site's are not copied.
 const used = [
   `${sites.current}-courier-bare-light.svg`,

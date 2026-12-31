@@ -18,7 +18,8 @@ The `*-bare` files (`rust-courier`, `go-courier`, `passing-air`) are the same dr
 ## Animations
 
 `../animations/hero-*.svg` moves these same drawings: Ferris and the gopher of
-`passing-air-bare.svg`, with the same credits as above. The gopher's legs and feet, the
+`passing-air-bare.svg`, with the same credits as above. Ferris's claws and eyes and the
+gopher's arms and pupils turn around their joints and are not redrawn. The gopher's legs and feet, the
 card and the motion lines are made for this project. The word "mono" on the card is a path
 of Geologica 600, not text. Each SVG names the authors in a comment. The files are copied
 unchanged from monobank-rs, where `site/animations/build.mjs` writes them.

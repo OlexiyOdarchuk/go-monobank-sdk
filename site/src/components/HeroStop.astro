@@ -4,7 +4,8 @@
 // are in the page's frontmatter, from which Starlight builds the hero: the page has the
 // still and a hidden button, so without scripts nothing moves that cannot be stopped.
 // Under `prefers-reduced-motion` it stays that way.
-// `#still` and a new `#play-N` work as in Animation.astro. The loop starts on the still, and
+// `#still` is the id of the root of the SVG: while it is the target, nothing in it moves. Any
+// other fragment plays it, and a new `#play-N` starts it again. The loop starts on the still, and
 // the browser keeps the old picture until the new one is there, so nothing jumps.
 ---
 
