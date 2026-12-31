@@ -138,9 +138,14 @@ type APIOptions struct {
 	MaxTargets int
 
 	// FailureTTL is how long a target registered over HTTP, or adopted,
-	// may go without a success: the first failed delivery after that
-	// removes it. 0 means 24 hours. Targets from Options.Targets are never
-	// removed.
+	// may fail: the time counts from its first failed attempt after a
+	// success, so one that gets no events is not failing. The first failed
+	// attempt after that time removes the target, once at least three events
+	// have been given up for it since it began to fail: the third attempt
+	// failed, or the answer was not one to retry. The attempts of one event
+	// count once. The events are counted in memory, so after a restart from
+	// zero; the time is in the state file. 0 means 24 hours. Targets from
+	// Options.Targets are never removed.
 	FailureTTL time.Duration
 
 	// MaxPullBytes bounds the bodies of the events that wait to be pulled
