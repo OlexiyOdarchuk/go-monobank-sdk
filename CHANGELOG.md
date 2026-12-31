@@ -755,6 +755,11 @@
     `jar.Client.ByShortID`, `Amount` рядка виписки `business`, `T2PPaymentStatus`, відповіді
     `acquiring` на оплату, `QRDetails` і повернення в `CancelList` стану інвойсу. Поле (назва й тип,
     без значення) потрапляє у звіт про недокументовану поведінку, крім виписки `business` (#707);
+  - **увага:** запис `CancelList` у відповіді `acquiring.SyncPayment`, який не вдалося прочитати (наприклад,
+    `"amount":"x"` або `ccy` текстом поза 1–999), тепер дає помилку поруч із результатом, як в `InvoiceStatus`:
+    вона називає номер запису й поле, а решта повернень на місці. Раніше весь `CancelList` зникав без помилки.
+    `monobank.MayHaveBeenDone` для неї `true`: перш ніж платити чи повертати кошти ще раз, прочитайте
+    `InvoiceID`, `Status` і `CancelList` результату (#707);
   - вебхуки (`webhook`, `acquiring`, `business`): подія йде в `OnUnparsed`, а не в `OnEvent` чи
     `OnPayment`; `webhook.Parse` і `acquiring.ParseWebhook` повертають помилку. Подія `webhook` з кодом 0 —
     теж `OnUnparsed`, як і без коду.

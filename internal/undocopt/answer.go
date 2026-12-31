@@ -205,17 +205,20 @@ func (e unreadable) FieldAt() (path string, missing bool) { return string(e), fa
 
 // Currencies adds the currency codes at paths, spelled as "cancelList[].ccy",
 // that the call read as no currency to the fields that were left out. outside
-// says which values are such, see package ccy. Call it after [Answer.Decoded].
+// says which values are such, see package ccy. A path that the type of the answer
+// does not have is passed over. Call it after [Answer.Decoded].
 func (a *Answer) Currencies(outside func(json.RawMessage) bool, paths ...string) {
 	if !a.good {
 		return
 	}
-	for _, path := range paths {
-		segs := strings.Split(strings.ReplaceAll(path, "[]", ".[]"), ".")
-		if raw := firstAt(a.body, segs, outside); raw != nil {
-			a.dropped = append(a.dropped, lenient.Left{Path: segs, Raw: raw})
+	a.look(func(pkg *Package) {
+		for _, path := range paths {
+			segs := strings.Split(strings.ReplaceAll(path, "[]", ".[]"), ".")
+			if raw := firstAt(a.body, segs, outside); raw != nil && pkg.Models.Has(a.model, segs) {
+				a.dropped = append(a.dropped, lenient.Left{Path: segs, Raw: raw})
+			}
 		}
-	}
+	})
 }
 
 // firstAt returns the first value at path in body for which match is true, nil

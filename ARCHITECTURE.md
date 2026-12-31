@@ -554,6 +554,10 @@ one.
   | `InvoiceStatus`, `SubscriptionStatus`, `jar.ByLongID`, `business.Account` | an error | an error, reported |
   | a webhook event | `OnUnparsed`, but 0 in `CancelList` | `OnUnparsed` |
 
+  `SyncPayment` reads the refunds one by one, as `InvoiceStatus` does: one that cannot be used is an error
+  beside the result, which has the others, because a merchant counts them before the next refund
+  (decision of 2026-12-31, as in monobank-rs).
+
   The calls read the optional ones so (`lenient.Into`, `withoutOddCurrency` in `acquiring`); the
   `UnmarshalJSON` of the models refuses them, because webhooks decode with it. `undocopt.Answer.Currencies`
   puts into the report what a call read as 0 without `lenient.Into`. The filter of the relay follows its

@@ -453,14 +453,13 @@ func spoilIn(v reflect.Value, n *int) string {
 // marshalsNoRequest are the functions of the clients that encode something
 // else than a request.
 var marshalsNoRequest = map[string]string{
-	"acquiring.object.asText":                   "a field of an answer",
-	"acquiring.object.currencyAsNumber":         "a field of an answer",
-	"acquiring.object.withoutOddRefundCurrency": "a list of an answer",
-	"acquiring.unmarshalObject":                 "an answer",
-	"acquiring.fieldsUpTo":                      "a part of an answer",
-	"acquiring.decodePaymentInfo":               "an answer",
-	"business.tokenIssuer.serve":                "the answer to the bank's token request",
-	"business.writeWebhookProblem":              "the answer to a webhook",
+	"acquiring.object.asText":           "a field of an answer",
+	"acquiring.object.currencyAsNumber": "a field of an answer",
+	"acquiring.unmarshalObject":         "an answer",
+	"acquiring.fieldsUpTo":              "a part of an answer",
+	"acquiring.decodePaymentInfo":       "an answer",
+	"business.tokenIssuer.serve":        "the answer to the bank's token request",
+	"business.writeWebhookProblem":      "the answer to a webhook",
 }
 
 // TestEveryRequestIsEncodedByReqtext looks for an encoding/json encoder in the

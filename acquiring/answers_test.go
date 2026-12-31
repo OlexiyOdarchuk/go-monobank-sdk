@@ -401,7 +401,7 @@ func TestWriteAnswers_errorEscapesTheID(t *testing.T) {
 func TestWriteAnswers_otherFieldsMayBeUnreadable(t *testing.T) {
 	for _, extra := range []string{
 		`"createdDate":""`, `"createdDate":17`, `"modifiedDate":null`, `"modifiedDate":{}`,
-		`"amount":"x"`, `"ccy":"x"`, `"failureReason":7`, `"tdsUrl":[]`, `"cancelList":7`, `"paymentInfo":[]`,
+		`"amount":"x"`, `"ccy":"x"`, `"failureReason":7`, `"tdsUrl":[]`, `"cancelList":null`, `"paymentInfo":[]`,
 	} {
 		c := answering(`{"invoiceId":"p2_x","status":"success",` + extra + `}`)
 		pay, err := c.WalletPayment(t.Context(), &acquiring.WalletPaymentRequest{

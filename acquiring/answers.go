@@ -631,28 +631,6 @@ func (o object) withoutOddCurrency() {
 	}
 }
 
-// withoutOddRefundCurrency is [object.withoutOddCurrency] for the entries of
-// cancelList.
-func (o object) withoutOddRefundCurrency() {
-	var entries []json.RawMessage
-	if json.Unmarshal(o.field(fieldCancelList), &entries) != nil {
-		return
-	}
-	odd := false
-	for i, raw := range entries {
-		var entry object
-		if json.Unmarshal(raw, &entry) == nil && ccy.Outside(entry.field(fieldCurrency)) {
-			entry.withoutOddCurrency()
-			entries[i], _ = json.Marshal(entry)
-			odd = true
-		}
-	}
-	if odd {
-		o.drop(fieldCancelList)
-		o[fieldCancelList], _ = json.Marshal(entries)
-	}
-}
-
 // optionalCurrency returns an error for a ccy that is there and is no
 // currency code. One that is null, blank or 0 is no currency, as if none had
 // come; see [object.withoutOddCurrency] for a number out of the range.
@@ -717,24 +695,25 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
-		*out, _ = decode[T](o)
+		_, lost := decodeWrite(o, out)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
 		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) {
 			return nil, err
 		}
+		if lost != nil {
+			err = notsent.OpenError(both(err, lost))
+		}
 
 		return out, err
 	}
-	o, err := parseAnswer[T](a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut, fieldCancelList)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
 		report(a, out, err)
 
 		return nil, mayBeDone(id, err)
 	}
-	o.withoutOddRefundCurrency()
-	got, bad := decode[T](o)
-	*out = got
+	bad, lost := decodeWrite(o, out)
 	if err == nil {
 		err = asked.check(a.body, o)
 	}
@@ -744,9 +723,30 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
 		err = more.check()
 	}
+	if err == nil {
+		err = lost
+	}
 	report(a, out, err)
 
 	return out, mayBeDone(id, err)
+}
+
+// decodeWrite is [decode] into out, the answer to a write. The refunds of an
+// invoice are read one by one, as [readInvoice] does: by them a merchant decides
+// whether to refund again, so lost is the error of those that cannot be used.
+func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
+	inv, ok := any(out).(*InvoiceStatusResponse)
+	if !ok {
+		*out, bad = decode[T](o)
+
+		return bad, nil
+	}
+	refunds, lost := readRefunds(o, "extRef", readCancelOp)
+	o.drop(fieldCancelList)
+	*inv, bad = decode[InvoiceStatusResponse](o)
+	inv.CancelList = refunds
+
+	return bad, lost
 }
 
 // readObject sends a read about asked and reads its answer into out, of which it needs
