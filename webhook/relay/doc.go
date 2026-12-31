@@ -22,21 +22,14 @@
 //	    return err
 //	}
 //	mux.Handle("/mono/<secret>", h)
-//	// When the program stops:
-//	if err := srv.Shutdown(ctx); err != nil {
-//	    log.Print(err)
-//	}
-//	if err := h.WaitForHandlers(ctx); err != nil {
-//	    log.Print(err)
-//	}
-//	if err := r.Shutdown(relayCtx); err != nil {
+//	// When the program stops, before http.Server.Shutdown:
+//	if err := r.Shutdown(ctxWithDeadline); err != nil {
 //	    log.Print(err)
 //	}
 //
-// In this order the events in progress still reach the relay. Give the
-// first two one context and Relay.Shutdown another, made after them, each with
-// a timeout. The
-// grace period of a container has to be longer than the sum of the two. The defaults are too short: Docker gives 10 s (docker stop
+// Give Relay.Shutdown and http.Server.Shutdown a context with a timeout
+// each. The grace period of a container has to be longer than the sum of
+// the two. The defaults are too short: Docker gives 10 s (docker stop
 // --timeout, stop_grace_period), Kubernetes 30 s
 // (terminationGracePeriodSeconds). The example of [New] stops on SIGTERM
 // this way.
@@ -129,9 +122,8 @@
 // goroutines until Shutdown closes them). [Relay.Shutdown] stops them:
 // from then on the handler answers every POST 503, so the bank delivers
 // it again later, and the queued deliveries get until the context's
-// deadline. When it returns, none is left. Neither
-// http.Server.Shutdown nor [webhook.Handler.WaitForHandlers] waits for
-// them; call Relay.Shutdown after both. OnError runs on the goroutine
+// deadline. When it returns, none is left. http.Server.Shutdown does not
+// wait for them; call Relay.Shutdown first. OnError runs on the goroutine
 // that met the problem, so one that blocks in a delivery keeps Shutdown
 // waiting past its context, and one that waits for Shutdown there may
 // never return. Shutdown calls OnError itself for what it dropped: one

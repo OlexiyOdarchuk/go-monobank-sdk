@@ -115,23 +115,24 @@ func ExampleNew() {
 	<-stopping.Done()
 	stop() // a second signal ends the process at once
 
-	// The server first, then the events in progress, which still reach the
-	// relay, and the relay last. Give the first two more than the default
+	// The relay first (the bank gets 503 and delivers again later), then the
+	// server, which waits for OnEvent: give it more than the default
 	// EventTimeout of 30 s. The grace period of a container has to be longer
 	// than the sum, 50 s here. The defaults are too short: Docker gives 10 s
 	// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
 	// (terminationGracePeriodSeconds).
+	relayCtx, cancelRelay := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelRelay()
+	if err := r.Shutdown(relayCtx); err != nil {
+		log.Print(err)
+	}
 	srvCtx, cancelSrv := context.WithTimeout(ctx, 40*time.Second)
 	defer cancelSrv()
 	if err := srv.Shutdown(srvCtx); err != nil {
 		log.Print(err)
 	}
+	// Over HTTP/2 Shutdown does not wait for all of them.
 	if err := h.WaitForHandlers(srvCtx); err != nil {
-		log.Print(err)
-	}
-	relayCtx, cancelRelay := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelRelay()
-	if err := r.Shutdown(relayCtx); err != nil {
 		log.Print(err)
 	}
 }

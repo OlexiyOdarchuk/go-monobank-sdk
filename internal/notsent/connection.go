@@ -7,15 +7,16 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
 // Connection watches whether one attempt got a connection. Without one
 // nothing of the request can have been sent, whatever the method, so the
 // attempt may be repeated.
 //
-// The error alone does not say so. A failure to dial looks the same when a
-// RoundTripper of the caller's has sent the request already and connects
-// again, to refresh a token for example. [http.Transport] reports to
+// The error alone does not say so: another transport may not report its
+// connections. [http.Transport] reports to
 // net/http/httptrace when it begins to look for a connection and when it has
 // one, on HTTP/1.1 and on HTTP/2, so both are watched.
 //
@@ -55,15 +56,18 @@ func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
 // one.
 //
 // The transport is looked at on each call: a program may fill TLSNextProto or
-// replace [http.DefaultTransport], which a client without a transport uses, at
-// any time.
+// replace [http.DefaultTransport], which a client without a transport and
+// the SDK's own one use, at any time.
 func Reports(doer any) func() bool {
 	c, ok := doer.(*http.Client)
 	if !ok || c == nil {
 		return func() bool { return false }
 	}
-	if c.Transport == nil {
+	switch c.Transport {
+	case nil:
 		return func() bool { return plain(http.DefaultTransport) }
+	case transport.Default:
+		return func() bool { return plain(transport.Current(c.Transport)) }
 	}
 
 	return func() bool { return plain(c.Transport) }

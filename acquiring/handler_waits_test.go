@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -40,6 +41,27 @@ func TestWebhookHandler_Waits(t *testing.T) {
 			"missing": request(""),
 			"wrong":   request(signer.Sign(t, []byte("another body"))),
 			"foreign": request(stranger.Sign(t, body)),
+		},
+		// The bank changes its key: the new one is asked for when the old one
+		// does not fit.
+		SlowKey: func(t *testing.T, hooks inprogresstest.Hooks) (inprogresstest.Handler, *http.Request) {
+			calls := 0
+			h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{
+				Keys: funcPubKeyProvider(func(context.Context) (*ServerKey, error) {
+					calls++
+					if calls == 1 {
+						return keyOf(signer), nil
+					}
+					time.Sleep(2 * time.Second)
+
+					return keyOf(stranger), nil
+				}),
+				OnEvent: func(ctx context.Context, _ *InvoiceStatusResponse) error { return hooks.OnEvent(ctx) },
+				OnError: hooks.OnError,
+			})
+			require.NoError(t, err)
+
+			return h, request(stranger.Sign(t, body))(t)
 		},
 	}.Check(t)
 }

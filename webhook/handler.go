@@ -166,8 +166,8 @@ type Options struct {
 	// --timeout, stop_grace_period), Kubernetes 30 s
 	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
 	// hanging up only means the answer does not arrive. A delivery
-	// waits for a concurrent duplicate (see Dedup) at most 3 s and then
-	// gets 503.
+	// waits for a concurrent duplicate (see Dedup) until 3 s after it arrived,
+	// the wait for the bank's key included, and then gets 503.
 	EventTimeout time.Duration
 
 	// OnUnknownEvent is optional. It receives the raw body of a signed
@@ -306,8 +306,8 @@ type Options struct {
 	//
 	// Concurrent deliveries of the same transaction id are serialized
 	// within this Handler: the second waits for the first to finish,
-	// then checks Has again, so OnEvent runs once. After 3 s of waiting,
-	// or when its request's context ends, the second is answered 503 (and
+	// then checks Has again, so OnEvent runs once. 3 s after the second
+	// arrived, or when its request's context ends, it is answered 503 (and
 	// OnError is called), so Mono delivers it again later. This does
 	// not extend across processes: with several
 	// replicas behind a load balancer, two of them can still receive
@@ -666,7 +666,7 @@ func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
 // OnEvent runs. With a relay, call its
-// Shutdown last. Give both a context that lasts longer than EventTimeout.
+// Shutdown before both. Give both a context that lasts longer than EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until
 // OnEvent has returned, or panicked, and the result is recorded; one that
@@ -772,7 +772,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 		return
 	}
 
-	key, err := h.keys.Load(r.Context(), h.fetchKey)
+	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		h.reportError(fmt.Errorf("load ServerKey: %w", err))
 		http.Error(w, "key not ready", http.StatusServiceUnavailable)
@@ -784,7 +784,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 	if incomingKeyID != "" && incomingKeyID != key.ID {
 		// A key fetched after mark, including one loaded just above,
 		// is not fetched again.
-		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
+		rerr = h.keys.Refresh(r.Context(), mark, arrived, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		}
@@ -989,7 +989,7 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 // duplicate runs it; if only recording the id failed, the duplicate
 // still acks without running it (see unrecorded).
 //
-// Waiting for the id ends after 3 s, or with the request's context, so a
+// Waiting for the id ends 3 s after the delivery arrived, or with the request's context, so a
 // delivery the bank gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the id, the bank hanging up
 // cannot leave it claimed but neither completed nor released.
@@ -1034,7 +1034,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 		return
 	}
 
-	unlock, err := h.inflight.LockWithin(r.Context(), id, keylock.Limit)
+	unlock, err := h.inflight.LockWithin(r.Context(), id, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("wait for a concurrent delivery of the same event: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)

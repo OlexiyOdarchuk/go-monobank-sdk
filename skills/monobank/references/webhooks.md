@@ -24,7 +24,9 @@ attempt: go to rule 4.
    `created` can still be paid. The docs do not say this about `failure`, so call
    `acquiring.Client.RemoveInvoice` for it too if the buyer has its page, then check the
    status again.
-2. A lost response (no answer, 408, 429, 5xx) means unknown, not failed. Give every attempt
+2. A lost response (no answer, 408, 429, 5xx) means unknown, not failed. The exception is
+   an error for which `monobank.NotSent` is true: the request certainly did not reach the
+   bank, and the attempt is closed. Give every attempt
    a new `Reference`, stored with the order before sending. Look at all rows with that
    `Reference` in `acquiring.Client.Statement`, from before the first attempt until now,
    with the `code` the invoice was created with; for a QR cash desk read
@@ -207,8 +209,8 @@ issued that has not expired.
 Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and
 then the handler's `WaitForHandlers`, with one context for both that lasts longer than
 `EventTimeout` (30 s by default): over HTTP/2 `Shutdown` does not wait for an event whose
-connection the bank has closed. With a relay call its `Shutdown` last, with a timeout of its
-own. After the first signal call the `stop` function that
+connection the bank has closed. With a relay call its `Shutdown` before both, with a timeout
+of its own. After the first signal call the `stop` function that
 signal.NotifyContext returned, so that a second one ends the process at once. The
 container's grace period has to be longer than the sum of the timeouts. The defaults are
 too short: Docker gives 10 s (`docker stop --timeout`, `stop_grace_period`), Kubernetes 30 s

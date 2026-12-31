@@ -162,7 +162,7 @@ type WebhookHandlerOptions struct {
 	//
 	// Deliveries of one payment are serialized within this handler: a repeat
 	// waits for the first to finish and then finds it recorded. One that
-	// has waited 3 s, or whose request ends meanwhile, is answered 503. With several instances,
+	// still waits 3 s after it arrived, or whose request ends meanwhile, is answered 503. With several instances,
 	// two of them can still process the same event at once; DedupClaim
 	// prevents that.
 	Dedup Deduper
@@ -531,6 +531,9 @@ func writeWebhookProblem(w http.ResponseWriter, problem *webhookProblem) {
 
 // receive answers a POST; nil means 200.
 func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webhookProblem {
+	// The wait for Tokens starts here, and the one for another delivery of
+	// the payment ends 3 s after this.
+	arrived := time.Now()
 	event, unparsed, body, problem := rc.accept(r, reader)
 	if problem != nil {
 		rc.report(problem.err)
@@ -542,11 +545,11 @@ func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webh
 	switch {
 	case unparsed != nil:
 		key := unparsed.DedupKey()
-		problem = rc.deliver(r, key, key, "OnUnparsed", func(ctx context.Context) error {
+		problem = rc.deliver(r, arrived, key, key, "OnUnparsed", func(ctx context.Context) error {
 			return rc.onUnparsed(ctx, unparsed)
 		})
 	default:
-		problem = rc.deliver(r, event.Payment.ID, event.DedupKey(), "OnEvent", func(ctx context.Context) error {
+		problem = rc.deliver(r, arrived, event.Payment.ID, event.DedupKey(), "OnEvent", func(ctx context.Context) error {
 			return rc.onEvent(ctx, event)
 		})
 	}
@@ -641,15 +644,15 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 // verified event, with the deduper around it. Events that share lockKey run
 // one at a time; key is the event's own.
 //
-// Waiting for the lock ends after 3 s, or with the request's context, so a
+// Waiting for the lock ends 3 s after the delivery arrived, or with the request's context, so a
 // delivery the bank gave up on stops waiting. From the deduper's check on it runs on a context
 // the request ending does not cancel: once a delivery holds the key, the
 // bank hanging up cannot leave it claimed but neither completed nor
 // released.
 func (rc *webhookReceiver) deliver(
-	r *http.Request, lockKey, key, name string, run func(ctx context.Context) error,
+	r *http.Request, arrived time.Time, lockKey, key, name string, run func(ctx context.Context) error,
 ) *webhookProblem {
-	unlock, err := rc.inflight.LockWithin(r.Context(), lockKey, keylock.Limit)
+	unlock, err := rc.inflight.LockWithin(r.Context(), lockKey, keylock.Left(arrived))
 	if err != nil {
 		return &webhookProblem{
 			http.StatusServiceUnavailable, "another delivery of the payment is in progress",

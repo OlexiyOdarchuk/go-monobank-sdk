@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -44,5 +45,30 @@ func TestBankRequestHandler_Waits(t *testing.T) {
 			"wrong":   request(signer.sign([]byte("another body"))),
 			"foreign": request(stranger.sign([]byte(body))),
 		},
+		SlowKey: func(t *testing.T, hooks inprogresstest.Hooks) (inprogresstest.Handler, *http.Request) {
+			next := newBankSigner(t, "2")
+			h, err := NewBankRequestHandler(BankRequestOptions{
+				Keys:      &slowKeys{fakeKeys{keys: []*bank.ServerKey{signer.key, next.key}}},
+				OnRequest: func(ctx context.Context, _ []byte) error { return hooks.OnEvent(ctx) },
+				OnError:   hooks.OnError,
+			})
+			require.NoError(t, err)
+			r := request(next.sign([]byte(body)))(t)
+			r.Header.Set("X-Key-Id", "2")
+
+			return h, r
+		},
 	}.Check(t)
+}
+
+// slowKeys gives every key but the first after 2 s.
+type slowKeys struct{ fakeKeys }
+
+func (k *slowKeys) ServerKey(ctx context.Context) (*bank.ServerKey, error) {
+	key, err := k.fakeKeys.ServerKey(ctx)
+	if k.count() > 1 {
+		time.Sleep(2 * time.Second)
+	}
+
+	return key, err
 }

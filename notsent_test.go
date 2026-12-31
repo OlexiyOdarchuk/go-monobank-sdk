@@ -60,14 +60,13 @@ func TestDo_reportsWhatWasNotSent(t *testing.T) {
 		opts []Option
 		edit func(c *Client, req *http.Request) *http.Request
 		want error
-		same bool // Do returns want itself
 		why  string
 	}{
 		"insecure base URL": {opts: []Option{WithBaseURL("http://bank.example")}, want: ErrInsecureBaseURL, why: refused},
 		"base URL that cannot be parsed": {
 			opts: []Option{WithBaseURL("https://bank.example/%zz")}, want: ErrInvalidURL, why: refused,
 		},
-		"no base URL": {want: ErrInvalidURL, same: true, why: refused, edit: func(c *Client, req *http.Request) *http.Request {
+		"no base URL": {want: ErrInvalidURL, why: refused, edit: func(c *Client, req *http.Request) *http.Request {
 			c.baseURL = nil
 
 			return req
@@ -98,9 +97,9 @@ func TestDo_reportsWhatWasNotSent(t *testing.T) {
 
 			return boom
 		}))}, want: boom, why: refused},
-		"limiter": {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, same: true, why: limiter},
+		"limiter": {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, why: limiter},
 		"context that ended in the limiter": {
-			opts: []Option{WithRateLimiter(NewLimiter(time.Hour, 1))}, want: context.Canceled, same: true, why: limiter,
+			opts: []Option{WithRateLimiter(NewLimiter(time.Hour, 1))}, want: context.Canceled, why: limiter,
 			edit: func(_ *Client, req *http.Request) *http.Request { return req.WithContext(ended) },
 		},
 	} {
@@ -128,9 +127,7 @@ func TestDo_reportsWhatWasNotSent(t *testing.T) {
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 			}
-			if tc.same {
-				assert.True(t, err == tc.want, "the error itself, not one around it") //nolint:errorlint // identity is the point
-			}
+			assert.True(t, NotSent(err))
 			assert.Equal(t, plain, err, "a tracker does not change the error")
 			why, ok := tracker.NotSent(err)
 			assert.True(t, ok)
@@ -194,9 +191,10 @@ func TestDo_reportsNothingOnceTheTransportWasCalled(t *testing.T) {
 // Without a request there is no context to report to; the error is as ever.
 func TestDo_noRequest(t *testing.T) {
 	c := New()
-	assert.True(t, c.Do(nil, nil) == ErrEmptyRequest) //nolint:errorlint // identity is the point
+	require.ErrorIs(t, c.Do(nil, nil), ErrEmptyRequest)
+	assert.True(t, NotSent(c.Do(nil, nil)))
 	c = New(WithBaseURL("http://bank.example"))
-	assert.True(t, c.Do(nil, nil) == c.optErr) //nolint:errorlint // identity is the point
+	require.ErrorIs(t, c.Do(nil, nil), c.optErr)
 }
 
 func TestDo_successReportsNothing(t *testing.T) {

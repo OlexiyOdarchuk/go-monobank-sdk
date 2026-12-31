@@ -81,8 +81,8 @@ type WebhookHandlerOptions struct {
 	// cannot mix two of them. That orders nothing (the later state can still
 	// run first), and other processes do not see it, so the comparison is
 	// still yours, in the database if there are several processes. An event
-	// waits for another of its invoice at most 3 s, or until its request
-	// ends, and is then answered 503; other invoices do not wait.
+	// waits for another of its invoice until 3 s after it arrived, or until its
+	// request ends, and is then answered 503; other invoices do not wait.
 	//
 	// It gets only an event with an invoiceId, a status, an amount and a
 	// ccy; see OnUnparsed.
@@ -145,8 +145,8 @@ type WebhookHandlerOptions struct {
 	// with a context that lasts longer than EventTimeout, to let deliveries
 	// finish; a server WriteTimeout or Mono hanging up
 	// only means the answer does not arrive. A delivery waits
-	// for another one of its invoice (see OnEvent) at most 3 s and then gets
-	// 503.
+	// for another one of its invoice (see OnEvent) until 3 s after it arrived,
+	// the wait for the bank's key included, and then gets 503.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler skips deliveries whose body was
@@ -163,7 +163,7 @@ type WebhookHandlerOptions struct {
 	// Concurrent deliveries of one invoice are serialized
 	// within this WebhookHandler (see OnEvent): the second waits for the
 	// first to finish, then checks Has, so OnEvent runs once for a repeat.
-	// After 3 s of waiting, or when its request's context ends, the second is
+	// 3 s after the second arrived, or when its request's context ends, it is
 	// answered 503 (and OnError is called), so Mono delivers it again later. This does not
 	// extend across processes: with several replicas, two of them can still
 	// receive the same event at once and both run OnEvent. Make OnEvent
@@ -503,6 +503,8 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 	// Taken before anything else, so a key fetched from here on counts
 	// as fetched after this request arrived.
 	mark := h.keys.Mark()
+	// The start of the 3 s for every wait of this delivery.
+	arrived := time.Now()
 
 	if h.opts.Keys == nil {
 		// A WebhookHandler{} built without NewWebhookHandler has
@@ -543,7 +545,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
-	key, err := h.keys.Load(r.Context(), h.fetchKey)
+	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: load PubKey: %w", err))
 		http.Error(w, "key not ready", http.StatusServiceUnavailable)
@@ -551,7 +553,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
-	if verr := h.verify(r.Context(), mark, key, body, xSign); verr != nil {
+	if verr := h.verify(r.Context(), mark, arrived, key, body, xSign); verr != nil {
 		// verr already names the package.
 		h.reportError(fmt.Errorf("rejected delivery: %w", verr))
 		if errors.Is(verr, errNotRechecked) {
@@ -564,11 +566,11 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 	}
 
 	defer h.running.Begin()()
-	h.handle(w, r, body)
+	h.handle(w, r, body, arrived)
 }
 
 // handle answers a verified delivery.
-func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []byte) {
+func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []byte, arrived time.Time) {
 	age := h.checkAge(body)
 	if errors.Is(age, ErrWebhookStale) {
 		// 200: an error answer would only bring the same state again, no
@@ -592,7 +594,7 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 		}
 		key := unparsedKey(body)
 		seen.Serve(w, func(w http.ResponseWriter) {
-			h.deliver(w, r, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
+			h.deliver(w, r, arrived, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
 		})
 
 		return
@@ -603,7 +605,7 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 		h.reportError(fmt.Errorf("age not checked: %w", age))
 	}
 	h.delivered(r, body).Values(*inv).Serve(w, func(w http.ResponseWriter) {
-		h.deliver(w, r, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
+		h.deliver(w, r, arrived, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
 			func(ctx context.Context) error { return h.opts.OnEvent(ctx, inv) })
 	})
 }
@@ -639,15 +641,15 @@ func (h *WebhookHandler) checkAge(body []byte) error {
 // without running it (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two deliveries from both running it.
 //
-// Waiting for the lock ends after 3 s, or with the request's context, so a
+// Waiting for the lock ends 3 s after the delivery arrived, or with the request's context, so a
 // delivery Mono gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the key, a dropped connection
 // cannot leave it claimed but neither completed nor released.
-func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey, dkey, name string,
+func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, lockKey, dkey, name string,
 	run func(ctx context.Context) error,
 ) {
 	dedup := h.dedup
-	unlock, err := h.inflight.LockWithin(r.Context(), lockKey, keylock.Limit)
+	unlock, err := h.inflight.LockWithin(r.Context(), lockKey, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same invoice: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
@@ -763,10 +765,12 @@ func (h *WebhookHandler) releaseClaim(ctx context.Context, dedup TokenDeduper, k
 // working. A key fetched after mark (by this request's lazy load or by
 // another request) is not fetched again. A bad signature that could not
 // be checked against such a key wraps errNotRechecked.
-func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.PublicKey, body []byte, xSign string) error {
+func (h *WebhookHandler) verify(ctx context.Context, mark uint64, arrived time.Time, key *ecdsa.PublicKey,
+	body []byte, xSign string,
+) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
-		rerr := h.keys.Refresh(ctx, mark, h.fetchKey)
+		rerr := h.keys.Refresh(ctx, mark, arrived, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh PubKey after bad signature: %w", rerr))
 		}

@@ -6,6 +6,7 @@ package inprogresstest
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,6 +44,10 @@ type Receiver struct {
 	Signed func(t *testing.T) *http.Request
 	// Forged make requests whose signature does not verify.
 	Forged map[string]func(t *testing.T) *http.Request
+	// SlowKey, when set, makes a handler and a request like Signed that
+	// waits 2 s for its key, or for the tokens, when it comes over 30 s after
+	// the first one.
+	SlowKey func(t *testing.T, hooks Hooks) (Handler, *http.Request)
 }
 
 // Store is a context deduper of any of the packages.
@@ -73,6 +78,10 @@ func (s *Store) Add(_ context.Context, key string) error {
 // Check runs the checks.
 func (r Receiver) Check(t *testing.T) {
 	t.Run("limit of the wait", r.limit)
+	t.Run("limit after a slow body", r.slowBody)
+	if r.SlowKey != nil {
+		t.Run("limit after a slow key", r.slowKey)
+	}
 	t.Run("request ends first", r.requestEnds)
 	t.Run("wait for the running", r.running)
 	t.Run("a new one during the wait", r.newOne)
@@ -93,8 +102,12 @@ type calls struct {
 }
 
 func (r Receiver) blocking(t *testing.T) *calls {
+	return block(func(hooks Hooks) Handler { return r.New(t, hooks) })
+}
+
+func block(handler func(Hooks) Handler) *calls {
 	c := &calls{entered: make(chan struct{}, 8), release: make(chan struct{})}
-	c.Handler = r.New(t, Hooks{
+	c.Handler = handler(Hooks{
 		OnEvent: func(context.Context) error {
 			c.runs.Add(1)
 			c.entered <- struct{}{}
@@ -191,6 +204,58 @@ func (r Receiver) limit(t *testing.T) {
 		want(t, "a repeat", <-serve(c, r.Signed(t)), http.StatusOK)
 		want(t, "calls of the function", c.runs.Load(), 1)
 	})
+}
+
+// The wait for the key and the one for another delivery are one budget.
+func (r Receiver) slowKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slow *http.Request
+		c := block(func(hooks Hooks) (h Handler) {
+			h, slow = r.SlowKey(t, hooks)
+
+			return h
+		})
+		c.budget(t, r.Signed(t), slow)
+	})
+}
+
+func (r Receiver) slowBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := r.Signed(t)
+		slow.Body = slowBody{slow.Body}
+		r.blocking(t).budget(t, r.Signed(t), slow)
+	})
+}
+
+type slowBody struct{ io.ReadCloser }
+
+func (b slowBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		time.Sleep(2 * time.Second)
+	}
+
+	return n, err
+}
+
+// budget checks that slow, which waits 2 s before it can wait for first, is
+// answered 3 s after it came.
+func (c *calls) budget(t *testing.T, first, slow *http.Request) {
+	one := serve(c, first)
+	<-c.entered
+	time.Sleep(31 * time.Second)
+	two := serve(c, slow)
+	time.Sleep(limit - 1)
+	synctest.Wait()
+	want(t, "before the limit", answered(two), -1)
+	time.Sleep(1)
+	synctest.Wait()
+	want(t, "at the limit", answered(two), http.StatusServiceUnavailable)
+	if errs := c.errors(); len(errs) != 1 || !strings.Contains(errs[0].Error(), "3 s") {
+		t.Errorf("OnError got %v, want one error with the limit", errs)
+	}
+	close(c.release)
+	want(t, "the first", <-one, http.StatusOK)
 }
 
 func (r Receiver) requestEnds(t *testing.T) {

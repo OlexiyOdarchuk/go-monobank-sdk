@@ -291,8 +291,8 @@ progress finish, as [`examples/webhook`](examples/webhook) does:
   `WaitForHandlers`, with one context for both that lasts longer than
   `EventTimeout` (30 s by default). `WaitForHandlers` waits for the events in
   progress: over HTTP/2 `Shutdown` does not wait for one whose connection the
-  bank has closed. With a relay call `Relay.Shutdown` last, with a timeout of
-  its own;
+  bank has closed. With a relay call `Relay.Shutdown` before both, with a
+  timeout of its own;
 - after the first signal call the `stop` of `signal.NotifyContext`, so that a
   second signal ends the process at once;
 - set the container's grace period longer than the sum of both timeouts. The
@@ -691,8 +691,9 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
 2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
-   Give every attempt a new `Reference`, stored with the order before sending.
-   Look at all rows with that `Reference` in `Statement`, from before the first
+   The exception is `monobank.NotSent(err)` being `true`: the request certainly
+   did not reach the bank, and the attempt is closed. Give every attempt a new
+   `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
    attempt until now, with the `code` the invoice was created with; for a QR
    cash desk read `QRDetails` first, or a payment made between the two reads
    shows in neither. `success` proves a payment, `hold` and `processing` are
@@ -903,7 +904,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog logger, request/response hooks, client-side rate limiter.
-- The built-in `*http.Client` has a 60 s timeout per attempt. Your own
+- The built-in `*http.Client` has a 60 s timeout per attempt, up to 10 s of
+  them to connect; the same goes for `installment`, `jar` and
+  `openbanking.NewMTLSHTTPClient`. Your own
   client passed with `WithHTTPClient` keeps its timeout; to change only
   the timeout: `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
 - `WithBaseURL(uri)` — the path of `uri` is put in front of every
@@ -1152,7 +1155,9 @@ cli := personal.New(token,
 `5xx`, so each attempt takes one token from the limiter.
 `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
-controls. Retries wait for the limiter too: if the bank keeps answering
+controls. Waiting calls are served in the order they came, and a wait that
+would outlast the context's deadline fails at once. Retries wait for the
+limiter too: if the bank keeps answering
 503, a call with this example takes about 2 minutes, up to 3 if the token
 was just spent, so set a context deadline.
 
@@ -1198,6 +1203,9 @@ if errors.As(err, &apiErr) {
     log.Printf("HTTP %d: %s", apiErr.StatusCode, apiErr.ErrorDescription)
 }
 ```
+
+`monobank.NotSent(err)` says that the request certainly did not reach the bank: the
+SDK refused it, or no connection was made. `false` means "sent, or not known".
 
 `apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
 from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.
@@ -1287,13 +1295,14 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   OOM by a hostile POST.
 - ServerKey fetches are shared by concurrent requests and throttled:
   the next one starts no sooner than 30 s after a successful one and 5 s
-  after a failed one. A delivery waits for it up to 3 s and then gets 503,
+  after a failed one. A delivery waits for it until 3 s after it arrived and then gets 503,
   while the fetch goes on (up to 45 s), so the next delivery has the key.
   The client's limiter (`WithRateLimiter`) does not hold these fetches back;
   a direct `ServerKey` or `PubKey` call waits for it.
 - Unless deduplication is off, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
-  does not run twice. The second waits at most 3 s and then gets 503. For several replicas use `DedupClaim`
+  does not run twice. The second waits until 3 s after it arrived (the wait
+  for the key included) and then gets 503. For several replicas use `DedupClaim`
   (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
   which the store knows its own lease): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
@@ -1368,13 +1377,10 @@ r, err := relay.New(relay.Options{
 if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
 if err != nil { return err }
-// When stopping: first the server, then the events in progress, the relay last.
-if err := srv.Shutdown(ctx); err != nil { log.Print(err) }
-if err := h.WaitForHandlers(ctx); err != nil { log.Print(err) }
-// Make relayCtx here, so that its timeout has not run out before.
-if err := r.Shutdown(relayCtx); err != nil { log.Print(err) }
-// The container's grace period has to be longer than the timeouts of ctx and
-// relayCtx together; the defaults of Docker (10 s) and
+// When stopping, before http.Server.Shutdown:
+if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
+// Then srv.Shutdown and h.WaitForHandlers with one timeout of their own. The
+// container's grace period has to be longer than the sum of both; the defaults of Docker (10 s) and
 // Kubernetes (30 s) are too short.
 ```
 

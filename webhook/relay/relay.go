@@ -458,7 +458,9 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return webhook.ErrShuttingDown
 	}
 	key := recordKey(d)
-	unlock, err := r.recordLocks.LockWithin(ctx, key, lockWait(d.Arrived))
+	// ctx alone is no limit for this wait: the handler's lasts for
+	// EventTimeout, 30 s by default, and the bank hangs up after 5 s.
+	unlock, err := r.recordLocks.LockWithin(ctx, key, keylock.Left(d.Arrived))
 	if err != nil {
 		// Another delivery of the same event holds the key, and ctx or the
 		// time for the wait has ended. It is temporary, as a failing store
@@ -520,18 +522,6 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 
 	return nil
-}
-
-// lockWait is how long Forward waits for a concurrent delivery of the same
-// event: until 3 s after this one arrived, like the wait for client-info. ctx
-// alone is no limit for it: the handler's lasts for EventTimeout, 30 s by
-// default, and the bank hangs up after 5 s.
-func lockWait(arrived time.Time) time.Duration {
-	if arrived.IsZero() {
-		return keylock.Limit
-	}
-
-	return keylock.Limit - max(time.Since(arrived), 0)
 }
 
 // matchAnswers are the answers of the targets' Match about one event. They
@@ -697,11 +687,8 @@ func incomingHops(h http.Header) (int, bool) {
 // once it returns, the state file is not written again, so the next process
 // may have it.
 //
-// When the program stops, call it last, after http.Server.Shutdown and
-// [webhook.Handler.WaitForHandlers], which let the deliveries in progress
-// reach the relay: one that comes after Shutdown was called is answered 503.
-// Neither of the two waits for the relay's queues. http.Server.Shutdown waits
-// for a pull, which takes up to 25 s, so give its context more than that. A second call waits for the first to end (or for its own ctx),
+// Call it before http.Server.Shutdown, which does not wait for the
+// relay. A second call waits for the first to end (or for its own ctx),
 // then finds nothing left. A stopped relay does not start again.
 func (r *Relay) Shutdown(ctx context.Context) error {
 	// Stopped first, whatever happens to ctx below: a Shutdown whose ctx

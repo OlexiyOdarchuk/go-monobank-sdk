@@ -77,8 +77,9 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //   - the last observed status and an error wrapping [ErrPollTimeout]
 //     and [context.DeadlineExceeded] when Timeout or the context
 //     deadline elapses first, whether between polls or during a
-//     request, or a golang.org/x/time/rate limiter or the pause before a
-//     retry would last past that deadline; the status is nil if no poll
+//     request, or the wait in a limiter ([monobank.Limiter] or that of
+//     golang.org/x/time/rate) or the pause before a retry would last past
+//     that deadline; the status is nil if no poll
 //     had answered yet;
 //   - the last observed status and ctx.Err() if the context is
 //     cancelled;
@@ -215,9 +216,10 @@ func onlyCause(err, cause error) bool {
 // waitsPastDeadline reports whether err says that a wait was refused
 // because it would end after ctx's deadline. Two things refuse one:
 //
-//   - the client, for the pause before a retry. Its error is marked, see
-//     [retrywait.ErrPastDeadline]: any other [context.DeadlineExceeded]
-//     here is of a request or a limiter that timed out by itself;
+//   - the SDK, for the pause before a retry and in [monobank.Limiter]. Its
+//     error is marked, see [retrywait.ErrPastDeadline]: any other
+//     [context.DeadlineExceeded] here is of a request or a limiter that timed
+//     out by itself;
 //   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].
 func waitsPastDeadline(ctx context.Context, err error) bool {
 	if _, ok := ctx.Deadline(); !ok {

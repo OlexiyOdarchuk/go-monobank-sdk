@@ -41,6 +41,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/jsonfield     decoding errors that name the field, not its value   internal
+internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
@@ -125,7 +126,8 @@ is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own pol
 The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
 The request is authorized before the prefix is added, so a corporate signature covers the
 path the bank receives. Without the caller's own `*http.Client`, each attempt is bounded
-by 60 s. A response body with an expected status is read up to 64 MiB
+by 60 s and the connection by 10 s, in every package (`internal/transport`, decision of
+2026-12-30). A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
@@ -187,6 +189,10 @@ only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests wi
 monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
+`NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
+error's chain (`notsent.Call`), set by the root client, `jar` and `installment` when none of the
+attempts of a call got a connection. The outermost mark counts, and a join has none, so an
+error of a call inside another, or beside another, never gives a false "not sent".
 What says so is not the error but `net/http/httptrace`: during the attempt a connection was
 asked for, none was got and nothing was written (`notsent.Connection`). A call that
 is sent once, and any other write, is repeated after a failed connection only with the
@@ -287,10 +293,16 @@ cannot do without: `ByLongID` returns an error for one without `jarId`, `amount`
 in `SendInfo.HasJarAmount`.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
-attempt, retries included. Each attempt is authorized after its limiter wait, so a
+attempt, retries included. A token that cannot be one is refused before the wait, so it takes no
+slot. Each attempt is authorized after its limiter wait, so a
 corporate signature and its `X-Time` are never older than that attempt; `corporate`
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
+A `Limiter` serves waiting calls in the order they came: they stand in a queue, and only
+the first one watches the clock. A cancelled wait leaves the queue and those behind it move
+up. A wait that would last until the context's deadline or longer is refused at once, with
+the marked error of `internal/retrywait`, so that polling and the relay can tell it from a request that
+timed out. The time is an argument of the code that decides, which the tests use.
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
@@ -729,7 +741,7 @@ the relay nor the caller's functions; the personal spec describes a `GET` check 
 and monobank support (December 2026) said no test request is sent when the personal
 address is set. A body of one space or `{}` is not empty and is verified as any
 other. Concurrent requests share one fetch, which is not tied to the request that
-started it. A request waits for it at most 3 s, inside monobank's 5 s budget for the whole
+started it. A request waits for it until 3 s after its arrival, inside monobank's 5 s budget for the whole
 response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
 fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and
 its key serves the next delivery. A provider that never returns is abandoned at that
@@ -865,9 +877,13 @@ first `OnRequest` still runs; the retry waits for it and finds the event recorde
 `webhook`, `acquiring` and `corporate` the same context covers the deduper's check, so once a delivery
 holds its key, a hang-up cannot leave it claimed but neither completed nor released;
 `Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
-duplicate still runs on the request's context, and at most 3 s (`keylock.Limit`): then the
-answer is 503, `OnError` hears of it, and the bank repeats the delivery. The limit is that of
-monobank-rs, and all five receivers have it.
+duplicate still runs on the request's context, and until 3 s after the delivery arrived
+(`keylock.Left`): then the
+answer is 503, `OnError` hears of it, and the bank repeats the delivery. The 3 s are one
+budget of a delivery: the wait for the bank's key (`keycache`) and those of the relay end by
+then too, which leaves 2 s of the bank's 5 s to the deduper's store (its check, and the
+relay's of `Options.Record`, have no limit but `EventTimeout`). A free key is taken
+however late it is. monobank-rs has the same limit.
 
 The handler answers only after the function returns. `http.Server.Shutdown` waits for that
 over HTTP/1, but over HTTP/2 not once the sender has closed the connection. So each receiver
@@ -892,8 +908,8 @@ process (`internal/keylock`), and in `acquiring` all states of one invoice are, 
 `NoDedup` too: the docs tell the shop to compare `modifiedDate` with what it stored, a read
 and a write that two states must not do at once. That orders nothing and does not reach other
 processes, so the comparison stays the shop's. A repeat that arrives while the first is still in the
-caller's function waits and then finds the event recorded. After 3 s, or when its request
-ends, it is answered 503, so monobank delivers it again. This does not cover several
+caller's function waits and then finds the event recorded. 3 s after it arrived, or when its
+request ends, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
@@ -1182,8 +1198,8 @@ documentation has it under "Pulling events".
   it and signals the pull: `403`. Expiry signals nobody: events for an expired key are not
   put in its mailbox, and the pull finds the key expired when its wait ends, or earlier
   when a change of keys or targets drops the expired keys. `Shutdown` stops the mailboxes
-  right after it has set the stop flag and signals every pull: `503`. `http.Server.Shutdown`
-  comes before it, so that one waits for the pulls that have begun, up to 25 s.
+  right after it has set the stop flag and signals every pull: `503`. So
+  `http.Server.Shutdown`, called after it, does not wait for the pulls.
 - **A slow or vanished client.** An answer does not remove its event; only a later cursor
   does. A client that goes away ends its request's context, and the turn is free again; if
   the server does not notice, the turn is free at the end of the wait, at most 25 s. For
@@ -1269,11 +1285,10 @@ The SDK starts goroutines in four packages, at eight `go` statements.
   serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
   the answer to be written; `http.Server.Shutdown` does.
 
-To stop, call `http.Server.Shutdown`, then `WaitForHandlers` of the handler, then
-`Relay.Shutdown`: the events in progress reach the relay before it stops taking them. Neither
-of the first two waits for relay work. Give the first two one context and the relay another,
-each with a timeout, and a container a grace period longer than the sum. `Shutdown` of the
-server waits for a pull, up to 25 s. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
+work, and `WaitForHandlers` of the handler after it. Give the relay one context with a
+timeout and the other two another, and a container a grace period longer than the sum of the
+two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
 relay sets its stop flag under a lock that `Forward` holds for reading from its stop
 check through its last enqueue; a full queue is reported to `OnError` after that lock is
 released, so `Shutdown` does not wait for the callback. A delivery is either queued

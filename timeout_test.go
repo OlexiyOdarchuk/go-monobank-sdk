@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
 func httpClientOf(t *testing.T, c *Client) *http.Client {
@@ -21,10 +23,8 @@ func httpClientOf(t *testing.T, c *Client) *http.Client {
 // does not hang a call without a deadline.
 func TestNew_defaultTimeout(t *testing.T) {
 	hc := httpClientOf(t, new(New()))
-	assert.Equal(t, defaultTimeout, hc.Timeout)
-	// The transport stays http.DefaultTransport (nil), which already
-	// bounds dialing and the TLS handshake.
-	assert.Nil(t, hc.Transport)
+	assert.Equal(t, time.Minute, hc.Timeout)
+	assert.Same(t, transport.Default, hc.Transport)
 }
 
 // K13: WithRoundTripper keeps the default timeout, also when it has to
@@ -32,10 +32,10 @@ func TestNew_defaultTimeout(t *testing.T) {
 func TestWithRoundTripper_keepsDefaultTimeout(t *testing.T) {
 	rt := roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, nil })
 
-	assert.Equal(t, defaultTimeout, httpClientOf(t, new(New(WithRoundTripper(rt)))).Timeout)
+	assert.Equal(t, time.Minute, httpClientOf(t, new(New(WithRoundTripper(rt)))).Timeout)
 
 	other := doerFunc(func(*http.Request) (*http.Response, error) { return nil, nil })
-	assert.Equal(t, defaultTimeout, httpClientOf(t, new(New(WithHTTPDoer(other), WithRoundTripper(rt)))).Timeout)
+	assert.Equal(t, time.Minute, httpClientOf(t, new(New(WithHTTPDoer(other), WithRoundTripper(rt)))).Timeout)
 }
 
 // K13: a caller's own *http.Client keeps its timeout, including none.

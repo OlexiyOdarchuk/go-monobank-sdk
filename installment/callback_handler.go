@@ -95,7 +95,7 @@ type CallbackHandlerOptions struct {
 	// records the key only after OnEvent succeeds and releases its claim
 	// when OnEvent returns an error or panics. Within this handler,
 	// callbacks of one order_id run OnEvent one at a time; one that
-	// has waited 3 s, or whose request ends meanwhile, is answered 503 (and
+	// still waits 3 s after it arrived, or whose request ends meanwhile, is answered 503 (and
 	// OnError is called). This does not extend across processes: with
 	// several replicas, two of them can run OnEvent for the same order
 	// at once; only DedupClaim keeps them from doing so for the same
@@ -223,7 +223,7 @@ type CallbackHandlerOptions struct {
 	// [ErrCallbackBadLength] or [ErrCallbackSignatureMismatch]; a body
 	// that is not a callback, [ErrIncompleteResponse]; an oversized one,
 	// *http.MaxBytesError), a callback that stopped waiting for another
-	// of its order (after 3 s, or with its request's context error), errors from
+	// of its order (3 s after it arrived, or with its request's context error), errors from
 	// OnEvent and from the deduper (a failed check, record or release,
 	// and a key that is busy elsewhere). The handler adds neither the
 	// dedup key nor values from the body to the errors it makes; errors
@@ -253,7 +253,8 @@ type CallbackHandlerOptions struct {
 //   - body that did not arrive whole within
 //     [CallbackHandlerOptions.BodyTimeout] → 408;
 //   - a signed body that is not a callback (no order_id or state) → 400;
-//   - a callback that waited 3 s for another of its order, or whose request
+//   - a callback that still waits for another of its order 3 s after it
+//     arrived, or whose request
 //     ended meanwhile → 503 without OnEvent;
 //   - a callback already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
@@ -404,6 +405,8 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 
 		return
 	}
+	// The wait for another callback ends 3 s after this.
+	arrived := time.Now()
 	if h.opts.Client == nil || h.opts.OnEvent == nil {
 		h.reportError(errors.New("installment: CallbackHandler not initialized, use NewCallbackHandler"))
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
@@ -449,12 +452,12 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
-	h.delivered(r, body).Values(*info).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, info) })
+	h.delivered(r, body).Values(*info).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, arrived, info) })
 }
 
 // deliver runs OnEvent for a verified callback, one at a time per
 // order_id, consulting the deduper around it. A callback waits
-// at most 3 s, or until its own request's context ends, and is then answered
+// until 3 s after it arrived, or until its own request's context ends, and is then answered
 // 503. A callback that waited for the first with the same key then
 // sees the key recorded and acks without running OnEvent; if the
 // first one's OnEvent failed, it runs OnEvent; if only recording the
@@ -464,8 +467,8 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 // From the deduper's check on it runs on a context the request ending
 // does not cancel: once a callback holds the key, a dropped connection
 // cannot leave it claimed but neither completed nor released.
-func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *OrderStateInfo) {
-	unlock, err := h.inflight.LockWithin(r.Context(), info.OrderID, keylock.Limit)
+func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, info *OrderStateInfo) {
+	unlock, err := h.inflight.LockWithin(r.Context(), info.OrderID, keylock.Left(arrived))
 	if err != nil {
 		h.reportError(fmt.Errorf("installment: wait for another callback of the same order: %w", err))
 		http.Error(w, "concurrent callback in progress", http.StatusServiceUnavailable)

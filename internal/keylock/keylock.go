@@ -34,13 +34,24 @@ type entry struct {
 	refs int           // holders plus waiters; the entry is dropped at 0
 }
 
-// Limit is how long a webhook delivery waits for another one of the same
-// event, as long as for the bank's key: the bank hangs up after 5 s, and by
-// then the answer has to be there.
+// Limit is how long after its arrival a webhook delivery may still wait for
+// another one of the same event. It is one budget with the wait for the
+// bank's key, keycache.RequestWait: the bank hangs up after 5 s, and by then
+// the answer has to be there.
 const Limit = 3 * time.Second
 
-// ErrLimit is the error of a wait that took [Limit].
-var ErrLimit = errors.New("the other one still runs after 3 s")
+// ErrLimit is the error of a wait that [Limit] ended.
+var ErrLimit = errors.New("it was still being processed 3 s after this one arrived")
+
+// Left is what is left of [Limit] for a delivery that came at arrived. The
+// zero time and one in the future count as now.
+func Left(arrived time.Time) time.Duration {
+	if arrived.IsZero() {
+		return Limit
+	}
+
+	return Limit - max(time.Since(arrived), 0)
+}
 
 // Lock acquires the lock for key, waiting until it is free or ctx
 // ends. On success it returns a function that releases the lock; it is

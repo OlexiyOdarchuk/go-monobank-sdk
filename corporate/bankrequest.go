@@ -179,8 +179,8 @@ type BankRequestOptions struct {
 	// one a validly signed body can pass again after a restart.
 	//
 	// Within this handler, deliveries of one event run OnRequest one at a
-	// time: a retry waits for the first to return. After 3 s, or when its own
-	// request ends, it is answered 503 (and OnError is called), so the bank
+	// time: a retry waits for the first to return. 3 s after it
+	// arrived, or when its own request ends, it is answered 503 (and OnError is called), so the bank
 	// delivers it again later. This does not extend across processes: with
 	// several replicas, two of them can run OnRequest for the same event at
 	// once unless DedupClaim is set.
@@ -246,7 +246,8 @@ type BankRequestOptions struct {
 	// [BankRequestHandler.WaitForHandlers], with a context that lasts longer
 	// than EventTimeout, to let requests finish; a server WriteTimeout or the bank hanging up
 	// only means the answer does not arrive. A retry waits for the
-	// first delivery at most 3 s and then gets 503.
+	// first delivery until 3 s after it arrived, the wait for the bank's key
+	// included, and then gets 503.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler consults it before OnRequest and answers
@@ -310,7 +311,7 @@ type BankRequestOptions struct {
 	// OnError is optional. It receives every rejected request (with
 	// one of the errors of [VerifyBankSignature], a key-fetch error or
 	// *http.MaxBytesError), a retry that stopped waiting for the first
-	// delivery (after 3 s, or with its request's context error) and errors from
+	// delivery (3 s after it arrived, or with its request's context error) and errors from
 	// OnRequest and from the deduper. The errors never include the body or
 	// a header's value.
 	//
@@ -367,8 +368,8 @@ var (
 //     off);
 //   - an event held by another replica ([webhook.ClaimBusy]), or a deduper
 //     that cannot be asked → 503 without OnRequest;
-//   - a retry of an event that waited 3 s for the first delivery's
-//     OnRequest, or whose request ended meanwhile → 503 without OnRequest;
+//   - a retry of an event that still waits for the first delivery's
+//     OnRequest 3 s after it arrived, or whose request ended meanwhile → 503 without OnRequest;
 //   - OnRequest returned an error → 500; otherwise 200.
 //
 // Nothing but [BankRequestOptions.OnError] is called, asked or queued for
@@ -661,6 +662,8 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 	// Taken first, so a key fetched from here on counts as fetched
 	// after this request arrived.
 	mark := h.keys.Mark()
+	// The start of the 3 s for every wait of this delivery.
+	arrived := time.Now()
 	if h.opts.Keys == nil || h.opts.OnRequest == nil {
 		h.reportError(errors.New("corporate: BankRequestHandler not initialized, use NewBankRequestHandler"))
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
@@ -679,7 +682,7 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 
 		return
 	}
-	if status, err := h.verify(r, mark, body); err != nil {
+	if status, err := h.verify(r, mark, arrived, body); err != nil {
 		h.reportError(err)
 		http.Error(w, http.StatusText(status), status)
 
@@ -697,22 +700,22 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 		return
 	}
 
-	h.look(r, body).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, key, body) })
+	h.look(r, body).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, arrived, key, body) })
 }
 
 // deliver runs OnRequest for a verified body, consulting the deduper around
 // it. Deliveries with the same key ("" for a body without one) run one at a
 // time within this handler: a retry that arrives while OnRequest still runs
-// for the first waits for it at most 3 s, or until its own request's context
+// for the first waits for it until 3 s after it arrived, or until its own request's context
 // ends, and gets 503, so the bank delivers it again. Otherwise it finds the first
 // recorded, or runs OnRequest if that failed.
 //
 // From the deduper's check on it runs on a context the request ending does
 // not cancel: the bank hanging up after 5 s must not stop OnRequest halfway
 // through a write, nor leave the key claimed.
-func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, key string, body []byte) {
+func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, arrived time.Time, key string, body []byte) {
 	if key != "" {
-		unlock, err := h.inflight.LockWithin(r.Context(), key, keylock.Limit)
+		unlock, err := h.inflight.LockWithin(r.Context(), key, keylock.Left(arrived))
 		if err != nil {
 			h.reportError(fmt.Errorf("corporate: wait for a concurrent delivery of the same event: %w", err))
 			http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
@@ -845,7 +848,7 @@ func (h *BankRequestHandler) readBody(w http.ResponseWriter, reader *bodyread.Bo
 // verify checks the signature of body with the bank key, fetching the
 // key again when X-Key-Id names another one. On failure it returns the
 // status to answer with and the error to report.
-func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (int, error) {
+func (h *BankRequestHandler) verify(r *http.Request, mark uint64, arrived time.Time, body []byte) (int, error) {
 	// An unsigned request can never verify; refuse it before it can
 	// cause a key fetch.
 	sign, keyID := r.Header.Get("X-Sign"), r.Header.Get("X-Key-Id")
@@ -860,7 +863,7 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", err)
 	}
 
-	key, err := h.keys.Load(r.Context(), h.fetchKey)
+	key, err := h.keys.Load(r.Context(), arrived, h.fetchKey)
 	if err != nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("corporate: load ServerKey: %w", err)
 	}
@@ -868,7 +871,7 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 	if keyID != key.ID {
 		// The bank may have rotated its key. A key fetched after mark,
 		// including one loaded just above, is not fetched again.
-		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
+		rerr = h.keys.Refresh(r.Context(), mark, arrived, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("corporate: refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		}

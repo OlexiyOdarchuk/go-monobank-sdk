@@ -427,7 +427,9 @@ func TestAdoptionReportIsMatchedByIdentity(t *testing.T) {
 		"a timeout of http.Client": {context.DeadlineExceeded, func(ctx context.Context, _ error) error {
 			return timedOut(ctx)
 		}},
-		"not comparable": {uncomparableError{[]int{1}}, func(_ context.Context, refusal error) error { return refusal }},
+		"not comparable": {uncomparableError{[]int{1}}, func(context.Context, error) error {
+			return uncomparableError{[]int{1}}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := personal.New("token", monobank.WithBaseURL("https://bank.example"),
