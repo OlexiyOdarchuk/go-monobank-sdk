@@ -162,14 +162,14 @@ func TestHandler_signedWhitespaceBodyIsNotTheBanksCheck(t *testing.T) {
 	assert.Zero(t, p.events.Load())
 }
 
-// The other methods keep their answers, with or without a body.
+// The other methods have their answers, with or without a body.
 func TestHandler_otherMethodsKeepTheirAnswers(t *testing.T) {
 	for _, tc := range []struct {
 		method string
 		want   int
 	}{
 		{http.MethodGet, http.StatusOK},
-		{http.MethodHead, http.StatusMethodNotAllowed},
+		{http.MethodHead, http.StatusOK},
 		{http.MethodPut, http.StatusMethodNotAllowed},
 		{http.MethodPatch, http.StatusMethodNotAllowed},
 		{http.MethodDelete, http.StatusMethodNotAllowed},

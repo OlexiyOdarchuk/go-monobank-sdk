@@ -67,7 +67,7 @@ func TestSignatureCreate_bodyMatchesSpec(t *testing.T) {
 
 	_, err := c.SignatureCreate(context.Background(), &SignatureCreateRequest{
 		Documents: []Document{{
-			Name: "Договір", Hash: "A421", HashType: HashGost,
+			Name: "Договір", Hash: "A421A421A421A421A421A421A421A421A421A421A421A421A421A421A421A421", HashType: HashGost,
 			Type: DocTypePDF, Link: "https://example.com/agreement.pdf",
 		}},
 		CallbackURL: "https://example.com/cb",
@@ -75,7 +75,7 @@ func TestSignatureCreate_bodyMatchesSpec(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
-		"documents":[{"name":"Договір","hash":"A421","hashType":"Gost","type":"pdf",
+		"documents":[{"name":"Договір","hash":"A421A421A421A421A421A421A421A421A421A421A421A421A421A421A421A421","hashType":"Gost","type":"pdf",
 			"link":"https://example.com/agreement.pdf"}],
 		"callbackUrl":"https://example.com/cb",
 		"redirectUrl":"https://example.com/signed"

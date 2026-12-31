@@ -196,6 +196,9 @@ func (as AccountList) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as AccountList) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
+
 // TransactionList is a page of statement entries.
 type TransactionList []Transaction
 
@@ -204,6 +207,9 @@ type TransactionList []Transaction
 func (ts TransactionList) LogValue() slog.Value {
 	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ts TransactionList) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ts) }
 
 // A struct is as leaky as a slice: slog renders a field holding a
 // redacting type with %v unless the enclosing struct redacts too. The
@@ -456,6 +462,8 @@ func (r StartAuthorisationResponse) LogValue() slog.Value {
 		slog.String("scaStatus", string(r.SCAStatus)),
 		slog.Bool("scaRedirectSet", r.Links.SCARedirect != nil),
 		slog.Bool("scaStatusLinkSet", r.Links.SCAStatus != nil),
+		slog.String("scaApproach", string(r.SCAApproach)),
+		slog.Bool("locationSet", r.Location != ""),
 	)
 }
 

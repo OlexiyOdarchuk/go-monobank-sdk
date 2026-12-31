@@ -17,7 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
-// The numbers in this file are written out, not taken from defaultRetry:
+// The numbers in this file are written out, not taken from retry.Default:
 // they are the documented defaults, the same as in monobank-rs (3 attempts,
 // 500 ms, 30 s).
 
@@ -345,7 +345,8 @@ func TestDefaultRetry_limiterErrorEndsCall(t *testing.T) {
 
 			err = New(WithHTTPDoer(d), WithRateLimiter(limiterFunc(func() error { return errDown }))).Do(req, nil)
 
-			assert.Same(t, errDown, err, "returned as it is")
+			require.ErrorIs(t, err, errDown)
+			require.EqualError(t, err, errDown.Error())
 			assert.Empty(t, d.at)
 		})
 	}

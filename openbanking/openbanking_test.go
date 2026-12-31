@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,23 +31,33 @@ type capture struct {
 // need a QWAC in the TLS handshake; over loopback plain HTTP the
 // handshake is out of the picture, which is exactly what lets these
 // tests exercise the paths, headers and bodies.
-func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *capture) {
+//
+// The second result returns the last complete request, or an empty capture
+// if none arrived. Publish a new snapshot for each request so a later handler
+// cannot overwrite what a test is inspecting.
+func newTestClient(t *testing.T, h http.HandlerFunc, opts ...monobank.Option) (*Client, func() *capture) {
 	t.Helper()
-	got := &capture{}
+	var last atomic.Pointer[capture]
+	last.Store(&capture{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		got.Method = r.Method
-		got.Path = r.URL.Path
-		got.Query = r.URL.Query()
-		got.Header = r.Header.Clone()
-		got.Body = body
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read test request: %v", err)
+		}
+		last.Store(&capture{
+			Method: r.Method,
+			Path:   r.URL.Path,
+			Query:  r.URL.Query(),
+			Header: r.Header.Clone(),
+			Body:   body,
+		})
 		h(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	cli := New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	cli := New(append(opts, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))...)
 	t.Cleanup(func() { _ = cli.Close() })
 
-	return cli, got
+	return cli, last.Load
 }
 
 // jsonHandler answers every request with status and the raw body.
@@ -74,23 +85,25 @@ func testConsentOptions() InitiationOptions {
 }
 
 func TestRequestIDAuth_setsHeaders(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid"}`))
 
 	_, err := cli.ConsentStatus(context.Background(), "c1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.NotEmpty(t, got.Header.Get(HeaderRequestID))
 	assert.Len(t, got.Header.Get(HeaderRequestID), 36, "X-Request-ID must be a UUID")
 	assert.Equal(t, "application/json", got.Header.Get("Accept"))
 }
 
 func TestContextWithRequestID_overridesGeneratedID(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid"}`))
 
 	ctx := ContextWithRequestID(context.Background(), "99391c7e-ad88-49ec-a2ad-99ddcb1f7721")
 	_, err := cli.ConsentStatus(ctx, "c1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, "99391c7e-ad88-49ec-a2ad-99ddcb1f7721", got.Header.Get(HeaderRequestID))
 }
 
@@ -106,7 +119,7 @@ func TestRequestIDAuth_customGenerator(t *testing.T) {
 }
 
 func TestCreateConsent(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{
 		"consentId": "2409105jHHToBoHe3Lqw",
 		"consentStatus": "received",
 		"_links": {"startAuthorisation": {"href": "https://ob/authorisations"}}
@@ -131,6 +144,7 @@ func TestCreateConsent(t *testing.T) {
 	out, err := cli.CreateConsent(context.Background(), in, testConsentOptions())
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/v2/consents/account-access", got.Path)
 	assert.Equal(t, "application/json", got.Header.Get("Content-Type"))
@@ -155,7 +169,7 @@ func TestCreateConsent(t *testing.T) {
 }
 
 func TestStartConsentAuthorisation(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{
 		"authorisationId": "a1",
 		"scaStatus": "started",
 		"_links": {"scaRedirect": {"href": "https://ob/sca"}}
@@ -164,6 +178,7 @@ func TestStartConsentAuthorisation(t *testing.T) {
 	out, err := cli.StartConsentAuthorisation(context.Background(), "2409105jHHToBoHe3Lqw")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/v2/consents/account-access/2409105jHHToBoHe3Lqw/authorisations", got.Path)
 	assert.Equal(t, "a1", out.AuthorisationID)
@@ -174,7 +189,7 @@ func TestStartConsentAuthorisation(t *testing.T) {
 }
 
 func TestConsent(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{
 		"access": {"cards": [{"account": {"iban": "UA41", "currency": "UAH"}, "rights": ["balances"]}]},
 		"consentType": "detailed",
 		"recurringIndicator": true,
@@ -186,6 +201,7 @@ func TestConsent(t *testing.T) {
 	out, err := cli.Consent(context.Background(), "c1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/consents/account-access/c1", got.Path)
 	assert.Equal(t, ConsentValid, out.ConsentStatus)
@@ -196,20 +212,22 @@ func TestConsent(t *testing.T) {
 }
 
 func TestConsentStatus(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"revokedByPsu"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"revokedByPsu"}`))
 
 	out, err := cli.ConsentStatus(context.Background(), "c1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/consents/account-access/c1/status", got.Path)
 	assert.Equal(t, ConsentRevokedByPSU, out.ConsentStatus)
 }
 
 func TestRevokeConsent_expects204(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusNoContent, ""))
+	cli, last := newTestClient(t, jsonHandler(http.StatusNoContent, ""))
 
 	require.NoError(t, cli.RevokeConsent(context.Background(), "c1"))
+	got := last()
 	assert.Equal(t, http.MethodDelete, got.Method)
 	assert.Equal(t, "/ext/v2/consents/account-access/c1", got.Path)
 }
@@ -223,7 +241,7 @@ func TestRevokeConsent_rejects200(t *testing.T) {
 }
 
 func TestAccounts(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"accounts": [
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"accounts": [
 		{"resourceId": "hH1eKFyoP", "iban": "UA41", "currency": "UAH", "product": "platinum",
 		 "balances": [{"balanceAmount": {"currency": "UAH", "amount": "100.02"},
 		               "balanceType": "interimAvailable", "creditLimitIncluded": true}]}
@@ -235,6 +253,7 @@ func TestAccounts(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/accounts", got.Path)
 	assert.Equal(t, []string{"true"}, got.Query["withBalance"])
@@ -250,19 +269,20 @@ func TestAccounts(t *testing.T) {
 }
 
 func TestAccounts_withoutBalanceOmitsQuery(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"accounts": []}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"accounts": []}`))
 
 	_, err := cli.Accounts(context.Background(), AccountsOptions{
 		AccountOptions: AccountOptions{ConsentID: "c1"},
 	})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Empty(t, got.Query)
 	assert.Empty(t, got.Header.Get(HeaderPSUIPAddress), "an empty optional header must not be sent")
 }
 
 func TestBalances(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{
 		"account": {"iban": "UA41", "currency": "UAH", "product": "platinum"},
 		"balances": [{"balanceAmount": {"currency": "UAH", "amount": "-7.5"}, "balanceType": "interimAvailable"}]
 	}`))
@@ -270,6 +290,7 @@ func TestBalances(t *testing.T) {
 	out, err := cli.Balances(context.Background(), "hH1eKFyoP", AccountOptions{ConsentID: "c1"})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/accounts/hH1eKFyoP/balances", got.Path)
 	assert.Equal(t, "UA41", out.Account.IBAN)
@@ -278,7 +299,7 @@ func TestBalances(t *testing.T) {
 }
 
 func TestTransactions(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{
 		"account": {"iban": "UA41", "currency": "UAH"},
 		"transactions": {
 			"booked": [{
@@ -309,6 +330,7 @@ func TestTransactions(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/accounts/hH1eKFyoP/transactions", got.Path)
 	assert.Equal(t, []string{"both"}, got.Query["bookingStatus"])
@@ -335,7 +357,7 @@ func TestTransactions(t *testing.T) {
 }
 
 func TestTransactions_omitsUnsetDates(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"account": {"iban": "UA41"}}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"account": {"iban": "UA41"}}`))
 
 	out, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
 		AccountOptions: AccountOptions{ConsentID: "c1"},
@@ -343,6 +365,7 @@ func TestTransactions_omitsUnsetDates(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, []string{"booked"}, got.Query["bookingStatus"])
 	assert.NotContains(t, got.Query, "dateFrom")
 	assert.NotContains(t, got.Query, "dateTo")
@@ -354,7 +377,7 @@ func TestTransactions_omitsUnsetDates(t *testing.T) {
 }
 
 func TestCreatePayment(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{
 		"transactionStatus": "RCVD",
 		"paymentId": "241212472HToBoHe3Lq1",
 		"_links": {"startAuthorisation": {"href": "https://ob/auth"}}
@@ -374,6 +397,7 @@ func TestCreatePayment(t *testing.T) {
 	out, err := cli.CreatePayment(context.Background(), CreditTransfers, in, testConsentOptions())
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers", got.Path)
 	assert.Equal(t, "application/json", got.Header.Get("Content-Type"))
@@ -390,16 +414,17 @@ func TestCreatePayment(t *testing.T) {
 }
 
 func TestCreatePayment_instantProduct(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))
 
 	_, err := cli.CreatePayment(context.Background(), InstantCreditTransfers,
 		validPayment(), testConsentOptions())
 	require.NoError(t, err)
+	got := last()
 	assert.Equal(t, "/ext/v2/payments/instant-credit-transfers", got.Path)
 }
 
 func TestPayment(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{
 		"transactionStatus": "ACCC",
 		"paymentId": "p1",
 		"instructedAmount": {"currency": "UAH", "amount": "1.5"},
@@ -411,6 +436,7 @@ func TestPayment(t *testing.T) {
 	out, err := cli.Payment(context.Background(), CreditTransfers, "p1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers/p1", got.Path)
 	assert.Equal(t, StatusAcceptedCreditSettlementCompleted, out.TransactionStatus)
@@ -420,26 +446,28 @@ func TestPayment(t *testing.T) {
 }
 
 func TestPaymentStatus(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"transactionStatus":"RJCT"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"transactionStatus":"RJCT"}`))
 
 	out, err := cli.PaymentStatus(context.Background(), CreditTransfers, "p1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers/p1/status", got.Path)
 	assert.Equal(t, StatusRejected, out.TransactionStatus)
 }
 
 func TestCancelPayment_expects204(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusNoContent, ""))
+	cli, last := newTestClient(t, jsonHandler(http.StatusNoContent, ""))
 
 	require.NoError(t, cli.CancelPayment(context.Background(), InstantCreditTransfers, "p1"))
+	got := last()
 	assert.Equal(t, http.MethodDelete, got.Method)
 	assert.Equal(t, "/ext/v2/payments/instant-credit-transfers/p1", got.Path)
 }
 
 func TestStartPaymentAuthorisation(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{
 		"authorisationId": "a1",
 		"scaStatus": "started",
 		"_links": {"scaStatus": {"href": "https://ob/status"}}
@@ -449,6 +477,7 @@ func TestStartPaymentAuthorisation(t *testing.T) {
 		AuthorisationOptions{SCAApproachPreference: SCADecoupled})
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers/p1/authorisations", got.Path)
 	assert.Equal(t, "DECOUPLED", got.Header.Get(HeaderTPPSCAApproachPreference))
@@ -458,37 +487,40 @@ func TestStartPaymentAuthorisation(t *testing.T) {
 }
 
 func TestStartPaymentAuthorisation_omitsEmptyPreference(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"authorisationId":"a1","scaStatus":"started"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"authorisationId":"a1","scaStatus":"started"}`))
 
 	_, err := cli.StartPaymentAuthorisation(context.Background(), CreditTransfers, "p1", AuthorisationOptions{})
 	require.NoError(t, err)
+	got := last()
 	assert.Empty(t, got.Header.Get(HeaderTPPSCAApproachPreference))
 }
 
 func TestPaymentAuthorisations(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"authorisationIds":["a1","a2"]}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"authorisationIds":["a1","a2"]}`))
 
 	out, err := cli.PaymentAuthorisations(context.Background(), CreditTransfers, "p1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers/p1/authorisations", got.Path)
 	assert.Equal(t, []string{"a1", "a2"}, out)
 }
 
 func TestPaymentAuthorisationStatus(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"scaStatus":"finalised"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"scaStatus":"finalised"}`))
 
 	out, err := cli.PaymentAuthorisationStatus(context.Background(), CreditTransfers, "p1", "a1")
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodGet, got.Method)
 	assert.Equal(t, "/ext/v2/payments/credit-transfers/p1/authorisations/a1", got.Path)
 	assert.Equal(t, SCAFinalised, out.SCAStatus)
 }
 
 func TestRequestTestCertificate(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
 
 	in := &CertificateRequest{
 		Organization:  `ТОВ "Фінтех Сервіс"`,
@@ -497,11 +529,12 @@ func TestRequestTestCertificate(t *testing.T) {
 		Email:         "test@example.com",
 		Description:   "Інтеграція з Open Banking API",
 		EDRPOU:        "12345678",
-		CSRPEM:        "LS0tLS1CRUdJTi",
+		CSRPEM:        testCSR(),
 	}
 	out, err := cli.RequestTestCertificate(context.Background(), in)
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/test-integration/cert-request", got.Path)
 	var sent CertificateRequest
@@ -511,14 +544,15 @@ func TestRequestTestCertificate(t *testing.T) {
 }
 
 func TestTestCertificateStatus(t *testing.T) {
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"approved","certificate":"LS0tLS1CRUd"}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"approved","certificate":"LS0tLS1CRUd"}`))
 
-	out, err := cli.TestCertificateStatus(context.Background(), "LS0tLS1CRUdJTi")
+	out, err := cli.TestCertificateStatus(context.Background(), testCSR())
 	require.NoError(t, err)
 
+	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/test-integration/cert-request/status", got.Path)
-	assert.JSONEq(t, `{"csrPem":"LS0tLS1CRUdJTi"}`, string(got.Body))
+	assert.JSONEq(t, `{"csrPem":"`+testCSR()+`"}`, string(got.Body))
 	assert.Equal(t, CertApproved, out.Status)
 	assert.Equal(t, "LS0tLS1CRUd", out.Certificate)
 	assert.Empty(t, out.RejectReason)
@@ -553,7 +587,7 @@ func TestTestCertificateStatus_certificateForms(t *testing.T) {
 			require.NoError(t, err)
 			cli, _ := newTestClient(t, jsonHandler(http.StatusOK, string(body)))
 
-			out, err := cli.TestCertificateStatus(context.Background(), "LS0tLS1CRUdJTi")
+			out, err := cli.TestCertificateStatus(context.Background(), testCSR())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, out.Certificate)
 		})

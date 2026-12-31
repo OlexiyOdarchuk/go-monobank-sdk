@@ -17,6 +17,12 @@
 // The three are the Login, TokenSecret and SigningSecret given to
 // SaveWebhook, exactly the same text. The two secrets differ, and
 // MONO_BUSINESS_TOKEN_SECRET is at least 32 bytes long.
+//
+// On SIGTERM or an interrupt the program waits up to 40 s for the events in
+// progress; a second signal ends it at once. In a container set a grace
+// period longer than 40 s. The defaults are too short: Docker gives 10 s
+// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds).
 package main
 
 import (
@@ -97,7 +103,7 @@ func run() error {
 			return nil
 		},
 		OnError: func(err error) { log.Printf("business webhook: %v", err) },
-		// No Dedup is set, so the handler remembers the last 10000 events in
+		// No Dedup is set, so the handler remembers the last 100 000 events in
 		// memory and answers a repeat 200 without running OnEvent. The bank
 		// delivers at least once, and that memory is empty after a restart:
 		// make OnEvent safe to run twice, and in production set Dedup,
@@ -110,8 +116,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("/webhooks/monobank-business/token", tokens)
 	mux.Handle("/webhooks/monobank-business", h)
-	// The handlers set no deadline for reading a request, so set
-	// ReadHeaderTimeout and ReadTimeout here.
+	// Bound headers and provide a fallback for wrappers that hide deadlines.
 	srv := &http.Server{
 		Addr:              ":8080",
 		Handler:           mux,
@@ -133,10 +138,13 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // a second signal ends the process at once
 
-	// The handler answers after OnEvent returns, so Shutdown waits for the
-	// events in progress: give it more than the default EventTimeout of 30 s.
+	// Let the events in progress finish: give them 10 s more than the default
+	// EventTimeout of 30 s, for the waits around the function. Over HTTP/2
+	// Shutdown does not wait for an event whose connection the bank has
+	// closed; WaitForHandlers does.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return errors.Join(srv.Shutdown(shutdownCtx), h.WaitForHandlers(shutdownCtx))
 }

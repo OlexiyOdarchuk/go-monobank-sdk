@@ -77,33 +77,19 @@ func TestAPIErrorTextCut(t *testing.T) {
 			assert.Equal(t, "installment: 400 (trace="+tc.want+")", (&installment.APIError{StatusCode: 400, TraceID: tc.sent}).Error())
 		})
 	}
-	// Message keeps its own limit of 1024 bytes and its mark; the text has
-	// one mark, not two.
-	body := func(message string) string { return `{"message":"` + message + `"}` }
-	e := apiErrorFor(t, http.StatusBadRequest, body(strings.Repeat("ї", 600)))
-	assert.Equal(t, strings.Repeat("ї", 512)+"…", e.Message)
-	assert.Equal(t, "installment: 400: "+strings.Repeat("ї", 512)+"… (trace=tr-9)", e.Error())
-	e = apiErrorFor(t, http.StatusBadRequest, body(strings.Repeat("y", 1024)))
-	assert.Len(t, e.Message, 1024)
-	assert.Equal(t, "installment: 400: "+strings.Repeat("y", 512)+"… (trace=tr-9)", e.Error())
 }
 
-// The field keeps a message of up to 1024 bytes as the bank sent it. A
-// longer one is shortened there, with spaces for its control characters.
-func TestAPIErrorMessageLimitKeepsControlCharacters(t *testing.T) {
-	message := func(n int) string { return "a\nb\t" + strings.Repeat("y", n-4) }
-	for _, tc := range []struct {
-		bytes               int
-		field, startOfError string
-	}{
-		{1023, message(1023), `a\nb\ty`},
-		{1024, message(1024), `a\nb\ty`},
-		{1025, "a b " + strings.Repeat("y", 1020) + "…", "a b y"},
-	} {
-		body, err := json.Marshal(map[string]string{"message": message(tc.bytes)})
+func TestAPIErrorMessageKeepsControlCharacters(t *testing.T) {
+	for _, n := range []int{1023, 1024, 1025} {
+		msg := "ї\n\t" + strings.Repeat("y", n-4)
+		body, err := json.Marshal(map[string]string{"message": msg})
 		require.NoError(t, err)
 		e := apiErrorFor(t, http.StatusBadRequest, string(body))
-		assert.Equal(t, tc.field, e.Message, tc.bytes)
-		assert.Equal(t, "installment: 400: "+tc.startOfError+strings.Repeat("y", 507)+"… (trace=tr-9)", e.Error(), tc.bytes)
+		assert.Equal(t, msg, e.Message, n)
+		assert.Equal(t, `installment: 400: ї\n\t`+strings.Repeat("y", 509)+"… (trace=tr-9)", e.Error(), n)
 	}
+	msg := strings.Repeat("🐈", 300)
+	e := apiErrorFor(t, http.StatusBadRequest, `{"message":"`+msg+`"}`)
+	assert.Equal(t, msg, e.Message)
+	assert.Equal(t, "installment: 400: "+msg+" (trace=tr-9)", e.Error())
 }

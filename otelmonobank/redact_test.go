@@ -32,6 +32,7 @@ const (
 	consentID = "consent-MARK-5"
 	authID    = "auth-MARK-6"
 	queryMark = "query-MARK-7"
+	dateMark  = "2031-07-19" // a date, which AccountBalances requires
 )
 
 var (
@@ -66,7 +67,7 @@ func attr(s *recordedSpan, key string) string {
 func assertNoIdentifiers(t *testing.T, s *recordedSpan) {
 	t.Helper()
 	text := spanText(s)
-	for _, m := range []string{"MARK", regID, contactID, "1700000000", "1700086400"} {
+	for _, m := range []string{"MARK", dateMark, regID, contactID, "1700000000", "1700086400"} {
 		assert.NotContains(t, text, m)
 	}
 }
@@ -121,7 +122,7 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 			return errOf(c.Account(ctx, iban))
 		})},
 		{"business balances", "/ext/v1/accounts/{iban}/balances", bizCall(func(c *business.Client) error {
-			return errOf(c.AccountBalances(ctx, iban, queryMark, queryMark))
+			return errOf(c.AccountBalances(ctx, iban, dateMark, dateMark))
 		})},
 		{"business payment state", "/ext/v1/payment/{id}/state", bizCall(func(c *business.Client) error {
 			return errOf(c.PaymentState(ctx, payID))
@@ -290,3 +291,18 @@ func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The base URL of a reverse proxy has a path of its own.
+func TestWithTracer_routeBehindABasePath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tr := &recordingTracer{}
+	c := personal.New("tok", monobank.WithBaseURL(srv.URL+"/mono"), monobank.WithHTTPClient(srv.Client()), otelmonobank.WithTracer(tr))
+	_, err := c.Transactions(context.Background(), "lowercaseid", from, to)
+	require.Error(t, err)
+	spans := tr.recorded()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "/mono/personal/statement/{account}/{from}/{to}", attr(spans[0], "http.target"))
+}

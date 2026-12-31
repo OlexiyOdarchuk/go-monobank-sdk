@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -62,9 +62,9 @@ func (a *api) checkURL(owner, raw string) *apiError {
 	case err == nil:
 		return nil
 	case errors.Is(err, errBadURL):
-		return badRequest(err.Error())
+		return badRequest(answerText(err))
 	default:
-		return addressForbidden(err.Error())
+		return addressForbidden(answerText(err))
 	}
 }
 
@@ -78,13 +78,18 @@ func (a *api) newDynamicTarget(owner, raw string) (*target, *apiError) {
 	if err != nil {
 		return nil, badRequest("the target's URL cannot be used")
 	}
+	a.asDynamic(t, owner)
+
+	return t, nil
+}
+
+// asDynamic gives t an id and the client for targets of owner.
+func (a *api) asDynamic(t *target, owner string) {
 	t.id = newTargetID()
 	t.client = a.strictClient
 	if privileged(owner) {
 		t.client = a.privilegedClient
 	}
-
-	return t, nil
 }
 
 // notAllowed tells why the options, or the slots of its owner, do not
@@ -250,6 +255,13 @@ var errValidateFirst = errors.New("relay: the target has to be validated first")
 // returns the registration, and what it replaced when that has the same
 // URL.
 func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (added registration, before *registration, err error) {
+	return a.addTargetThen(ctx, a.reportAll, owner, raw, slot, f)
+}
+
+// addTargetThen is addTarget that gives the warnings of the change to
+// report.
+func (a *api) addTargetThen(ctx context.Context, report func([]error), owner, raw string, slot bool, f *Filter,
+) (added registration, before *registration, err error) {
 	if aerr := a.checkURL(owner, raw); aerr != nil {
 		return registration{}, nil, aerr
 	}
@@ -276,7 +288,7 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			}
 			validated = true
 		}
-		err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {
+		err := a.changeTargetsThen(ctx, report, func(gs []registration) ([]registration, error) {
 			i, needed, aerr := a.place(gs, &g, f)
 			if aerr != nil {
 				return nil, aerr
@@ -464,7 +476,7 @@ func (r *Relay) clientInfo(w http.ResponseWriter, c credential) {
 // setWebhook answers POST /personal/webhook: it fills the credential's
 // slot, or for an empty URL empties its slots.
 func (r *Relay) setWebhook(w http.ResponseWriter, req *http.Request, c credential) {
-	f, aerr := readTargetFields(w, req, "webHookUrl", "filter")
+	f, aerr := r.readTargetFields(w, req, "webHookUrl", "filter")
 	if aerr == nil && f.url == nil {
 		aerr = badRequest("the field \"webHookUrl\" is missing")
 	}
@@ -492,7 +504,7 @@ func (r *Relay) setWebhook(w http.ResponseWriter, req *http.Request, c credentia
 // postTarget answers POST /relay/v1/targets: a target of the account or
 // the admin that takes no slot.
 func (r *Relay) postTarget(w http.ResponseWriter, req *http.Request, c credential) {
-	f, aerr := readTargetFields(w, req, "url", "filter")
+	f, aerr := r.readTargetFields(w, req, "url", "filter")
 	if aerr == nil && (f.url == nil || *f.url == "") {
 		aerr = badRequest("the field \"url\" is missing or empty")
 	}
@@ -511,7 +523,7 @@ func (r *Relay) postTarget(w http.ResponseWriter, req *http.Request, c credentia
 }
 
 func (r *Relay) patchTarget(w http.ResponseWriter, req *http.Request, c credential, id string) {
-	f, aerr := readTargetFields(w, req, "filter", "paused")
+	f, aerr := r.readTargetFields(w, req, "filter", "paused")
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -576,10 +588,10 @@ func (f targetFields) Format(s fmt.State, verb rune) { redact.Format(s, verb, f.
 
 // readTargetFields reads the body of a request about a target, which may
 // have the members named in allowed.
-func readTargetFields(w http.ResponseWriter, req *http.Request, allowed ...string) (targetFields, *apiError) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
+func (r *Relay) readTargetFields(w http.ResponseWriter, req *http.Request, allowed ...string) (targetFields, *apiError) {
+	data, err := bodyread.Read(w, req, maxBodyBytes, r.api.bodyTimeout)
 	if err != nil {
-		return targetFields{}, bodyError(err)
+		return targetFields{}, r.bodyError(err)
 	}
 	f, err := parseTargetFields(data, allowed)
 	if err != nil {

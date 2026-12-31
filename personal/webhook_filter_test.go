@@ -241,7 +241,7 @@ func TestSetWebHookWithFilter_relayRefusals(t *testing.T) {
 			assert.Equal(t, tc.status, api.StatusCode)
 			assert.Equal(t, http.MethodPost, api.Method)
 			assert.Equal(t, tc.code, api.ErrorCode)
-			assert.Empty(t, api.ErrorDescription, "errText is not copied")
+			assert.Equal(t, "the filter is refused", api.ErrorDescription)
 			var body struct{ ErrCode, ErrText string }
 			require.NoError(t, json.Unmarshal(api.Body, &body))
 			assert.Equal(t, tc.code, body.ErrCode)

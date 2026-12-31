@@ -57,7 +57,10 @@ func ExampleMoney_MarshalJSON() {
 	}
 	inv := Invoice{Amount: money.New(12550, currency.UAH)}
 
-	out, _ := json.Marshal(inv)
+	out, err := json.Marshal(inv)
+	if err != nil {
+		panic(err)
+	}
 	fmt.Println(string(out))
 	// Output: {"amount":12550}
 }

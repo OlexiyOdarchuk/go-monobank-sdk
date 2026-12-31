@@ -1,9 +1,14 @@
 package monobank
 
 import (
+	"container/list"
 	"context"
+	"math"
 	"sync"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 )
 
 // RateLimiter throttles outbound requests. Implementations must be safe
@@ -16,9 +21,14 @@ type RateLimiter interface {
 	Wait(ctx context.Context) error
 }
 
-// Limiter is a simple token bucket. The bucket refills at one token
-// every every; up to burst tokens are stored at once. Safe for
-// concurrent use.
+// Limiter is a token bucket whose waiting calls are served in the order
+// they came. The bucket refills at one token every every; up to burst
+// tokens are stored at once. Safe for concurrent use.
+//
+// A wait that is cancelled costs nothing: the calls behind it move up. A
+// wait that would last until the deadline of its context or longer is
+// refused at once, with an error that matches [context.DeadlineExceeded];
+// it costs nothing either.
 //
 // Mono's documented limits:
 //
@@ -30,11 +40,16 @@ type RateLimiter interface {
 // token. A single [Limiter] shared by all statement calls is therefore
 // the safe choice: per-account buckets ([KeyedLimiter]) would risk 429.
 type Limiter struct {
-	mu     sync.Mutex
-	every  time.Duration
-	burst  int
-	tokens float64
-	last   time.Time
+	every time.Duration
+	// saved is how long the tokens of a full bucket but one take to refill.
+	saved time.Duration
+
+	mu sync.Mutex
+	// full is when the bucket is full if nobody takes a token before.
+	full time.Time
+	// queue holds a chan struct{} for each waiting call. It is closed when
+	// the call becomes the first; only the first one takes a token.
+	queue list.List
 }
 
 // NewLimiter returns a limiter that allows one request every every
@@ -45,19 +60,20 @@ type Limiter struct {
 //	lim := monobank.NewLimiter(time.Minute, 1)
 //	cli := personal.New(token, monobank.WithRateLimiter(lim))
 func NewLimiter(every time.Duration, burst int) *Limiter {
-	if burst < 1 {
-		burst = 1
-	}
-	return &Limiter{
-		every:  every,
-		burst:  burst,
-		tokens: float64(burst),
-		last:   time.Now(),
-	}
+	return &Limiter{every: every, saved: times(every, max(burst, 1)-1)}
 }
 
-// Wait blocks until at least one token is available or the context
-// is canceled.
+// times is d*n, or the longest duration when that does not fit.
+func times(d time.Duration, n int) time.Duration {
+	if n > 0 && d > math.MaxInt64/time.Duration(n) {
+		return math.MaxInt64
+	}
+
+	return d * time.Duration(n)
+}
+
+// Wait blocks until it is the turn of this call and a token is there, or
+// until ctx is done. See [Limiter] for a ctx whose deadline is too near.
 func (l *Limiter) Wait(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -65,32 +81,102 @@ func (l *Limiter) Wait(ctx context.Context) error {
 	if l.every <= 0 {
 		return nil
 	}
+	deadline, _ := ctx.Deadline()
+	turn, err := l.enter(time.Now(), deadline)
+	if err != nil || turn == nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		l.leave(turn)
+
+		return ctx.Err()
+	case <-turn.Value.(chan struct{}): //nolint:forcetypeassert // enter puts nothing else there
+	}
 	for {
-		l.mu.Lock()
-		now := time.Now()
-		elapsed := now.Sub(l.last)
-		l.last = now
-		l.tokens += float64(elapsed) / float64(l.every)
-		if l.tokens > float64(l.burst) {
-			l.tokens = float64(l.burst)
+		// The turn may come at the same moment as the end of ctx.
+		if err := ctx.Err(); err != nil {
+			l.leave(turn)
+
+			return err
 		}
-		if l.tokens >= 1 {
-			l.tokens--
-			l.mu.Unlock()
+		wait := l.take(time.Now(), turn)
+		if wait <= 0 {
 			return nil
 		}
-		need := 1 - l.tokens
-		wait := time.Duration(need * float64(l.every))
-		l.mu.Unlock()
-
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
 		case <-timer.C:
 		}
 	}
+}
+
+// enter takes a token at now if there is one and nobody waits for it, and
+// returns nil. Otherwise it puts the call at the end of the queue, unless its
+// token comes at the deadline or later. A zero deadline is none.
+func (l *Limiter) enter(now, deadline time.Time) (*list.Element, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next := l.next(now)
+	if l.queue.Len() == 0 && !next.After(now) {
+		l.spend(now)
+
+		return nil, nil //nolint:nilnil // no turn to wait for
+	}
+	if !deadline.IsZero() && !next.Add(times(l.every, l.queue.Len())).Before(deadline) {
+		return nil, retrywait.ErrPastDeadline
+	}
+	turn := make(chan struct{})
+	if l.queue.Len() == 0 {
+		close(turn)
+	}
+
+	return l.queue.PushBack(turn), nil
+}
+
+// take gives the first call of the queue its token, removes it from there and
+// returns 0, or returns how long the token is still to come.
+func (l *Limiter) take(now time.Time, turn *list.Element) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if next := l.next(now); next.After(now) {
+		return next.Sub(now)
+	}
+	l.spend(now)
+	l.remove(turn)
+
+	return 0
+}
+
+// leave removes a call that will not wait any more.
+func (l *Limiter) leave(turn *list.Element) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.remove(turn)
+}
+
+func (l *Limiter) remove(turn *list.Element) {
+	first := l.queue.Front() == turn
+	l.queue.Remove(turn)
+	if next := l.queue.Front(); first && next != nil {
+		close(next.Value.(chan struct{})) //nolint:forcetypeassert // enter puts nothing else there
+	}
+}
+
+// next is when the next token is there. It is not after now if there is one.
+func (l *Limiter) next(now time.Time) time.Time { return later(l.full, now).Add(-l.saved) }
+
+// spend takes a token out at now.
+func (l *Limiter) spend(now time.Time) { l.full = later(l.full, now).Add(l.every) }
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+
+	return b
 }
 
 // limiterKeyType is the private context-key type, used to avoid
@@ -99,19 +185,29 @@ type limiterKeyType struct{}
 
 // WithLimiterKey returns a copy of ctx carrying key, which
 // [KeyedLimiter] uses to pick the matching per-key bucket. If the
-// key is absent from the context, KeyedLimiter treats the request as
-// "" (the shared default bucket).
+// key is absent from the context, KeyedLimiter uses the default of the
+// route: all personal statement calls share one key, each personal
+// payment route has its own, the Open Banking account calls use the
+// consent id, and the other calls share "". An explicit
+// key, including "", overrides these defaults, so one KeyedLimiter used
+// for several tokens needs an explicit key per token.
 //
 //	ctx = monobank.WithLimiterKey(ctx, accountID)
-//	cli.Transactions(ctx, accountID, from, to)
+//	txs, err := cli.Transactions(ctx, accountID, from, to)
+//	if err != nil {
+//		return err
+//	}
 func WithLimiterKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, limiterKeyType{}, key)
 }
 
 // limiterKeyFrom returns the key threaded through by [WithLimiterKey]
-// or "".
+// or the default chosen by the route.
 func limiterKeyFrom(ctx context.Context) string {
-	v, _ := ctx.Value(limiterKeyType{}).(string)
+	v, ok := ctx.Value(limiterKeyType{}).(string)
+	if !ok {
+		return limitkey.From(ctx)
+	}
 	return v
 }
 
@@ -232,14 +328,10 @@ func (k *KeyedLimiter) evictIdle(now time.Time) {
 
 // fullAt reports whether the bucket holds burst tokens at now.
 func (l *Limiter) fullAt(now time.Time) bool {
-	if l.every <= 0 {
-		return true
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	tokens := l.tokens + float64(now.Sub(l.last))/float64(l.every)
 
-	return tokens >= float64(l.burst)
+	return !l.full.After(now)
 }
 
 // WaitKey blocks until a token is available in the bucket for key.
@@ -254,7 +346,7 @@ func (k *KeyedLimiter) WaitKey(ctx context.Context, key string) error {
 
 // Wait implements [RateLimiter]. It extracts the key from the
 // context via [WithLimiterKey]; if no key is present, it uses the
-// shared bucket with the "" key.
+// default of the route, which is "" for most calls.
 func (k *KeyedLimiter) Wait(ctx context.Context) error {
 	return k.WaitKey(ctx, limiterKeyFrom(ctx))
 }

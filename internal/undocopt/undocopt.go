@@ -1,0 +1,57 @@
+// Package undocopt lets the package of an API tell the root client how to
+// notice undocumented behaviour in its answers.
+//
+// Only the package knows its models and how its errors look, and the root
+// client is what sees most of the answers. As with package acquiringopt,
+// package monobank is to install the function below, so that nothing is added
+// to its exported API. It does not install Of yet, so Set does nothing.
+//
+// The webhook receivers ask here whether their keys come from the SDK's own
+// client; packages monobank and bank install the functions for that.
+package undocopt
+
+import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+
+// Package is what the root client needs to know of an API.
+type Package struct {
+	// Client is the name of the package's client in a report.
+	Client undoc.Client
+	// Models describes its response types.
+	Models *undoc.Registry
+	// KnownError reports whether an error body is one of the API: whether
+	// its code or its text can be read.
+	KnownError func(body []byte) bool
+}
+
+// Of gives the place in client, a *monobank.Client, where its Package is
+// kept. It is nil until package monobank installs it.
+var Of func(client any) *func() *Package
+
+// Set makes p the Package of client. p is called with the first answer that
+// needs it, so a program that makes a client and no call does not pay for
+// the models. A client without a Package makes no reports.
+func Set(client any, p func() *Package) {
+	if Of != nil {
+		*Of(client) = p
+	}
+}
+
+// Changed gives which of the base URL and the HTTP client of client, a
+// *monobank.Client, are not those it would have by itself; baseURL is that of
+// its API. Package monobank sets it when it is initialized.
+var Changed func(client any, baseURL string) undoc.Options
+
+// BankKeys gives Changed for keys when that is package bank's own client, the
+// one the bank's key can come from without the application in between.
+// Package bank sets it when it is initialized.
+var BankKeys func(keys any) (changed undoc.Options, ok bool)
+
+// Via is what a receiver whose keys are the bank's reports with.
+func Via(keys any) undoc.Via {
+	if BankKeys == nil {
+		return undoc.Via{}
+	}
+	changed, ok := BankKeys(keys)
+
+	return undoc.Via{Options: changed, KeysFromBank: ok}
+}

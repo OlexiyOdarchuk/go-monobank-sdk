@@ -32,20 +32,20 @@ var (
 // relay.New in the webhook/relay package returns one; see that package
 // for what it does. The interface is sealed: only this module implements
 // it. To pass events on in your own way, do it in OnEvent (and
-// OnUnknownType, OnOtherAccount).
+// OnUnknownType, OnPayment, OnUnparsed, OnOtherAccount).
 //
 // The handler's [Options.Accounts] does not limit what is relayed: the
 // relay applies its own account rule.
 //
 // The handler calls Stopping at the start of every POST and answers 503
 // while it returns true. For each verified, new event it calls Forward
-// once, before OnEvent, OnUnknownType, OnOtherAccount or OnUnparsed;
+// once, before OnEvent or any other function of the caller;
 // unless [Options.NoDedup] is set, after the event's id is claimed, so
 // a delivery already processed is not passed on. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked
-// or one for the end of the delivery's context while Forward waited for
-// a concurrent delivery of the same event (each a temporary failure);
+// or one for the end of the 3 s since the delivery arrived while Forward
+// waited for a concurrent delivery of the same event (each a temporary failure);
 // any other error is answered 500. In each case
 // the caller's function is not called and the id's claim is released,
 // so the bank delivers the event again. A signed body that [Parse]
@@ -54,7 +54,8 @@ var (
 // (see [Options.OnUnparsed]).
 //
 // Forward runs inside the bank's 5 s and must not wait for the
-// targets. Its context is the one OnEvent gets ([Options.EventTimeout]).
+// targets. Its context does not end with the request, nor after
+// [Options.EventTimeout], which is for OnEvent alone.
 type Relay interface {
 	// Stopping reports whether the relay no longer accepts events.
 	Stopping() bool
@@ -161,14 +162,13 @@ func (h *Handler) tooOld(event *Response, body []byte) bool {
 }
 
 // relay gives a verified event to Options.Relay. It returns true when
-// the handler may go on; otherwise it has answered the request.
-func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	event *Response, body []byte, arrived time.Time,
-) bool {
+// the handler may go on; otherwise it has answered the request. The request
+// ending does not stop Forward, whose waits have limits of their own.
+func (h *Handler) relay(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) bool {
 	if h.opts.Relay == nil {
 		return true
 	}
-	err := h.opts.Relay.Forward(ctx, &RelayDelivery{
+	err := h.opts.Relay.Forward(context.WithoutCancel(r.Context()), &RelayDelivery{
 		Header:  r.Header.Clone(),
 		Body:    body,
 		Event:   event,
@@ -178,14 +178,14 @@ func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	case err == nil:
 		return true
 	case errors.Is(err, ErrShuttingDown):
-		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", err))
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", err))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 	case isTemporary(err):
 		// A store that cannot answer now: the bank's repeat can succeed.
-		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
+		h.reportError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusServiceUnavailable)
 	default:
-		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
+		h.reportError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusInternalServerError)
 	}
 
@@ -198,12 +198,4 @@ func isTemporary(err error) bool {
 	_, ok := errors.AsType[*relayseal.Temporary](err)
 
 	return ok
-}
-
-// reportRelayError is reportError for the paths a relay adds: a panic in
-// OnError is recovered, so the answer to the bank stays what it would
-// have been.
-func (h *Handler) reportRelayError(err error) {
-	defer func() { _ = recover() }()
-	h.reportError(err)
 }

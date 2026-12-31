@@ -22,6 +22,10 @@ func TestClassifySubscription(t *testing.T) {
 		Status:     acquiring.SubscriptionActive,
 		WalletData: acquiring.SubscriptionWalletData{Status: acquiring.WalletCreated},
 	}
+	assert.Equal(t, acquiring.HealthAwaitingFirstPayment, acquiring.ClassifySubscription(active))
+	active.Summary.TotalPaid = -1
+	assert.Equal(t, acquiring.HealthAwaitingFirstPayment, acquiring.ClassifySubscription(active))
+	active.Summary.TotalPaid = 1
 	assert.Equal(t, acquiring.HealthActive, acquiring.ClassifySubscription(active))
 
 	assert.Equal(t, acquiring.HealthUnknown, acquiring.ClassifySubscription(nil))
@@ -53,6 +57,11 @@ func TestClassifyCharge(t *testing.T) {
 
 func TestSubscriptionHealth_decisions(t *testing.T) {
 	assert.True(t, acquiring.HealthChargeFailed.GraceEligible())
+	assert.False(t, acquiring.HealthUnknown.GraceEligible())
+	assert.False(t, acquiring.HealthCancelled.GraceEligible())
+	assert.False(t, acquiring.HealthWalletDead.GraceEligible())
+	assert.False(t, acquiring.HealthUnknown.Terminal())
+	assert.False(t, acquiring.HealthActive.Terminal())
 	assert.False(t, acquiring.HealthActive.GraceEligible())
 
 	assert.True(t, acquiring.HealthCancelled.Terminal())
@@ -65,4 +74,38 @@ func TestSubscriptionHealth_decisions(t *testing.T) {
 	assert.True(t, acquiring.HealthUnknown.RetainAccess())
 	assert.False(t, acquiring.HealthCancelled.RetainAccess())
 	assert.False(t, acquiring.HealthWalletDead.RetainAccess())
+}
+
+func TestFirstPayment(t *testing.T) {
+	type health = acquiring.SubscriptionHealth
+	const (
+		active  = acquiring.HealthActive
+		waiting = acquiring.HealthAwaitingFirstPayment
+		dead    = acquiring.HealthWalletDead
+	)
+	for _, tc := range []struct {
+		payment                   acquiring.SubscriptionPaymentStatus
+		first, paid, failedWallet health
+	}{
+		{acquiring.SubscriptionPaymentSuccess, active, active, active},
+		{acquiring.SubscriptionPaymentFailed, waiting, acquiring.HealthChargeFailed, dead},
+		{acquiring.SubscriptionPaymentNew, waiting, active, dead},
+		{"future", waiting, acquiring.HealthUnknown, dead},
+	} {
+		for _, wallet := range []acquiring.WalletStatus{acquiring.WalletCreated, acquiring.WalletFailed} {
+			first, paid := tc.first, tc.paid
+			if wallet == acquiring.WalletFailed {
+				first, paid = tc.failedWallet, tc.failedWallet
+			}
+			assert.Equal(t, first, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, 0))
+			assert.Equal(t, first, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, -1))
+			assert.Equal(t, paid, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, 1))
+			assert.Equal(t, paid, acquiring.ClassifyCharge(tc.payment, wallet))
+		}
+	}
+	assert.Equal(t, "awaiting_first_payment", string(waiting))
+	assert.False(t, waiting.RetainAccess())
+	assert.False(t, waiting.Terminal())
+	assert.False(t, waiting.GraceEligible())
+	assert.Equal(t, acquiring.HealthUnknown, acquiring.ClassifySubscription(&acquiring.SubscriptionStatusResponse{Status: "future"}))
 }

@@ -6,16 +6,24 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 )
 
 const personalTokenHeader = "X-Token"
 
-// ErrEmptyToken is returned by [Personal.SetAuth] when the Personal
-// API token is empty. Returning the error at request time (rather
+// ErrEmptyToken is returned by [Personal.SetAuth], and by the clients of
+// packages business and acquiring, when the API token is empty or only
+// spaces. Returning the error at request time (rather
 // than at construction) keeps [NewPersonal]'s signature unchanged
 // while still preventing an unauthenticated request from going on
 // the wire.
-var ErrEmptyToken = errors.New("auth: Personal token is empty")
+var ErrEmptyToken = errors.New("auth: the API token is empty")
+
+// ErrInvalidToken is returned where [ErrEmptyToken] is, when the token has
+// a space at either end, as one read from a file with its line break does,
+// or a character that a header cannot carry: anything other than visible
+// ASCII, inner spaces and tabs. The error text does not repeat the token.
+var ErrInvalidToken = errors.New("auth: invalid API token")
 
 // Personal is the Authorizer that sends a Personal API token in the
 // X-Token header.
@@ -38,19 +46,33 @@ func (a Personal) value() string {
 }
 
 // SetAuth adds the X-Token header to the request. A nil request is a
-// no-op. An empty token surfaces as [ErrEmptyToken] — without this
-// guard the SDK would happily send an empty X-Token, which Mono
-// replies to with a generic 403, masking the real problem
-// (forgotten/empty env var).
+// no-op. An empty or blank token surfaces as [ErrEmptyToken], and one that
+// cannot be a token as [ErrInvalidToken] — without this guard Mono replies
+// with a generic 403, masking the real problem (forgotten/empty env var).
 func (a Personal) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
 	tok := a.value()
-	if tok == "" {
-		return ErrEmptyToken
+	if err := checkToken(tok); err != nil {
+		return err
 	}
 	r.Header.Set(personalTokenHeader, tok)
+	return nil
+}
+
+// checkToken refuses what cannot be a token, without repeating it.
+func checkToken(token string) error {
+	trimmed := strings.TrimSpace(token)
+	switch {
+	case trimmed == "":
+		return ErrEmptyToken
+	case trimmed != token:
+		return fmt.Errorf("%w: it starts or ends with a space or a line break", ErrInvalidToken)
+	case strings.ContainsFunc(token, func(r rune) bool { return (r < ' ' && r != '\t') || r > '~' }):
+		return fmt.Errorf("%w: it has a character that a header cannot carry", ErrInvalidToken)
+	}
+
 	return nil
 }
 
@@ -77,8 +99,8 @@ func (a Personal) GoString() string { return personalMasked }
 func (a Personal) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, personalMasked) }
 
 // NewPersonal builds an Authorizer for the given Personal API token.
-// You can issue a token at https://api.monobank.ua/. An empty token
-// is accepted at construction but rejected at request time with
-// [ErrEmptyToken] — fail-fast on the request rather than at every
+// You can issue a token at https://api.monobank.ua/. An empty or invalid
+// token is accepted at construction but rejected at request time with
+// [ErrEmptyToken] or [ErrInvalidToken] — fail-fast on the request rather than at every
 // place the token might be read from config.
 func NewPersonal(token string) Personal { return Personal{token: &token} }

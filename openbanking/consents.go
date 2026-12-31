@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // consentsPath is the collection every consent operation hangs off.
@@ -47,6 +49,9 @@ type CreateConsentResponse struct {
 	ConsentID     string        `json:"consentId"`
 	ConsentStatus ConsentStatus `json:"consentStatus"`
 	Links         ConsentLinks  `json:"_links,omitzero"`
+	// Location is the URI of the new consent, from the Location header. It
+	// is not part of the body, so it is not in the JSON either.
+	Location string `json:"-"`
 }
 
 // AuthorisationLinks is the _links object of a started
@@ -70,6 +75,13 @@ type StartAuthorisationResponse struct {
 	AuthorisationID string             `json:"authorisationId"`
 	SCAStatus       SCAStatus          `json:"scaStatus"`
 	Links           AuthorisationLinks `json:"_links,omitzero"`
+	// SCAApproach is the approach the bank chose, from the
+	// ASPSP-SCA-Approach header; empty when there is none. This and Location
+	// are not part of the body, so they are not in the JSON either.
+	SCAApproach SCAApproach `json:"-"`
+	// Location is the URI of the authorisation, from the Location header.
+	// The spec lists it for a payment only.
+	Location string `json:"-"`
 }
 
 // Consent is the stored state of an account-access consent.
@@ -92,6 +104,13 @@ type ConsentStatusResponse struct {
 // id. The consent starts as [ConsentReceived] and is useless until
 // the PSU authorises it — continue with
 // [Client.StartConsentAuthorisation].
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a second
+// consent may replace the first ([ConsentReplacedByTPP]). After a timeout or
+// a 5xx the consent may be registered.
+//
+// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then.
 //
 // opts.PSU.IPAddress is mandatory. Identify the customer through
 // PSU.ID/IDType for a natural person or sole proprietor, and through
@@ -138,19 +157,14 @@ func (c *Client) CreateConsent(
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, consentsPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, consentsPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	opts.PSU.apply(req.Header)
 	setIfNotEmpty(req.Header, HeaderTPPRedirectURI, opts.TPPRedirectURI)
 
-	var out CreateConsentResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return create[CreateConsentResponse](c, req, "CreateConsent", "consentId")
 }
 
 // StartConsentAuthorisation opens the SCA process for a consent. The
@@ -159,30 +173,34 @@ func (c *Client) CreateConsent(
 // gives no rule for when it is present (the "REDIRECT only" rule is
 // stated for payment authorisation, not here).
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could start a second process. After a timeout or a 5xx the
+// process may be started: read [Client.ConsentStatus].
+//
+// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then.
+//
 // Track the outcome with [Client.ConsentStatus] — the consent becomes
 // usable at [ConsentValid].
 func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string) (*StartAuthorisationResponse, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID) + "/authorisations"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out StartAuthorisationResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return create[StartAuthorisationResponse](c, req, "StartConsentAuthorisation", "authorisationId", "scaStatus")
 }
 
 // Consent reads back the full consent: the accounts and rights it
-// covers, its validity and its current status.
+// covers, its validity and its current status. An answer without one of the
+// fields of [Consent], all of which the spec requires, is an error wrapping
+// [monobank.ErrEmptyResponse].
 func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID)
@@ -191,12 +209,7 @@ func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out Consent
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[Consent](c, req, "access", "consentType", "recurringIndicator", "validTo", "frequencyPerDay", "consentStatus")
 }
 
 // ConsentStatus reads only the status of a consent. Prefer it to
@@ -205,7 +218,7 @@ func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error
 // consent's frequencyPerDay, so poll with a backoff rather than in a
 // tight loop.
 func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentStatusResponse, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID) + "/status"
@@ -214,12 +227,7 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out ConsentStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[ConsentStatusResponse](c, req, "consentStatus")
 }
 
 // RevokeConsent withdraws a consent. Call it when the customer
@@ -229,18 +237,22 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // [ConsentTerminatedByTPP] is the plausible one, so read it back with
 // [Client.ConsentStatus] if you need certainty.
 //
-// By default a 5xx is retried ([monobank.WithRetry]), so the first
-// attempt may revoke the consent while a gateway answers 502, and the
-// repeated attempt then gets a 4xx for a consent that is already
-// revoked. So when a repeated attempt ends in a 4xx, RevokeConsent
-// reads [Client.ConsentStatus]: [ConsentTerminatedByTPP] is success,
-// any other status returns the bank's 4xx, and a failed read returns
-// an error wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError]
-// and the read's error. A 4xx on the first attempt is returned as it
-// is. After any other error, a timeout or a 5xx included, the consent
-// may or may not have been revoked: read its status before acting.
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). The first attempt may revoke the
+// consent all the same, and the repeated one then gets a 4xx for a consent
+// that is already revoked. So when a repeated attempt ends in a 4xx,
+// RevokeConsent reads [Client.ConsentStatus]: [ConsentTerminatedByTPP] is
+// success, any other status returns the bank's 4xx, and a failed read
+// returns an error wrapping [ErrOutcomeUnknown], the 4xx
+// [monobank.APIError] and the read's error. An id set with
+// [ContextWithRequestID] goes with the DELETE; the read has its own. A 404
+// of that read, after a 404 with an empty body or a JSON object too, is
+// success. A 4xx is returned as it is on the first attempt and after
+// attempts refused with 429. After any other error, a timeout or a 5xx
+// included, the consent may or may not have been revoked: read its status
+// before acting.
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID)
@@ -249,17 +261,12 @@ func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	repeated, err := c.sendCounted(req, http.StatusNoContent)
-	if !repeated || !isClientError(err) {
-		return err
-	}
-	st, stErr := c.ConsentStatus(ctx, consentID)
-	if stErr != nil {
-		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
-	}
-	if st.ConsentStatus == ConsentTerminatedByTPP {
-		return nil
-	}
+	return c.remove(req, func(ctx context.Context) (bool, error) {
+		st, err := c.ConsentStatus(ctx, consentID)
+		if err != nil {
+			return false, err
+		}
 
-	return err
+		return st.ConsentStatus == ConsentTerminatedByTPP, nil
+	})
 }

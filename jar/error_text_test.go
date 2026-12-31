@@ -95,7 +95,7 @@ var refuseConn = roundTripFunc(func(*http.Request) (*http.Response, error) {
 func TestTransportErrorOmitsJarID(t *testing.T) {
 	c, err := jar.New(
 		jar.WithAPIBaseURL("https://jar.example"),
-		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 	_, err = c.ByLongID(context.Background(), longJarID)
@@ -161,27 +161,34 @@ func TestNewInsecureBaseURLErrorMasksURL(t *testing.T) {
 
 func TestUnparsableBaseURLErrorMasksURL(t *testing.T) {
 	base := "https://" + baseUser + ":" + basePass + "@jar example.com"
-	c, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base))
-	require.NoError(t, err)
+	for name, opt := range map[string]jar.Option{"api": jar.WithAPIBaseURL(base), "send": jar.WithSendBaseURL(base)} {
+		_, err := jar.New(opt)
+		assertNoUserinfo(t, err)
+		assert.ErrorIs(t, err, jar.ErrInvalidBaseURL, name)
+	}
+}
 
-	_, err = c.ByLongID(context.Background(), longJarID)
-	assertNoUserinfo(t, err)
-	assert.NotContains(t, err.Error(), longJarID)
-	var ue *url.Error
-	assert.ErrorAs(t, err, &ue)
-
-	_, err = c.ByShortID(context.Background(), "client-id")
-	assertNoUserinfo(t, err)
-	assert.ErrorAs(t, err, &ue)
+// The rules are those of the other clients: see TestWithBaseURL_checked.
+func TestNewRefusesABaseURL(t *testing.T) {
+	for _, base := range []string{
+		"", "jar.example", "//jar.example", "https://", "https:/jar.example", "https://jar.example:99999",
+		"https://" + baseUser + ":" + basePass + "@jar.example", "https://jar.example?" + basePass, "https://jar.example#" + basePass,
+	} {
+		for name, opt := range map[string]jar.Option{"api": jar.WithAPIBaseURL(base), "send": jar.WithSendBaseURL(base)} {
+			_, err := jar.New(opt)
+			assertNoUserinfo(t, err)
+			assert.ErrorIs(t, err, jar.ErrInvalidBaseURL, name+" "+base)
+		}
+	}
 }
 
 func TestTransportErrorMasksBaseURL(t *testing.T) {
 	const host = "jar.example"
-	base := "https://" + baseUser + ":" + basePass + "@" + host
+	base := "https://" + host
 
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -191,7 +198,7 @@ func TestTransportErrorMasksBaseURL(t *testing.T) {
 	var opErr *net.OpError
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
 
-	_, err = c.ByShortID(context.Background(), "client-id")
+	_, err = c.ByShortID(context.Background(), "clientid")
 	assertNoUserinfo(t, err)
 	assert.Contains(t, err.Error(), "https://"+host+"/api/handler")
 	var ue *url.Error
@@ -214,19 +221,19 @@ var jarCalls = map[string]func(c *jar.Client) error{
 		return err
 	},
 	"ByShortID": func(c *jar.Client) error {
-		_, err := c.ByShortID(context.Background(), "client-id")
+		_, err := c.ByShortID(context.Background(), "clientid")
 		return err
 	},
 }
 
 func TestTransportErrorTextMasksURL(t *testing.T) {
-	base := "https://" + baseUser + ":" + basePass + "@jar.example"
+	base := "https://jar.example"
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return nil, &urlTimeoutError{url: r.URL.String()}
 	})
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: rt}),
+		jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -258,10 +265,10 @@ func TestNestedURLErrorMasksURL(t *testing.T) {
 		fwd.RequestURI = ""
 		return (&http.Client{Transport: refuseConn}).Do(fwd)
 	})
-	base := "http://" + baseUser + ":" + basePass + "@127.0.0.1:1"
+	base := "http://127.0.0.1:1"
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: rt}),
+		jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -298,7 +305,7 @@ func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rt := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })
-			c, err := jar.New(jar.WithAPIBaseURL("https://jar.example"), jar.WithHTTPClient(&http.Client{Transport: rt}))
+			c, err := jar.New(jar.WithAPIBaseURL("https://jar.example"), jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond))
 			require.NoError(t, err)
 			require.NotPanics(t, func() { _, err = c.ByLongID(context.Background(), longJarID) })
 			require.Error(t, err)

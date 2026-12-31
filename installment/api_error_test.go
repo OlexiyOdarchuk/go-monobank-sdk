@@ -14,22 +14,22 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
 
-func TestAPIError_longMessageIsCut(t *testing.T) {
+func TestAPIError_keepsLongMessage(t *testing.T) {
 	const limit = 1024
 	body := func(message string) string { return `{"message":"` + message + `"}` }
 
 	exact := strings.Repeat("y", limit)
 	assert.Equal(t, exact, apiErrorFor(t, http.StatusBadRequest, body(exact)).Message)
-	assert.Equal(t, exact+"…", apiErrorFor(t, http.StatusBadRequest, body(exact+"y")).Message)
+	assert.Equal(t, exact+"y", apiErrorFor(t, http.StatusBadRequest, body(exact+"y")).Message)
 
 	e := apiErrorFor(t, http.StatusBadGateway, body(strings.Repeat("y", 600_000)))
-	assert.Equal(t, exact+"…", e.Message)
+	assert.Equal(t, strings.Repeat("y", 600_000), e.Message)
 	assert.Equal(t, "tr-9", e.TraceID)
 
-	// The limit falls inside a two-byte letter.
+	// A multibyte character crosses the former byte limit.
 	e = apiErrorFor(t, http.StatusBadRequest, body("y"+strings.Repeat("ї", limit)))
 	assert.True(t, utf8.ValidString(e.Message))
-	assert.Equal(t, "y"+strings.Repeat("ї", (limit-1)/2)+"…", e.Message)
+	assert.Equal(t, "y"+strings.Repeat("ї", limit), e.Message)
 }
 
 // A JSON error body can echo the request back. It must not reach
@@ -93,7 +93,7 @@ func (b *endlessBody) Close() error { return nil }
 // not with the 50 MiB one.
 func TestGuaranteeLetterPDF_errorBodyReadIsBounded(t *testing.T) {
 	body := &endlessBody{}
-	cli, err := installment.New(testStoreID, testSecret, installment.WithHTTPClient(&http.Client{
+	cli, err := installment.New(testStoreID, testSecret, installment.WithRetry(1, 0, 0), installment.WithHTTPClient(&http.Client{
 		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: body}, nil
 		}),

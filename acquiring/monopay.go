@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // MonoPayKey is the merchant's public key used to sign requests to
@@ -48,54 +51,74 @@ type MonoPayKeyListResponse struct {
 }
 
 // MonoPayKeyImport imports the merchant's public key used to sign
-// requests to the monopay widget.
+// requests to the monopay widget. A blank KeyValue returns
+// [ErrInvalidRequest] before the request.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a
+// repeat could add the key a second time. After a lost response look for
+// the key in [Client.MonoPayKeyList].
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
 	if in == nil {
 		return "", ErrNilRequest
+	}
+	if strings.TrimSpace(in.KeyValue) == "" {
+		return "", invalid("MonoPayKeyImportRequest.KeyValue is required")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-import", bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
-	var out MonoPayKeyImportResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), "", "result")
+	if err != nil {
 		return "", err
 	}
+	if blankID(out.Result.KeyID) {
+		return "", mayBeDone("", incomplete("the answer has no result.keyId"))
+	}
+
 	return out.Result.KeyID, nil
 }
 
 // MonoPayKeyDelete removes a previously imported key by its keyId.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a
+// repeat could report a deletion that worked as a failure. After a lost
+// response [Client.MonoPayKeyList] shows whether the key is still there.
+//
+// An empty or blank keyID returns [ErrEmptyID] before the request.
 func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
-	if keyID == "" {
-		return ErrEmptyID
+	if blankID(keyID) {
+		return emptyID("keyID")
 	}
 	body, err := json.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-delete", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, keyID)
 }
 
 // MonoPayKeyList returns every imported merchant key.
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/monopay/pubkey-list", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out MonoPayKeyListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.Result, nil
+	var out []MonoPayKey
+	err = c.readList(req, &out, "result", false)
+
+	return out, err
 }

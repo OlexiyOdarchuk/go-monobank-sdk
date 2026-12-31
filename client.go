@@ -14,15 +14,24 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lostanswer"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // Client-level errors.
@@ -40,16 +49,26 @@ var (
 	// [WithInsecureBaseURL].
 	ErrInsecureBaseURL = errors.New("base URL must be https for non-loopback hosts")
 	// ErrEmptyResponse indicates that a response with an expected status
-	// had no body where [Client.Do] was asked to decode JSON. A
+	// had no body, or null, where [Client.Do] was asked to decode JSON. A
 	// Content-Length: 0 body and an empty chunked one both give it. The
 	// calls of package business that return the id of what they made, or
 	// the state of a payment or a salary registry, wrap it for a body
-	// without that field too.
+	// without that field too. So do the calls of personal, corporate and
+	// bank that say so in their godoc, for a body without the field or the
+	// list they read. Package acquiring wraps it for a body without a field
+	// that the call needs, and for an errCode with an expected status.
 	ErrEmptyResponse = errors.New("monobank: empty response body")
 	// ErrResponseTooLarge indicates that a response body with an
 	// expected status was longer than the limit set by
 	// [WithMaxResponseSize].
 	ErrResponseTooLarge = errors.New("monobank: response body too large")
+	// ErrInvalidUserAgent is returned by every call of a client whose
+	// [WithUserAgentPrefix] was given a part that is empty or only spaces
+	// and tabs, or has a character other than a space and visible ASCII, or whose
+	// [WithUserAgent] was given a value that a header cannot carry: one with
+	// a line break or an ASCII control character other than a tab. Nothing
+	// is sent, and the error text does not repeat the value.
+	ErrInvalidUserAgent = errors.New("monobank: invalid User-Agent")
 )
 
 // Sentinel errors for the common HTTP statuses. [APIError.Is]
@@ -82,34 +101,34 @@ type HTTPDoer interface {
 }
 
 // APIError is returned when a monobank HTTP response does not match
-// any of the statuses the caller expected. It captures the method,
-// full URL, received and expected status codes, plus the first 256
-// characters of the body for diagnostics.
+// any of the statuses the caller expected.
 //
-// [APIError.Error] shows the route template of the URL, for example
-// /personal/statement/{account}/{from}/{to}, without the query: the
-// string often ends up in logs. The URL field keeps the request URL as
-// sent, path values and query included.
+// [APIError.Error] shows the status, the method, the route template of the
+// URL, for example /personal/statement/{account}/{from}/{to}, and the code
+// and the description of the bank, as "code: description". It does not show
+// the values in the path, the query or the body, because the string often
+// ends up in logs. fmt with every verb and slog print the same text, and
+// encoding/json writes the same data. The fields hold everything as it was
+// sent.
+//
+// A type that embeds *APIError gets its Format, LogValue and MarshalJSON too,
+// so it prints as the APIError alone: give it methods of its own, or keep the
+// error in a named field and return it from Unwrap.
 //
 // What the bank sent is printed so that the text stays on one line and
 // readable in logs: control characters, the line and paragraph separators
 // U+2028 and U+2029 and characters that are not drawn (zero-width ones,
 // bidirectional controls) are written as \n, \r, \t or \u{202e}, a
 // backslash as \\, and bytes that are not UTF-8 as U+FFFD; other text,
-// Ukrainian included, is printed as it is. A description is cut to its
-// first 512 characters, a body to its first 256 bytes, with an ellipsis.
-// The escapes are those of monobank-rs. The fields are not escaped, and
-// ErrorDescription and Body are not cut to these limits.
+// Ukrainian included, is printed as it is. A code and a description are cut
+// to their first 512 characters, with an ellipsis. The escapes are those of
+// monobank-rs. The fields are not escaped.
 //
-// If the response body is JSON of the shape {"errorDescription": "..."}
-// (the Mono error format for the personal, corporate and business
-// APIs), the [APIError.ErrorDescription] field holds the parsed message;
-// otherwise it is empty. [APIError.ErrorCode] holds the code where the
-// API sends one: corp-api as errorCode, acquiring and a webhook relay as
-// errCode, in a body {"errCode", "errText"}. The errText is not copied to
-// ErrorDescription, so [APIError.Error] shows such a body itself, with
-// the code and the text; the acquiring package parses it into its own
-// APIError. The original bytes remain in [APIError.Body].
+// [APIError.ErrorDescription] is the first of errorDescription (personal,
+// corporate and business APIs), errText (acquiring, a webhook relay) and
+// message that the body has as a text. Package openbanking fills it and
+// ErrorCode from the first message of the body. The original bytes remain
+// in [APIError.Body].
 type APIError struct {
 	Method string
 	// URL is the request URL as sent, with the values in its path and
@@ -117,9 +136,8 @@ type APIError struct {
 	URL                 string
 	StatusCode          int
 	ExpectedStatusCodes []int
-	// ErrorDescription is the value of the errorDescription field from
-	// the JSON body of the Mono response, when the body could be
-	// parsed; otherwise empty.
+	// ErrorDescription is what the bank says about the error, when the body
+	// could be parsed; otherwise empty.
 	ErrorDescription string
 	// ErrorCode is the machine-readable code from the same JSON body:
 	// the errorCode field, or errCode when errorCode is absent or gives
@@ -132,7 +150,7 @@ type APIError struct {
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
 	// 512, as in monobank-rs; its form is not checked, so it may hold
-	// control characters. Error() does not use this field.
+	// control characters.
 	//
 	// Differences from monobank-rs: the names of the fields match in any
 	// letter case (ERRCODE too), as encoding/json does, where monobank-rs
@@ -152,6 +170,13 @@ type APIError struct {
 	// at once, and the caller decides whether to come back after
 	// RetryAfter.
 	RetryAfter time.Duration
+
+	// TraceID is the Trace-Id header of the response, or empty: quote it to
+	// the support of the bank. Error() does not show it.
+	TraceID string
+
+	// page says that the response was HTML by its Content-Type.
+	page bool
 }
 
 // maxErrorBodySize bounds the body read for an [APIError]. monobank's
@@ -164,14 +189,85 @@ const maxErrorBodySize = 64 << 10
 const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
-	// ErrorCode is left out. If it is ever added, it has to be escaped
-	// here like the rest.
-	detail := banktext.Line(e.ErrorDescription)
-	if detail == "" {
-		detail = banktext.Escape(truncate(e.Body, 256))
+	code, detail := banktext.Line(e.ErrorCode), banktext.Line(e.ErrorDescription)
+	switch {
+	case code == "" && detail == "":
+		detail = "no readable message"
+	case detail == "":
+		detail = code
+	case code != "":
+		detail = code + ": " + detail
 	}
+
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
 		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes, detail)
+}
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// MarshalJSON writes the fields under their Go names, without the body, the
+// trace id and the values in the URL.
+func (e APIError) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Method              string
+		URL                 string
+		StatusCode          int
+		ExpectedStatusCodes []int
+		ErrorDescription    string
+		ErrorCode           string
+		RetryAfter          time.Duration
+	}{
+		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes,
+		banktext.Short(e.ErrorDescription), banktext.Short(e.ErrorCode), e.RetryAfter,
+	})
+}
+
+// IsEdgeBlock reports whether e is a 403 with a page instead of an answer of
+// the API: its Content-Type is text/html, or its body is neither blank nor
+// JSON. It can mean that the bank's edge has blocked the address after too
+// many requests, typically for about a day; stop calling from it. A 403 with
+// JSON or without a body is the bank refusing the request, see
+// [ErrForbidden]. The bank does not document this; the rule is that of
+// monobank-rs.
+func (e *APIError) IsEdgeBlock() bool {
+	body := bytes.TrimSpace(e.Body)
+
+	return e.StatusCode == http.StatusForbidden && (e.page || (len(body) > 0 && !json.Valid(body)))
+}
+
+// IsVPNBlocked reports whether e is a 400 with VPN_BLOCKED, which developers
+// got when the bank took their address for a VPN, a proxy or a hosting
+// provider. The bank does not document it, nor which field carries it, so
+// the code and the description are both looked at. Try another network.
+func (e *APIError) IsVPNBlocked() bool {
+	const blocked = "VPN_BLOCKED"
+
+	return e.StatusCode == http.StatusBadRequest && (e.ErrorCode == blocked || e.ErrorDescription == blocked)
+}
+
+// isHTML reports whether h has the type text/html, with any parameters.
+func isHTML(h http.Header) bool {
+	media, _, _ := strings.Cut(h.Get("Content-Type"), ";")
+
+	return strings.EqualFold(strings.TrimSpace(media), "text/html")
+}
+
+// text is a JSON string; a value of another type leaves it empty and does
+// not make the rest of the body unreadable.
+type text string
+
+// UnmarshalJSON never fails.
+func (t *text) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		*t = text(s)
+	}
+
+	return nil
 }
 
 // Is enables errors.Is(apiErr, monobank.ErrUnauthorized) and similar
@@ -191,31 +287,31 @@ func (e *APIError) Is(target error) bool {
 	return false
 }
 
-// errorBody is the part of an error body that [APIError] keeps, as Mono
-// returns it from the personal, corporate and business APIs, and the
-// errCode of acquiring and of a relay. Other sub-packages (acquiring with
-// errCode/errText, installment with message) have their own formats and
-// parse them themselves.
+// errorBody is the part of an error body that [APIError] keeps: the
+// errorDescription and errorCode of the personal, corporate and business APIs,
+// the errCode and errText of acquiring and of a relay, and message. Package
+// installment has its own client and parses its errors itself.
 type errorBody struct {
 	ErrorDescription string
 	ErrorCode        string
 }
 
-// parseErrorBody extracts errorDescription and the code, errorCode or
+// parseErrorBody extracts the description, the first of errorDescription,
+// errText and message, and the code, errorCode or
 // else errCode, from a JSON body, and cuts the code to
 // [maxErrorCodeCharacters]. Both are "" if the body is not a complete
 // JSON object or a field is missing. A field of an unexpected type is ""
 // and does not affect the others: the codes are read by [lenient.Text], and
 // for the description encoding/json decodes the rest of the object after a
-// type mismatch, so that error is not a reason to drop the result. errText
-// is left out on purpose: as a description it would take the place of the
-// body in [APIError.Error], and the code would be gone from the text.
+// type mismatch, so that error is not a reason to drop the result.
 func parseErrorBody(body []byte) errorBody {
 	if len(body) == 0 {
 		return errorBody{}
 	}
 	var wire struct {
-		ErrorDescription string       `json:"errorDescription"`
+		ErrorDescription text         `json:"errorDescription"`
+		ErrText          text         `json:"errText"`
+		Message          text         `json:"message"`
 		ErrorCode        lenient.Text `json:"errorCode"`
 		ErrCode          lenient.Text `json:"errCode"`
 	}
@@ -230,28 +326,9 @@ func parseErrorBody(body []byte) errorBody {
 	}
 
 	return errorBody{
-		ErrorDescription: wire.ErrorDescription,
+		ErrorDescription: string(cmp.Or(wire.ErrorDescription, wire.ErrText, wire.Message)),
 		ErrorCode:        banktext.First(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
 	}
-}
-
-func truncate(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	// A character that the cut would split is left out whole.
-	for i := n - 1; i >= 0 && i > n-utf8.UTFMax; i-- {
-		if !utf8.RuneStart(b[i]) {
-			continue
-		}
-		if _, size := utf8.DecodeRune(b[i:]); i+size > n {
-			n = i
-		}
-
-		break
-	}
-
-	return string(b[:n]) + "…"
 }
 
 // Client is the base HTTP transport for every monobank surface. Each
@@ -268,7 +345,7 @@ type Client struct {
 	// is printed does not show the token or key the authorizer holds.
 	auth    *auth.Authorizer
 	baseURL *url.URL
-	retry   retryPolicy
+	retry   retry.Policy
 	limiter RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
@@ -277,6 +354,11 @@ type Client struct {
 	statementPacing    time.Duration
 	statementPacingSet bool
 	userAgent          string
+	// userAgentErr is set while the last value given to
+	// [WithUserAgentPrefix] or [WithUserAgent] cannot be sent; every
+	// [Client.Do] returns it. It is apart from optErr so that a later
+	// option can replace the value.
+	userAgentErr error
 
 	// unsafeRetries allows retrying POST/PATCH without an
 	// Idempotency-Key. Default is false: methods that are not provably
@@ -302,6 +384,10 @@ type Client struct {
 	// from a deliberately-broken option, build a fresh client via
 	// [New] rather than mutating in place.
 	optErr error
+
+	// connections reports whether what c.http reports of its connections can
+	// be relied on, see [notsent.Reports]. nil means no.
+	connections func() bool
 
 	logger *slog.Logger
 	onReq  func(*http.Request)
@@ -353,7 +439,7 @@ func (c *Client) ChainResponseHook(fn func(*http.Response, error)) {
 }
 
 // SetBaseURL overrides the base URL of an already-constructed client.
-// On a parse failure it records the error in c.optErr (which surfaces
+// If uri is not a base URL (see [WithBaseURL]) it records the error in c.optErr (which surfaces
 // from the very first [Client.Do]) and leaves the previous value in
 // place. For routine code use [WithBaseURL] when constructing
 // through [New]; this method exists for sub-packages that assemble
@@ -365,21 +451,12 @@ func (c *Client) ChainResponseHook(fn func(*http.Response, error)) {
 // machine" bug for staging configs.
 func (c *Client) SetBaseURL(uri string) {
 	u, err := url.Parse(uri)
-	if err != nil || u == nil {
-		// Preserve the first option error; subsequent failures are
-		// silenced so a later good SetBaseURL can recover state.
+	problem := baseurl.Problem(uri)
+	if err != nil || problem != "" {
+		// The first option error stays, whatever is set later: a good
+		// SetBaseURL does not clear it.
 		if c.optErr == nil {
-			// The parse error quotes uri, which may hold userinfo or a
-			// secret path; only its scheme and host are shown. The
-			// *url.Error may quote it in another form than uri.
-			var pairs []string
-			for _, raw := range append([]string{uri}, redact.URLErrorURLs(err)...) {
-				if raw != "" {
-					pairs = append(pairs, raw, redact.URL(raw))
-				}
-			}
-			scrubbed := redact.Error(err, strings.NewReplacer(pairs...).Replace)
-			c.optErr = fmt.Errorf("%w: %v", ErrInvalidURL, scrubbed)
+			c.optErr = fmt.Errorf("%w: base URL: %s", ErrInvalidURL, problem)
 		}
 		return
 	}
@@ -429,30 +506,60 @@ func (c Client) StatementPacing() time.Duration {
 // [*APIError].
 //
 // The type of v selects the decoding mode:
-//   - nil — the body is discarded;
+//   - nil — the body is discarded, but a JSON object with an errCode is an
+//     [*APIError] for a request that changes something, whatever the status;
 //   - *[]byte — the raw body bytes are written into v;
 //   - io.Writer — the body is copied to the Writer;
 //   - otherwise — decoded as JSON into v. An empty body is then an
 //     error wrapping [ErrEmptyResponse], except for 204 No Content and
 //     HEAD, which have no body by definition. Endpoints that document
-//     no body pass nil.
+//     no body pass nil. null is an error wrapping [ErrEmptyResponse] too,
+//     except into a *[json.RawMessage], which gets it as it is. Data after
+//     the value is an error.
+//
+// Accept is application/json unless req has one of its own.
 //
 // A body with an expected status that is longer than the limit of
 // [WithMaxResponseSize] is an error wrapping [ErrResponseTooLarge]; in
 // io.Writer mode the Writer has by then received the bytes up to the
 // limit.
 //
+// If such a body breaks off, the call is retried as after any failure of
+// the network, see [WithRetry]. A Writer gets the body of the last attempt
+// only if it has Len() int and Truncate(int), as [bytes.Buffer] does; one
+// without them that has already received a part gets the error instead. A
+// type that embeds a bytes.Buffer is truncated as well, but state of its
+// own is not reset. A request that changes something (not GET, HEAD,
+// OPTIONS or a read-only POST) succeeds if the part that came is a whole
+// JSON object, list or string, except into a Writer.
+//
+// The error of a request that changes something says once that the operation
+// may have been done, unless the bank refused it or [NotSent] is true: after
+// a lost answer, a time-out, a 408, a 5xx, a success status that was not
+// expected or an answer that cannot be used. A 4xx, 429 included, is a refusal
+// and says it only if an earlier attempt of the call ended in one of these
+// ways; so does a failure to connect. For an unusable answer into a Writer the
+// caller has to say it. The error then wraps the [*APIError] or the
+// [*net/url.Error]: use [errors.As], not a type assertion. [os.IsTimeout] and
+// err.(net.Error) are false for it: use [errors.As] with a [net.Error] or
+// errors.Is(err, context.DeadlineExceeded).
+//
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
-// turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
-// whose endpoint is not safe to repeat sends its request once and says
-// so in its godoc. Context cancellation exits immediately.
+// turns retries off, and says what is retried after a failure of the
+// network): GET, HEAD, PUT, DELETE and OPTIONS requests,
+// the read-only POST of the salary registry recipient search, of
+// personal.Client.PaymentStatus and of
+// corporate.Client.RegistrationStatus, and other POST and
+// PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
+// is not safe to repeat sends its request once and says so in its
+// godoc. Context cancellation exits immediately.
 //
 // Below this loop net/http's transport may repeat a request by itself.
-// Do stops that for a POST or PATCH that, once the request hooks have
-// run, has neither an Idempotency-Key nor an X-Idempotency-Key header
-// and is sent without [WithUnsafeRetries]. With a body, such a request
+// Do stops that for a write via POST or PATCH that, once the request
+// hooks have run, has neither an Idempotency-Key nor an
+// X-Idempotency-Key header and is sent without [WithUnsafeRetries]. With
+// a body, such a request
 // reaches the transport with a nil GetBody; without one, its context
 // carries an [net/http/httptrace.ClientTrace], and a stopped repeat is
 // an error that is not [context.Canceled]. The two layers do not decide
@@ -465,12 +572,21 @@ func (c Client) StatementPacing() time.Duration {
 // resolution, error mapping) instead of reimplementing it. Pass an
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
+//
+// Invalid header and trailer names or values already present on the
+// request are refused before the transport. The error for a value names
+// its header or trailer, the error for a name does not quote it, and
+// neither carries the value. An invalid User-Agent value matches
+// [ErrInvalidUserAgent]. Headers added during authorization or by a
+// request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
-		return c.do(&progress{}, req, v, expectedStatusCodes)
+		p := progress{}
+
+		return p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	}
 	p := progress{ctx: req.Context(), stage: "the client refused the request"}
-	err := c.do(&p, req, v, expectedStatusCodes)
+	err := p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	if err != nil {
 		// Counts only if no attempt reached the transport, see attempt.
 		notsent.Report(p.ctx, err, p.stage)
@@ -479,25 +595,70 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	return err
 }
 
-// progress is what [Client.Do] has to say about a call to the tracker of
-// package notsent, if its caller set one.
+// progress is what [Client.Do] keeps for one call beside its request: what it
+// has to say to the tracker of package notsent, if its caller set one, and
+// what it took out of the request's context.
 type progress struct {
 	// ctx is the caller's: a request hook or an authorizer may replace the
 	// request's.
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
+	// call is what [NotSent] will say of the error.
+	call notsent.Call
+	// errorMessage reads the message of an error body, if the API has its own
+	// way to spell it.
+	errorMessage errmessage.Reader
+	// header gets the headers of an answer with an expected status, if the
+	// call asked for them.
+	header *http.Header
+	// undo takes back what an attempt wrote to the caller's writer.
+	undo func()
+	// pending says that the last attempt may have been carried out, earlier that
+	// one before it may.
+	pending, earlier bool
+	// told says that the caller words the last error itself.
+	told bool
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
 	if c.optErr != nil {
 		return c.optErr
 	}
+	if c.userAgentErr != nil {
+		if req != nil && req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return c.userAgentErr
+	}
 	if req == nil {
 		return ErrEmptyRequest
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if check := basecheck.From(req.Context()); check != nil {
+		if err := check(c.baseURL); err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return err
+		}
+	}
+	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
+	if err := c.checkToken(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	if len(expectedStatusCodes) == 0 {
 		expectedStatusCodes = []int{http.StatusOK}
@@ -507,12 +668,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if err != nil {
 		return fmt.Errorf("parse request URL: %w", err)
 	}
-	// Reject an absolute URL in req.URL — otherwise [url.URL.ResolveReference]
-	// would silently let the caller bypass c.baseURL and send the
-	// request to any host. Sub-packages always construct path-only
-	// requests (NewRequestWithContext + "/personal/..."), so this guard
-	// catches a misuse not a normal flow.
-	if target.IsAbs() {
+	// A target is a path on the base URL; one with a scheme or a host of its
+	// own is refused.
+	if target.IsAbs() || target.Host != "" || target.User != nil {
 		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, templateURL(target))
 	}
 	// Resolve against scheme and host only: the base URL's path is a
@@ -521,8 +679,11 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	host.Path, host.RawPath = "", ""
 	route := host.ResolveReference(target)
 	req.URL = route
-	if req.Header.Get("Content-Type") == "" && req.Body != nil {
+	if req.Header.Get("Content-Type") == "" && req.Body != nil && req.Body != http.NoBody {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
 	}
 	if req.Header.Get("User-Agent") == "" {
 		ua := c.userAgent
@@ -551,36 +712,68 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
+	// What a sub-package put into the context is for this call alone. A hook
+	// can reuse the request context for a different endpoint, so none of it
+	// stays there. Explicit caller keys still follow it.
+	//
+	// The rules of the repeats are asked now too: a key that a hook sets may be
+	// a new one for each attempt, which protects from nothing.
+	r := rules{marked: noretry.Is(req.Context()), retry: c.shouldRetry(req)}
+	r.again = r.retry && repeatable(req)
+	r.ownWords = lostanswer.MayRepeat(req)
+	r.repeat = r.again || r.retry && r.ownWords
+	r.keyed = req.Header.Get("Idempotency-Key") != ""
+	routeKey := limitkey.From(req.Context())
+	p.errorMessage = errmessage.From(req.Context())
+	p.header = answerheader.From(req.Context())
+	// A handler's key fetch neither waits for a slot nor takes one of the
+	// caller's: the bank waits only seconds for the handler's answer.
+	limiter := c.limiter
+	if keyfetch.Is(req) {
+		limiter = nil
+	}
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || r.marked ||
+		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
+		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
+		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
+		ctx = noretry.Without(notsent.Untrack(ctx))
+		own := req.WithContext(ctx)
+		if readpost.Is(req) {
+			readpost.Mark(own) // the mark is for one *http.Request
+		}
+		req = own
+	}
+
 	// limiter.Wait is called inside attemptFn so retries also consume
 	// a token. Without that, a burst of retries after a 502/429 would
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
 	attemptFn := func() error {
-		if c.limiter != nil {
-			if err := c.limiter.Wait(req.Context()); err != nil {
+		if limiter != nil {
+			ctx := req.Context()
+			if routeKey != "" {
+				ctx = limitkey.With(ctx, routeKey)
+			}
+			if err := limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
-				return &limiterError{err: err}
+				return &retry.Final{Err: err}
 			}
 		}
 
-		return c.attempt(p, req, route, v, expectedStatusCodes)
-	}
-	policy := c.retry
-	if !c.shouldRetry(req) {
-		policy = retryPolicy{} // one attempt
+		return c.attempt(p, req, route, v, expectedStatusCodes, r)
 	}
 
-	return policy.run(req.Context(), attemptFn)
+	return p.withOutcome(c.retry.Run(req.Context(), attemptFn), r)
 }
 
-// shouldRetry reports whether req may be automatically retried on a
-// transient failure. A request a sub-package marked with
+// shouldRetry reports whether req may be automatically retried after a
+// transient status. A request a sub-package marked with
 // [noretry.With] is never retried: the method alone does not say
 // whether an endpoint is safe to repeat, and neither the header nor
 // [WithUnsafeRetries] overrides the mark. Otherwise
 // GET/HEAD/PUT/DELETE/OPTIONS are retried (idempotent per HTTP
-// semantics), and POST/PATCH only when the caller explicitly set
+// semantics), and unmarked POST/PATCH only when the caller explicitly set
 // Idempotency-Key or via [WithUnsafeRetries]. The header is the
 // caller's statement that the endpoint deduplicates by it; only
 // corp-api documents one (see [WithUnsafeRetries]).
@@ -592,10 +785,19 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
 		return true
 	case http.MethodPost, http.MethodPatch:
-		return c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
+		return readpost.Is(req) || c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
 	default:
 		return false
 	}
+}
+
+// repeatable reports whether req, which [Client.shouldRetry] allows to retry
+// after a status, may be sent again after a failure of the network too: a
+// read, or a call with an Idempotency-Key. Such a failure leaves open whether
+// the server got the request. For a DELETE, a PUT and a write under
+// [WithUnsafeRetries] it is therefore returned to the caller.
+func repeatable(req *http.Request) bool {
+	return readOnly(req.Method) || readpost.Is(req) || req.Header.Get("Idempotency-Key") != ""
 }
 
 // keylessPost reports whether req is a POST or PATCH that has no
@@ -617,9 +819,63 @@ func readOnly(method string) bool {
 	}
 }
 
-// attempt sends req once. route is the request URL without the base
-// URL's path prefix.
-func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
+// checkRequestHeaders follows net/http's transport checks. Once the
+// transport has been called a failed write has an uncertain outcome.
+func checkRequestHeaders(req *http.Request) error {
+	if err := checkHeaderFields("header", req.Header); err != nil {
+		return err
+	}
+	return checkHeaderFields("trailer", req.Trailer)
+}
+
+func checkHeaderFields(kind string, headers http.Header) error {
+	for name, values := range headers {
+		// RFC 9110 section 5.1: a field name is a nonempty token.
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		}) {
+			return fmt.Errorf("monobank: invalid request %s name", kind)
+		}
+		for _, value := range values {
+			if strings.ContainsFunc(value, notInHeader) {
+				if strings.EqualFold(name, "User-Agent") {
+					return ErrInvalidUserAgent
+				}
+				// The name is a valid token here, so it is safe to quote.
+				return fmt.Errorf("monobank: invalid value of request %s %s", kind, name)
+			}
+		}
+	}
+	return nil
+}
+
+// rules are what a call allows, asked before its first attempt.
+type rules struct {
+	marked bool // by [noretry.With]: sent once
+	retry  bool // after a transient status
+	repeat bool // after a request that got no answer too
+	again  bool // after an answer that broke off too
+	keyed  bool // it has an Idempotency-Key, the caller's and not a hook's
+	// ownWords is of the calls of package repeated, which says itself what a 4xx
+	// after an attempt that may have been carried out means.
+	ownWords bool
+}
+
+// attempt sends req once. route is the request URL without the base URL's
+// path prefix. A failure worth another attempt is a [*retry.Transient]: a
+// transient status if r.retry, a failure of the network if r.repeat
+// (r.again if the answer broke off), and a failure to connect whatever the
+// request, one that is sent once included, if the transport can be relied
+// on to report it.
+func (c *Client) attempt(
+	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
+) error {
+	if p.undo != nil {
+		p.undo()
+		p.undo = nil
+	}
+	p.earlier, p.pending, p.told = p.earlier || p.pending, false, false
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -637,21 +893,39 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	if c.onReq != nil {
 		c.onReq(req)
 	}
+	err := checkRequestHeaders(req)
+	if err == nil {
+		if err = req.Context().Err(); err != nil {
+			p.stage = "the context had ended"
+		}
+	}
+	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		// Complete the hook pair, including tracing spans.
+		if c.onResp != nil {
+			c.onResp(nil, &attemptError{err: err, req: req})
+		}
+		return err
+	}
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
 			slog.String("method", req.Method),
-			slog.String("url", withoutQuery(req.URL)))
+			slog.String("url", templateURL(req.URL)))
 	}
 
 	// net/http's transport has retries of its own below this client's.
 	// Checked here, after the hooks, because they may set the key.
 	send := req
-	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
+	keyless := keylessPost(req)
 	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case !marked && (c.unsafeRetries || !keyless):
+	case !r.marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
 		// The transport may repeat it.
 	case hasBody || !keyless:
-		noretry.DisableReplay(req)
+		// A copy, so that a next attempt can reopen the body.
+		send = req.WithContext(req.Context())
+		noretry.DisableReplay(send)
 	default:
 		guarded, cancel := noretry.Guard(req)
 		// Deferred before the response body is closed, so it runs after.
@@ -659,17 +933,25 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		send = guarded
 	}
 
+	send, conn := notsent.Watch(send)
+
 	start := time.Now()
 	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
+	p.call.Attempted(rawErr, conn, c.connections)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	if !readOnly(req.Method) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
+	write := !readOnly(req.Method) && !readpost.Is(req)
+	if write && !unconnected && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
+	open := write && !unconnected && (rawErr != nil || mayBeDone(resp.StatusCode))
+	notsent.Attempted(p.ctx, open)
+	p.pending = open
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
-	err := redactError(rawErr, req.URL)
+	err = redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		hookErr := err
@@ -688,13 +970,17 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		} else {
 			c.logger.Debug("monobank: http response",
 				slog.String("method", req.Method),
-				slog.String("url", withoutQuery(req.URL)),
+				slog.String("url", templateURL(req.URL)),
 				slog.Int("status", resp.StatusCode),
 				slog.Duration("duration", dur))
 		}
 	}
 
 	if err != nil {
+		if (r.repeat || unconnected) && p.ctx.Err() == nil {
+			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
+		}
+
 		return err
 	}
 	defer resp.Body.Close()
@@ -703,38 +989,120 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		// The status is what matters here, so a longer body is cut, not
 		// turned into a different error: errors.Is against the sentinels
 		// and retries of 5xx and 429 keep working behind a proxy page.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
-		parsed := parseErrorBody(body)
-		retryAfter := parseRetryAfter(resp.Header)
-		apiErr := &APIError{
-			Method:              req.Method,
-			URL:                 req.URL.String(),
-			StatusCode:          resp.StatusCode,
-			ExpectedStatusCodes: expectedStatusCodes,
-			ErrorDescription:    parsed.ErrorDescription,
-			ErrorCode:           parsed.ErrorCode,
-			Body:                body,
+		body, cut := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		if cut != nil {
+			notsent.CutErrorBody(p.ctx)
 		}
-		if retryAfter > 0 {
-			apiErr.RetryAfter = retryAfter
-		}
-		if isTransientStatus(resp.StatusCode) {
-			return &transientStatus{
-				code:       resp.StatusCode,
-				retryAfter: retryAfter,
-				cause:      apiErr,
-			}
+		apiErr := p.apiError(req, resp, body, expectedStatusCodes)
+		if r.retry && isTransientStatus(resp.StatusCode) {
+			return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 		return apiErr
 	}
 
-	return c.readBody(req, resp, v)
+	if p.header != nil {
+		*p.header = resp.Header.Clone()
+	}
+
+	if failed := c.readBody(p, req, resp, v, write); failed != nil {
+		if failed.refusal != nil {
+			return p.apiError(req, resp, failed.refusal, expectedStatusCodes)
+		}
+		// The answer had an expected status, so the text says which it was.
+		err := fmt.Errorf("%s of %s %s (HTTP %d): %w",
+			failed.doing, req.Method, templateURL(req.URL), resp.StatusCode, failed.cause)
+		// A caller that gave a writer sees what came and says it in its own words.
+		_, p.told = v.(io.Writer)
+		if failed.cut && r.again && p.ctx.Err() == nil {
+			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// apiError is the error of an answer to req that has body.
+func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte, expectedStatusCodes []int) *APIError {
+	parsed := parseErrorBody(body)
+	apiErr := &APIError{
+		Method:              req.Method,
+		URL:                 req.URL.String(),
+		StatusCode:          resp.StatusCode,
+		ExpectedStatusCodes: expectedStatusCodes,
+		ErrorDescription:    parsed.ErrorDescription,
+		ErrorCode:           parsed.ErrorCode,
+		Body:                body,
+		TraceID:             resp.Header.Get("Trace-Id"),
+		page:                isHTML(resp.Header),
+	}
+	if read := p.errorMessage; read != nil {
+		if code, text := read(body); code != "" || text != "" {
+			apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
+			apiErr.ErrorDescription = text
+		}
+	}
+	if retryAfter := retry.ParseHint(resp.Header); retryAfter > 0 {
+		apiErr.RetryAfter = retryAfter
+	}
+
+	return apiErr
+}
+
+// withOutcome adds to err, with which a call that changes something ended,
+// that the operation may have been done, if an attempt leaves that open.
+func (p *progress) withOutcome(err error, r rules) error {
+	var answer *APIError
+	note := "; the operation may have been done"
+	switch {
+	case err == nil || p.told:
+		return err
+	case p.pending:
+	case !p.earlier:
+		return err
+	case r.ownWords && errors.As(err, &answer) && answer.StatusCode >= 400 && answer.StatusCode <= 499:
+		return err
+	default:
+		note += " by an earlier attempt"
+	}
+	if r.keyed {
+		note += ": repeat it only with the same Idempotency-Key"
+	}
+
+	return fmt.Errorf("%w%s", err, note)
+}
+
+// mayBeDone reports whether a write that got an answer with status may have
+// been carried out. Unlike [notsent.Refusal] it takes a 429 for a refusal.
+func mayBeDone(status int) bool {
+	return status < 400 || status == http.StatusRequestTimeout || status >= 500
+}
+
+// blank reports whether what a decoder has read and not used is only space.
+func blank(rest io.Reader) bool {
+	b, err := io.ReadAll(rest)
+
+	return err == nil && len(bytes.TrimSpace(b)) == 0
+}
+
+// answerError is a failure to read an answer: what was being done, and why
+// it failed.
+type answerError struct {
+	doing string
+	cause error
+	// cut says that the body broke off and that the next attempt can start
+	// anew. A body over the limit is not cut: the next one would be as long.
+	cut bool
+	// refusal is a whole body with an errCode, where the call has no data to
+	// return.
+	refusal []byte
 }
 
 // readBody reads the body of a response with an expected status into v
 // (see [Client.Do] for the modes). Its errors go through [redactError],
-// as transport errors do.
-func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
+// as transport errors do. write says that the request changes something.
+func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v any, write bool) *answerError {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
 	// Draining lets net/http reuse the connection. It goes through the
@@ -749,34 +1117,95 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 
 	switch out := v.(type) {
 	case nil:
-		drain()
+		if !write {
+			drain()
+			return nil
+		}
+		// The bank says "done" with the whole answer: the part that did not
+		// come could have held an error.
+		b, err := io.ReadAll(body)
+		if err != nil && !jsonfield.Whole(b) {
+			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
+		}
+		if lenient.ErrCode(b) != "" {
+			return &answerError{refusal: b}
+		}
 		return nil
 	case *[]byte:
 		b, err := io.ReadAll(body)
-		if err != nil {
-			return fmt.Errorf("read response body: %w", redactError(err, req.URL))
+		if err != nil && !(write && jsonfield.Whole(b)) {
+			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
 		*out = b
 		return nil
 	case io.Writer:
-		if _, err := io.Copy(out, body); err != nil {
-			return fmt.Errorf("copy response body: %w", redactError(err, req.URL))
+		// The next attempt must not add to what this one wrote.
+		back, _ := v.(interface {
+			Len() int
+			Truncate(n int)
+		})
+		if back != nil {
+			had := back.Len()
+			p.undo = func() { back.Truncate(had) }
+		}
+		if n, err := io.Copy(out, body); err != nil {
+			again := body.cut() && (n == 0 || back != nil)
+			// A package that takes what came needs no other answer.
+			if part, ok := v.(interface{ WholeAnswer() bool }); ok && part.WholeAnswer() {
+				again = false
+			}
+			return &answerError{doing: "copy response body", cause: redactError(err, req.URL), cut: again}
 		}
 		return nil
 	default:
 		// Decode gives io.EOF only when the body has no JSON value at
 		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
 		// 0 and an empty chunked body thus end up here alike.
-		if err := json.NewDecoder(body).Decode(v); err != nil {
-			if errors.Is(err, io.EOF) {
-				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
+		const doing = "decode response"
+		var value json.RawMessage
+		var in io.Reader = body
+		if write {
+			// What came before a break counts only if it is whole.
+			b, err := io.ReadAll(body)
+			if err != nil && !jsonfield.Whole(b) {
+				return &answerError{doing: doing, cause: redactError(err, req.URL), cut: body.cut()}
 			}
-			return fmt.Errorf("decode response: %w", redactError(err, req.URL))
+			in = bytes.NewReader(b)
+		}
+		dec := json.NewDecoder(in)
+		if err := dec.Decode(&value); err != nil {
+			if errors.Is(err, io.EOF) {
+				return &answerError{doing: doing, cause: ErrEmptyResponse}
+			}
+
+			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: body.cut()}
+		}
+		if string(value) == "null" {
+			if _, raw := v.(*json.RawMessage); !raw {
+				return &answerError{doing: doing, cause: errNullAnswer}
+			}
+		}
+		// The value is whole here. What ends the body after it, a broken
+		// connection included, does not take it back.
+		var more json.RawMessage
+		if err := dec.Decode(&more); err == nil || !blank(dec.Buffered()) {
+			return &answerError{doing: doing, cause: errDataAfterJSON}
 		}
 		drain()
+		if err := jsonfield.Unmarshal(value, v); err != nil {
+			return &answerError{doing: doing, cause: err}
+		}
+
 		return nil
 	}
 }
+
+// errNullAnswer and errDataAfterJSON are answers with an expected status
+// that do not hold the one JSON value the call was made for.
+var (
+	errNullAnswer    = fmt.Errorf("%w: the answer is null", ErrEmptyResponse)
+	errDataAfterJSON = errors.New("data after the JSON value")
+)
 
 // defaultMaxResponseSize is the limit of [WithMaxResponseSize] when the
 // option is not used. It is far above any statement page or PDF the
@@ -801,9 +1230,24 @@ type limitedReader struct {
 	r     io.Reader
 	left  int64
 	limit int64
+	err   error // that ended the body, io.EOF included
+}
+
+// cut reports whether the body broke off.
+func (l *limitedReader) cut() bool {
+	return l.err != nil && l.err != io.EOF && !errors.Is(l.err, ErrResponseTooLarge) //nolint:errorlint // io.EOF is never wrapped here
 }
 
 func (l *limitedReader) Read(p []byte) (int, error) {
+	n, err := l.read(p)
+	if err != nil {
+		l.err = err
+	}
+
+	return n, err
+}
+
+func (l *limitedReader) read(p []byte) (int, error) {
 	if l.left <= 0 {
 		var probe [1]byte
 		n, err := l.r.Read(probe[:])
@@ -837,6 +1281,25 @@ func addPathPrefix(u, base *url.URL) error {
 		return fmt.Errorf("%w: base URL path: %v", ErrInvalidURL, err)
 	}
 	u.Path, u.RawPath = p, escaped
+
+	return nil
+}
+
+// checkToken refuses a token that cannot be one before the call takes a slot
+// of the limiter. Only an authorizer that does nothing but set a token is
+// asked: another one may sign, which belongs to an attempt.
+func (c *Client) checkToken(req *http.Request) error {
+	if c.auth == nil {
+		return nil
+	}
+	switch (*c.auth).(type) {
+	case auth.Personal, interface{ OnlySetsToken() }:
+		probe := req.WithContext(req.Context())
+		probe.Header = http.Header{}
+		if err := (*c.auth).SetAuth(probe); err != nil {
+			return fmt.Errorf("SetAuth: %w", err)
+		}
+	}
 
 	return nil
 }

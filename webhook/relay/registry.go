@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -117,14 +118,43 @@ func (a *api) live(g *registration, now time.Time) bool {
 	return k != nil && !k.expired(now)
 }
 
-// passes reports whether g gets the event e now. a.mu is held.
+// queueKey is the key id, also while its revocation is being saved: its
+// events are still queued then. Access checks and new pulls use a.keys
+// alone. a.mu is held.
+func (a *api) queueKey(id string) *apiKey {
+	if k := a.keys[id]; k != nil {
+		return k
+	}
+
+	return a.revoked[id]
+}
+
+// passes reports whether the queue accepts e. a.mu is held.
 func (a *api) passes(g *registration, e *event, now time.Time) bool {
-	if g.off() || !a.live(g, now) || !g.filter.matches(e) {
+	if g.off() || a.refusal(g, e) != "" {
 		return false
 	}
-	k := a.keys[g.owner]
+	k := a.queueKey(g.owner)
 
-	return k == nil || k.meta.scope.matches(e)
+	return k == nil || !k.expired(now)
+}
+
+// refusal is why the filter of g or the scope of its key does not let e
+// through, "" if they do. a.mu is held.
+func (a *api) refusal(g *registration, e *event) string {
+	if !g.filter.matches(e) {
+		return whyFilter
+	}
+	if !validKeyID(g.owner) {
+		return ""
+	}
+	if k := a.queueKey(g.owner); k == nil {
+		return whyKeyGone
+	} else if !k.meta.scope.matches(e) {
+		return whyScope
+	}
+
+	return ""
 }
 
 // slotsUsed is how many slots owner has taken. a.mu is held.
@@ -162,60 +192,147 @@ func (r *Relay) registrations(live bool) []registration {
 	return out
 }
 
-// matching returns the targets that get e.
-func (r *Relay) matching(e *event) []*target {
-	var out []*target
+// choose returns the targets that get e, and apart from them those whose
+// filter lets it through but whose Match has no answer in asked. With the
+// API a.mu is held.
+func (r *Relay) choose(e *event, asked matchAnswers, now time.Time) (wanted, unasked []*target) {
+	add := func(t *target) {
+		yes, known := asked[t]
+		switch {
+		case t.match == nil || yes:
+			wanted = append(wanted, t)
+		case !known:
+			unasked = append(unasked, t)
+		}
+	}
 	a := r.api
 	if a == nil {
 		for _, t := range r.targets {
 			if t.filter.matches(e) {
-				out = append(out, t)
+				add(t)
 			}
 		}
 
-		return out
+		return wanted, unasked
 	}
-	now := time.Now()
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.passes(&a.targets[i], e, now) {
-			out = append(out, a.targets[i].target)
+			add(a.targets[i].target)
 		}
 	}
 
-	return out
+	return wanted, unasked
 }
 
-// stillGets reports whether t gets e now: it is asked before each
-// attempt, because a retry may be due after the key was revoked or the
-// target changed.
-func (r *Relay) stillGets(t *target, e *event) bool {
+// stillGets returns why t does not get e now, "" if it does: it is asked
+// before each attempt, because a retry may be due after the key was revoked
+// or the target changed. expired is whether t's key has expired; then t gets
+// nothing. Both are one look: a change in between would lose the event.
+func (r *Relay) stillGets(t *target, e *event) (refusal string, expired bool) {
 	a := r.api
 	if a == nil {
-		return true
+		return "", false
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.targets[i].target == t {
-			return a.passes(&a.targets[i], e, time.Now())
+			k := a.queueKey(a.targets[i].owner)
+
+			return a.refusal(&a.targets[i], e), k != nil && k.expired(time.Now())
 		}
 	}
 
-	return false
+	// It closed under the hold of a.mu that took it out of the list, and
+	// closing has counted the job, as it does when a target is paused.
+	return whyRemoved, false
 }
 
-// close drops what t has queued. A target that is removed gets nothing
-// more; a paused one does after reopen.
-func (t *target) close(removed bool) {
+// keyOf returns the key t belongs to, also while its revocation is being
+// saved; nil for a target without one. a.mu is held.
+func (a *api) keyOf(t *target) *apiKey {
+	for i := range a.targets {
+		if a.targets[i].target == t {
+			return a.queueKey(a.targets[i].owner)
+		}
+	}
+
+	return nil
+}
+
+// keyExpired reports whether t belongs to a key that has expired.
+func (r *Relay) keyExpired(t *target) bool {
+	a := r.api
+	if a == nil {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	k := a.keyOf(t)
+
+	return k != nil && k.expired(time.Now())
+}
+
+// dropExpiredKey does what dropExpired does, for the key of t only: the
+// worker of t reports it, and is not to wait for reports about others. It
+// first waits for the change being saved, which may give the key more time;
+// then nothing is dropped. It writes nothing itself: the state file loses
+// the key at its next write, and New drops an expired one.
+func (r *Relay) dropExpiredKey(t *target) {
+	a := r.api
+	if err := a.lockChanges(r.ctx); err != nil {
+		return // Shutdown ran out of time
+	}
+	defer a.unlockChanges()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// One that is being revoked is not in a.keys: its targets are on hold,
+	// and RevokeKey drops them or brings the key back.
+	if k := a.keyOf(t); k != nil && a.keys[k.id] == k && k.expired(time.Now()) {
+		delete(a.keys, k.id)
+		a.forgetTargets(k.id)
+	}
+}
+
+// close drops what t has queued, and returns the reports of it: one of how
+// many events that was, with those taken from the queue whose attempt has
+// not begun to send, after those of what changes had dropped before. A
+// target that is removed gets nothing more; a paused one does after reopen.
+func (t *target) close(removed bool, why string) []error {
 	t.mu.Lock()
 	t.removed = t.removed || removed
-	t.paused = true
-	t.dropped += uint64(len(t.waiting))
-	t.waiting = nil
+	t.paused, t.why = true, why
+	n := len(t.waiting) + len(t.starting)
+	t.dropped += uint64(n)
+	for _, j := range t.starting {
+		j.lost = true
+	}
+	t.waiting, t.starting = nil, nil
+	reports := t.takeRefused()
 	t.mu.Unlock()
 	t.signal() // the worker ends once nothing is in flight
+	if n > 0 {
+		reports = append(reports, queueDroppedError(t, n, why))
+	}
+
+	return reports
+}
+
+// Why a target lost events of its queue; also whyKeyGone and whyScope.
+const (
+	whyRemoved = "the target was removed"
+	whyPaused  = "the target was paused"
+	whyFilter  = "the target's filter no longer lets them through"
+)
+
+func queueDroppedError(t *target, n int, why string) error {
+	return fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why)
+}
+
+// closeQueue closes t, for good if it is removed. What it had queued is one
+// report, made with the other warnings of the change. a.changing is held.
+func (a *api) closeQueue(t *target, removed bool, why string) {
+	a.warnings = append(a.warnings, t.close(removed, why)...)
 }
 
 // forgive forgets since when t has failed.
@@ -241,7 +358,7 @@ func (a *api) forgetTargets(owner string) {
 		if g.owner != owner {
 			return false
 		}
-		g.target.close(true)
+		a.closeQueue(g.target, true, whyKeyGone)
 
 		return true
 	})
@@ -251,10 +368,18 @@ func (a *api) forgetTargets(owner string) {
 // list, under a.mu, and returns it changed; the change is in memory only
 // once the state file has it, and an error leaves everything as it was.
 func (a *api) changeTargets(ctx context.Context, edit func([]registration) ([]registration, error)) error {
+	return a.changeTargetsThen(ctx, a.reportAll, edit)
+}
+
+// changeTargetsThen is changeTargets that gives the warnings of the change,
+// once it has ended, to report.
+func (a *api) changeTargetsThen(ctx context.Context, report func([]error),
+	edit func([]registration) ([]registration, error),
+) error {
 	if err := a.startChange(ctx); err != nil {
 		return err
 	}
-	defer a.unlockChanges()
+	defer func() { report(a.endChange()) }()
 
 	return a.applyTargets(edit)
 }
@@ -264,24 +389,46 @@ func (a *api) applyTargets(edit func([]registration) ([]registration, error)) er
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	next, err := edit(slices.Clone(a.targets))
-	a.mu.Unlock()
 	if err != nil {
+		a.mu.Unlock()
+
 		return err
 	}
+	known := make(map[*target]bool, len(a.targets))
+	for _, g := range a.targets {
+		known[g.target] = true
+	}
+	kept := make(map[*target]bool, len(next))
+	refilled := make(map[string]bool) // owners whose slot gets a new target
+	for _, g := range next {
+		kept[g.target] = true
+		if g.slot && !known[g.target] {
+			refilled[g.owner] = true
+		}
+	}
+	for _, g := range a.targets {
+		// A target that another URL replaces is not held: the new one gets
+		// no events before the save, and what the old one held would be
+		// lost with it.
+		if !kept[g.target] && !(g.slot && refilled[g.owner]) {
+			g.target.hold()
+			defer g.target.release()
+		}
+	}
+	a.mu.Unlock()
 	if err := a.save(nil, next); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.publish(next)
+	a.publish(next, kept)
 
 	return nil
 }
 
 // publish puts next in memory in place of a.targets, and tells the queues.
 // a.changing is held, and a.mu for writing.
-func (a *api) publish(next []registration) {
-	kept := make(map[*target]bool, len(next))
+func (a *api) publish(next []registration, kept map[*target]bool) {
 	next = slices.DeleteFunc(next, func(g registration) bool {
 		// The write that saved next saved the revocation of this key too.
 		gone := validKeyID(g.owner) && a.keys[g.owner] == nil && a.revoked[g.owner] == nil
@@ -293,18 +440,22 @@ func (a *api) publish(next []registration) {
 	for _, g := range a.targets {
 		was[g.target] = g.off()
 		if !kept[g.target] {
-			g.target.close(true)
+			a.closeQueue(g.target, true, whyRemoved)
 		}
 	}
 	for i := range next {
 		g := &next[i]
+		if _, existing := was[g.target]; !existing && a.revoked[g.owner] != nil {
+			// Registration was already being saved when revocation began.
+			g.target.hold()
+		}
 		if g.recovered {
 			g.recovered = false
 			g.target.forgive()
 		}
 		switch {
 		case g.off() && !was[g.target]:
-			g.target.close(false)
+			a.closeQueue(g.target, false, whyPaused)
 		case !g.off() && was[g.target]:
 			g.target.reopen()
 		}
@@ -333,7 +484,7 @@ func (r *Relay) removeFailing(t *target) {
 	case err != nil:
 		r.reportError(err)
 	case removed:
-		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", t.host, a.failureTTL))
+		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", banktext.Line(t.host), a.failureTTL))
 	}
 }
 
@@ -400,9 +551,10 @@ func (g *registration) stored() storedTarget {
 }
 
 // restoreTargets puts the targets of the state file in memory; a.keys is
-// loaded already. One that the options no longer allow is held back, not
-// dropped, with a warning: a wrong option must not lose somebody's
-// registration, nor keep the relay from starting.
+// loaded already. One that the options, or the rules for a URL, no longer
+// allow is held back, not dropped, with a warning: a wrong option or a newer
+// version must not lose somebody's registration, nor keep the relay from
+// starting.
 func (a *api) restoreTargets(rows []storedTarget) error {
 	ids := make(map[string]bool, len(rows))
 	for i := range rows {
@@ -423,14 +575,14 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 				return invalid("the owner is not a key in the file")
 			}
 		}
-		t, aerr := a.newDynamicTarget(s.Owner, s.URL)
-		if aerr != nil {
-			return invalid(aerr.text)
-		}
 		u, err := url.Parse(s.URL)
-		if err != nil {
-			return invalid("the URL cannot be parsed")
+		if err != nil || u.Host == "" {
+			return invalid("the URL cannot be parsed or has no host")
 		}
+		// Not newDynamicTarget, which refuses a URL that an earlier version
+		// took: notAllowed below refuses it too, and holds the target back.
+		t := targetAt(u, Target{URL: s.URL})
+		a.asDynamic(t, s.Owner)
 		for j := range a.targets {
 			if g := &a.targets[j]; g.owner == s.Owner && g.slot == s.Slot && sameURL(u, g.target.url) {
 				return invalid("its owner has the URL twice")
@@ -446,7 +598,7 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 		if aerr := a.notAllowed(a.targets, last); aerr != nil {
 			a.targets[last].heldBack = true
 			a.warnings = append(a.warnings, fmt.Errorf(
-				"relay: target %s of %s is paused, the options no longer allow it: %s", s.ID, s.Owner, aerr.text))
+				"relay: target %s of %s is paused, the options no longer allow it: %s", banktext.Line(s.ID), banktext.Line(s.Owner), aerr.text))
 		}
 		t.paused = a.targets[last].off()
 	}

@@ -25,11 +25,16 @@ import (
 // at most limit of them (10 by default). Rows that share a second come
 // in a random order on each request, because the spec does not fix it.
 // newestFirst makes it return the newest rows first instead, as a
-// server that ignores direction=DOWN would.
+// server that ignores direction=DOWN would. The spec does not say whether
+// the bounds are part of the window: excludesFrom and excludesTo make them
+// not. noIDs leaves the id out of every row; the description names it.
 type fakeStatementBank struct {
-	t           *testing.T
-	rows        []fakeRow // sorted by time
-	newestFirst bool
+	t            *testing.T
+	rows         []fakeRow // sorted by time
+	newestFirst  bool
+	excludesFrom bool
+	excludesTo   bool
+	noIDs        bool
 
 	mu   sync.Mutex
 	rng  *rand.Rand
@@ -39,6 +44,9 @@ type fakeStatementBank struct {
 type fakeRow struct {
 	id string
 	ts int64
+	// fields, when set, are the row's JSON members but time, and id is then
+	// only its name in the test, sent as the description.
+	fields string
 }
 
 func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
@@ -73,9 +81,11 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 
 	var in []fakeRow
 	for _, row := range b.rows {
-		if row.ts >= from && row.ts <= to {
-			in = append(in, row)
+		if row.ts < from || row.ts > to ||
+			b.excludesFrom && row.ts == from || b.excludesTo && row.ts == to {
+			continue
 		}
+		in = append(in, row)
 	}
 	// Shuffle within each second, keeping the seconds in order.
 	for i := 0; i < len(in); {
@@ -101,8 +111,17 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 		if i > 0 {
 			out = append(out, ',')
 		}
-		out = append(out, `{"id":`...)
+		if row.fields != "" {
+			out = fmt.Appendf(out, `{"description":%q,"time":%d,%s}`, row.id, row.ts, row.fields)
+
+			continue
+		}
+		out = append(out, `{"description":`...)
 		out = strconv.AppendQuote(out, row.id)
+		if !b.noIDs {
+			out = append(out, `,"id":`...)
+			out = strconv.AppendQuote(out, row.id)
+		}
 		out = append(out, `,"time":`...)
 		out = strconv.AppendInt(out, row.ts, 10)
 		out = append(out, `,"amount":-100,"currencyCode":"980"}`...)
@@ -193,7 +212,7 @@ func drain(seq func(func(StatementItem, error) bool), stopOnErr bool) drained {
 
 			continue
 		}
-		d.ids = append(d.ids, op.ID)
+		d.ids = append(d.ids, op.Description)
 	}
 
 	return d
@@ -295,7 +314,9 @@ func TestStatementAll_overflowStops(t *testing.T) {
 	require.Len(t, got.errs, 1)
 	assert.ErrorIs(t, got.errs[0], ErrStatementOverflow)
 	assert.Len(t, got.ids, StatementMaxLimit)
-	assert.Len(t, bank.requests(), 1)
+	for _, req := range bank.requests() {
+		assert.LessOrEqual(t, req[0], t0, "nothing after the second is asked for")
+	}
 }
 
 // B1: a server that answers newest first (ignoring direction=DOWN) is
@@ -368,7 +389,7 @@ func TestStatementAll_pageSizeAboveMaximum(t *testing.T) {
 	}
 }
 
-// A window of one second is asked for as [lo, lo+1], so a second with no
+// A window is asked for with the second after it, so a second with no
 // rows in the window can come back with a full page of rows from the
 // second after it. Those rows are outside the window: no row and no
 // overflow for a second the caller did not ask about. It is a named test
@@ -393,7 +414,8 @@ func TestStatementAll_emptyOneSecondWindowBeforeFullPage(t *testing.T) {
 				reqs := bank.requests()
 				require.NotEmpty(t, reqs, "the bank was asked")
 				for _, req := range reqs {
-					assert.Equal(t, [2]int64{t0, t0 + 1}, [2]int64{req[0], req[1]}, "a one-second window is asked as [lo, lo+1]")
+					assert.GreaterOrEqual(t, req[0], t0-1)
+					assert.LessOrEqual(t, req[1], t0+1)
 				}
 			})
 		}
@@ -407,17 +429,6 @@ func TestStatement_sameSecondBoundsRefused(t *testing.T) {
 	_, err := c.Statement(context.Background(), "acc",
 		time.Unix(t0, 100_000_000), time.Unix(t0, 900_000_000), StatementDown, 0)
 	assert.ErrorIs(t, err, ErrInvalidTimeRange)
-}
-
-func TestStatementAll_toBeforeFromYieldsNothing(t *testing.T) {
-	bank := newFakeBank(t, rowsAt("op", t0, 2))
-	c := bank.client(t)
-
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0+10, 0), time.Unix(t0, 0), 0), true)
-
-	assert.Empty(t, got.errs)
-	assert.Empty(t, got.ids)
-	assert.Empty(t, bank.requests())
 }
 
 func TestStatementAll_zeroFrom(t *testing.T) {
@@ -449,10 +460,15 @@ func skipPropertyCase(n int) bool {
 
 // TestStatementAll_property runs random statements against the fake
 // bank (60, or every third one with -short or -race): bursts, seconds
-// with more rows than any page, and every page size. Each row of the
+// with more rows than any page, every page size, and a bank that leaves
+// out either bound, both or none. Each row of the
 // window must come out exactly once, except rows of a second with
 // StatementMaxLimit rows or more, for which the iterator must report an
 // overflow. No request may have from >= to.
+//
+// The same statements then go through a bank that answers newest first.
+// The iterator may refuse its pages, but what it gives without an
+// ErrStatementOrder must be complete by the same rules.
 func TestStatementAll_property(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
@@ -465,13 +481,33 @@ func TestStatementAll_property(t *testing.T) {
 			continue
 		}
 
-		bank := newFakeBank(t, rows)
-		bank.rng = rand.New(rand.NewPCG(uint64(n), 3))
-		c := bank.inProcessClient()
+		for v := range 8 {
+			// Two of the variants of a case with -short or -race.
+			if (testing.Short() || raceEnabled) && v%4 != n/3%4 {
+				continue
+			}
+			name := fmt.Sprintf("case %d (page %d, variant %d)", n, pageSize, v)
+			bank := newFakeBank(t, rows)
+			bank.rng = rand.New(rand.NewPCG(uint64(n), 3))
+			bank.excludesFrom, bank.excludesTo, bank.newestFirst = v&1 != 0, v&2 != 0, v&4 != 0
+			bank.noIDs = n%2 == 0
+			c := bank.inProcessClient()
 
-		got := drain(c.StatementAll(context.Background(), "acc",
-			time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
-		checkDrained(t, fmt.Sprintf("case %d (page %d)", n, pageSize), bank, from, to, got)
+			got := drain(c.StatementAll(context.Background(), "acc",
+				time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
+			if to < from {
+				require.Len(t, got.errs, 1, name)
+				require.ErrorIs(t, got.errs[0], ErrInvalidTimeRange, name)
+				require.Empty(t, bank.requests(), name)
+
+				continue
+			}
+			if bank.newestFirst && slices.ContainsFunc(got.errs,
+				func(err error) bool { return errors.Is(err, ErrStatementOrder) }) {
+				continue
+			}
+			checkDrained(t, name, bank, from, to, got)
+		}
 	}
 }
 

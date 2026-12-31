@@ -50,6 +50,7 @@
    make bench                             # нічого не сповільнилося
    make fuzz-all FUZZTIME=10s             # fuzz-прогін усіх цілей
    govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # CVE-сканер
+   python3 scripts/check-undocumented.py --upstream   # чи не змінилися спільні списки звітів
    python3 scripts/check-spec-drift.py    # чи не змінилися доки monobank
    ```
 
@@ -87,8 +88,8 @@
    merge-коміті**. Для злиття GitHub вимагає `test (1.26.x)`,
    `race-stress (10x)` та `analyze (go)`; govulncheck не обов'язковий,
    його результат прочитати окремо. CI збирає кожен модуль окремо
-   (`GOWORK=off`) на найсвіжішому патчі Go 1.26.x, CodeQL — окремий
-   workflow.
+   (`GOWORK=off`) на найсвіжіших патчах Go 1.26.x і 1.27.x
+   (`laravelmonobank` — лише на 1.27.x), CodeQL — окремий workflow.
 
    ```bash
    gh pr checks N --watch                 # N — номер PR

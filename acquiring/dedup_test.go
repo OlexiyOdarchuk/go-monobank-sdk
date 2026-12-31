@@ -63,12 +63,13 @@ func TestMemoryDeduper_zeroValue(t *testing.T) {
 	d.Add("")
 	assert.Equal(t, 0, d.Len(), "an empty key is ignored")
 
-	for i := range defaultMemoryCapacity + 1 {
+	const capacity = 100_000
+	for i := range capacity + 1 {
 		d.Add("k" + strconv.Itoa(i))
 	}
-	assert.Equal(t, defaultMemoryCapacity, d.Len(), "the default capacity")
+	assert.Equal(t, capacity, d.Len(), "the default capacity")
 	assert.False(t, d.Has("k0"), "the oldest key was evicted")
-	assert.True(t, d.Has("k"+strconv.Itoa(defaultMemoryCapacity)))
+	assert.True(t, d.Has("k"+strconv.Itoa(capacity)))
 }
 
 // A panic in OnEvent comes out of ServeHTTP unchanged, as the server's own

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
-	"time"
+	"slices"
 )
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
@@ -14,6 +14,15 @@ import (
 // where [Client.Contacts] refuses it. If ctx is canceled or one of the
 // calls returns an error, the iterator yields (Contact{}, err) and stops.
 //
+// The iterator goes on while the bank says hasMore. The spec does not
+// require that field: without it a page of pageSize contacts asks for the
+// next one, and with pageSize 0 every page does, up to an empty one. A
+// contact that comes twice, because the list moved under the offsets, is
+// yielded once, by its id. A page may equal the one before it, for the same
+// reason; the same page three times in a row means that the bank does not
+// follow the offset, and ends the iterator with an error wrapping
+// [monobank.ErrEmptyResponse], whatever hasMore says.
+//
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }
 //	    process(c)
@@ -21,181 +30,9 @@ import (
 //
 // To stop early, use an ordinary break.
 func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contact, error] {
-	pageSize = min(pageSize, maxContactsLimit)
-
-	return func(yield func(Contact, error) bool) {
-		offset := 0
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(Contact{}, err)
-				return
-			}
-			page, err := c.Contacts(ctx, pageSize, offset)
-			if err != nil {
-				_ = yield(Contact{}, err)
-				return
-			}
-			for _, contact := range page.Contacts {
-				if !yield(contact, nil) {
-					return
-				}
-			}
-			if !page.HasMore || len(page.Contacts) == 0 {
-				return
-			}
-			offset += len(page.Contacts)
-		}
-	}
-}
-
-// StatementAll lazily paginates operations within [from, to] on
-// account, pulling pages via [Client.Statement] with pageSize (0 → API
-// default). A pageSize above [StatementMaxLimit] is sent as
-// StatementMaxLimit: a bank that caps the page there would otherwise
-// seem to have sent the last page. If to is zero, the window ends at
-// the moment each range over the iterator starts.
-//
-//	for op, err := range cli.StatementAll(ctx, "acc-1", from, time.Time{}, 500) {
-//	    if err != nil { return err }
-//	    process(op)
-//	}
-//
-// The API takes the window in whole Unix seconds, so both bounds are
-// truncated to the second and both are inclusive: from == to returns
-// the operations of that second. A to before from yields nothing.
-//
-// Order: the iterator asks for direction=DOWN, which the spec
-// describes as "спочатку повертати старі операції" (oldest first), and
-// relies on it: each page continues from the second of its newest
-// operation. Operations of that second that come back on the next page
-// are skipped by ID. A page whose times go down is not what the spec
-// promises, and the iterator then yields an error wrapping
-// [ErrStatementOrder] and stops rather than guess which operations it
-// would miss. Operations are yielded oldest first.
-//
-// A full page whose operations all share one second shows neither the
-// order nor what follows that second. The iterator then asks for the
-// same window once more with the largest page the API allows
-// ([StatementMaxLimit]), so a burst of up to that many operations in
-// one second costs one extra request and nothing is lost.
-//
-// Same-second overflow: the endpoint has no offset, so when one second
-// holds [StatementMaxLimit] operations or more, the rest of that second
-// cannot be fetched. After yielding the operations it could fetch, the
-// iterator yields a [*StatementOverflowError] (errors.Is
-// [ErrStatementOverflow]) naming that second. A loop that stops on the
-// error stops the iterator; a loop that goes on after it gets the rest
-// of the window, starting at the next second.
-func (c *Client) StatementAll(ctx context.Context, account string, from, to time.Time, pageSize int) iter.Seq2[StatementItem, error] {
-	return func(yield func(StatementItem, error) bool) {
-		end := to
-		if end.IsZero() {
-			end = time.Now()
-		}
-		// lo and hi are the window still to read, in whole seconds,
-		// both inclusive.
-		lo, hi := from.Unix(), end.Unix()
-		// seen holds the IDs already yielded at second lo.
-		seen := make(map[string]struct{})
-		maxed := false // the next request asks for StatementMaxLimit rows
-		for lo <= hi {
-			if err := ctx.Err(); err != nil {
-				_ = yield(StatementItem{}, err)
-				return
-			}
-			limit := min(pageSize, StatementMaxLimit)
-			if maxed {
-				limit = StatementMaxLimit
-			}
-			maxed = false
-			// The API refuses from == to. A one-second window is asked
-			// for as [lo, lo+1]: rows of lo come first, and rows past hi
-			// are dropped below.
-			reqHi := max(hi, lo+1)
-			// A zero from reaches Statement as a negative second, which
-			// it reports as ErrInvalidTimeRange.
-			raw, err := c.Statement(ctx, account, time.Unix(lo, 0), time.Unix(reqHi, 0), StatementDown, limit)
-			if err != nil {
-				_ = yield(StatementItem{}, err)
-				return
-			}
-			if err := checkOldestFirst(raw); err != nil {
-				_ = yield(StatementItem{}, err)
-				return
-			}
-			// limit <= 0 is the API default, whose size the iterator
-			// does not rely on: any such page may be full.
-			full := len(raw) > 0 && (limit <= 0 || len(raw) >= limit)
-			// Rows before lo are outside the window the iterator asked
-			// for; dropping them keeps every step moving forward.
-			page := raw
-			for len(page) > 0 && page[0].Time.Unix() < lo {
-				page = page[1:]
-			}
-			if len(page) == 0 {
-				if full {
-					_ = yield(StatementItem{}, fmt.Errorf("%w: a full page for [%d, %d] holds no operation in it",
-						ErrStatementOrder, lo, reqHi))
-				}
-				return
-			}
-			first, last := page[0].Time.Unix(), page[len(page)-1].Time.Unix()
-			if full && first == last && limit < StatementMaxLimit {
-				// Nothing is yielded from this page: the larger one
-				// starts with the same rows.
-				maxed = true
-
-				continue
-			}
-
-			for _, item := range page {
-				ts := item.Time.Unix()
-				if ts > hi {
-					break
-				}
-				if _, dup := seen[item.ID]; dup && ts == lo {
-					continue
-				}
-				if !yield(item, nil) {
-					return
-				}
-			}
-			if !full || last > hi {
-				// The page reached the end of the window.
-				return
-			}
-			if first == last {
-				// A full page of the largest size, all in one second.
-				if !yield(StatementItem{}, &StatementOverflowError{Second: time.Unix(last, 0)}) {
-					return
-				}
-				lo = last + 1
-				clear(seen)
-				continue
-			}
-			// last > lo here, since first >= lo.
-			lo = last
-			clear(seen)
-			for _, item := range page {
-				if item.Time.Unix() == lo {
-					seen[item.ID] = struct{}{}
-				}
-			}
-		}
-	}
-}
-
-// checkOldestFirst returns an error wrapping [ErrStatementOrder] when
-// the times of page go down anywhere.
-func checkOldestFirst(page StatementItems) error {
-	for i := 1; i < len(page); i++ {
-		if page[i].Time.Before(page[i-1].Time.Time) {
-			return fmt.Errorf("%w: operation %d is at %d, after one at %d",
-				ErrStatementOrder, i, page[i].Time.Unix(), page[i-1].Time.Unix())
-		}
-	}
-
-	return nil
+	return c.walkContacts(ctx, pageSize, func(limit, offset int) (*contactsAnswer, error) {
+		return c.contacts(ctx, limit, offset)
+	})
 }
 
 // SearchContactsAll is the [Client.ContactsAll] counterpart for
@@ -207,29 +44,68 @@ func checkOldestFirst(page StatementItems) error {
 // as in [Client.ContactsAll]; an empty query and a pageSize of 0 or less are
 // left out of the request.
 func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize int) iter.Seq2[Contact, error] {
+	return c.walkContacts(ctx, pageSize, func(limit, offset int) (*contactsAnswer, error) {
+		return c.searchContacts(ctx, query, limit, offset)
+	})
+}
+
+// walkContacts reads the pages of a contact list with fetch.
+func (c *Client) walkContacts(ctx context.Context, pageSize int,
+	fetch func(limit, offset int) (*contactsAnswer, error)) iter.Seq2[Contact, error] {
+
 	pageSize = min(pageSize, maxContactsLimit)
 
 	return func(yield func(Contact, error) bool) {
-		offset := 0
-		for {
+		given := make(map[string]struct{}) // the ids yielded
+		var previous Contacts
+		repeats := 0 // pages in a row that equal the one before them
+		for offset := 0; ; offset += len(previous) {
 			if err := ctx.Err(); err != nil {
 				_ = yield(Contact{}, err)
 				return
 			}
-			page, err := c.SearchContacts(ctx, query, pageSize, offset)
+			page, err := fetch(pageSize, offset)
 			if err != nil {
 				_ = yield(Contact{}, err)
 				return
 			}
+			if len(page.Contacts) == 0 {
+				return
+			}
+			// One repeat can be right: the list moved by one contact, or
+			// contacts without an id are alike. After a second one the server
+			// is taken to ignore the offset, and the walk would never end.
+			if slices.Equal(page.Contacts, previous) {
+				repeats++
+			} else {
+				repeats = 0
+			}
+			if repeats == 2 {
+				_ = yield(Contact{}, noFieldError(fmt.Sprintf("new contacts at offset %d", offset)))
+				return
+			}
 			for _, contact := range page.Contacts {
+				if !blank(contact.ID) {
+					if _, dup := given[contact.ID]; dup {
+						continue
+					}
+					given[contact.ID] = struct{}{}
+				}
 				if !yield(contact, nil) {
 					return
 				}
 			}
-			if !page.HasMore || len(page.Contacts) == 0 {
+			// Without hasMore a page that is not full is the last one. With
+			// pageSize 0 or less the bank's default applies, the size of a
+			// full page is not known, and every page may be one.
+			more := len(page.Contacts) >= pageSize
+			if page.HasMore != nil {
+				more = *page.HasMore
+			}
+			if !more {
 				return
 			}
-			offset += len(page.Contacts)
+			previous = page.Contacts
 		}
 	}
 }

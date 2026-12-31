@@ -14,6 +14,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // The address rules of relay/1 for targets registered over HTTP and for
@@ -73,14 +76,24 @@ func forbiddenAddr(addr netip.Addr) bool {
 	if addr.Is4() {
 		return inAny(forbiddenIPv4, addr)
 	}
+	if v4, ok := carriedIPv4(addr); ok {
+		return inAny(forbiddenIPv4, v4)
+	}
+
+	return !globalUnicast.Contains(addr) || inAny(forbiddenIPv6, addr)
+}
+
+// carriedIPv4 returns the IPv4 address that a nat64 or a sixToFour address
+// carries. The other bits of a sixToFour one do not count.
+func carriedIPv4(addr netip.Addr) (netip.Addr, bool) {
 	b := addr.As16()
 	switch {
 	case nat64.Contains(addr):
-		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[12:16])))
+		return netip.AddrFrom4([4]byte(b[12:16])), true
 	case sixToFour.Contains(addr):
-		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[2:6])))
+		return netip.AddrFrom4([4]byte(b[2:6])), true
 	default:
-		return !globalUnicast.Contains(addr) || inAny(forbiddenIPv6, addr)
+		return netip.Addr{}, false
 	}
 }
 
@@ -117,13 +130,22 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 	if ingress != "" && reachesIngress(u, ingress) {
 		return fmt.Errorf("%w: it is the relay's own ingress", errAddressForbidden)
 	}
-
-	return nil
+	// What every address of the SDK must meet: no whitespace, no path segment
+	// "..". Last, so that the ingress has one answer however it is spelled.
+	return webhookurl.Check(raw, errBadURL, errBadURL)
 }
 
+// checkPort checks the port of a target: in canonical form, 443 or above 1024.
 func checkPort(u *url.URL) error {
+	return portAsWritten(u, errAddressForbidden, "443 or from 1025 to 65535",
+		func(port int) bool { return port == 443 || port > 1024 })
+}
+
+// portAsWritten checks that u has no port, or one in canonical form that
+// allowed takes. An error wraps invalid and gives rule, what the port must be.
+func portAsWritten(u *url.URL, invalid error, rule string, allowed func(port int) bool) error {
 	if strings.HasSuffix(u.Host, ":") {
-		return fmt.Errorf("%w: the port is empty", errAddressForbidden)
+		return fmt.Errorf("%w: the port is empty", invalid)
 	}
 	p := u.Port()
 	if p == "" {
@@ -131,46 +153,55 @@ func checkPort(u *url.URL) error {
 	}
 	n, err := strconv.Atoi(p)
 	// A leading zero or a sign is not a port in canonical form.
-	if err != nil || p[0] == '0' || p[0] == '+' || n > 65535 || (n != 443 && n <= 1024) {
-		return fmt.Errorf("%w: the port must be 443 or from 1025 to 65535", errAddressForbidden)
+	if err != nil || p[0] == '0' || p[0] == '+' || n > 65535 || !allowed(n) {
+		return fmt.Errorf("%w: the port must be %s", invalid, rule)
 	}
 
 	return nil
 }
 
-// targetHost returns the host of u in lower case after checking its form,
-// and its address if it is an IP literal.
+// targetHost checks the host of a target: its form, and that an IP literal is
+// globally reachable unless allowPrivate. It returns the address of a literal.
 func targetHost(u *url.URL, allowPrivate bool) (netip.Addr, error) {
+	addr, err := hostAsWritten(u, errAddressForbidden)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	if addr.IsValid() && !allowPrivate && forbiddenAddr(addr) {
+		return netip.Addr{}, fmt.Errorf("%w: the address is not globally reachable", errAddressForbidden)
+	}
+
+	return addr, nil
+}
+
+// hostAsWritten returns the address of u if its host is an IP literal. An
+// error, which wraps invalid, says that the host is neither a DNS name nor an
+// IP address in canonical form. Letter case and the root dot do not matter.
+func hostAsWritten(u *url.URL, invalid error) (netip.Addr, error) {
 	if strings.ContainsRune(u.Host, '%') {
-		return netip.Addr{}, fmt.Errorf("%w: the host must not be escaped", errAddressForbidden)
+		return netip.Addr{}, fmt.Errorf("%w: the host must not be escaped", invalid)
+	}
+	// Before ToLower, which makes two characters ASCII: U+212A is k and U+0130
+	// is i in lower case.
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return netip.Addr{}, fmt.Errorf("%w: the host must be ASCII, a name in its xn-- form", invalid)
 	}
 	host := strings.ToLower(u.Hostname())
-	if strings.HasPrefix(u.Host, "[") {
-		addr, err := netip.ParseAddr(host)
+	addr, err := netip.ParseAddr(host)
+	switch {
+	case strings.HasPrefix(u.Host, "["):
 		if err != nil || !addr.Is6() || addr.Zone() != "" || addr.String() != host {
-			return netip.Addr{}, fmt.Errorf("%w: the host must be an IPv6 address in canonical form", errAddressForbidden)
+			return netip.Addr{}, fmt.Errorf("%w: the host must be an IPv6 address in canonical form", invalid)
 		}
-		if !allowPrivate && forbiddenAddr(addr) {
-			return netip.Addr{}, fmt.Errorf("%w: the address is not globally reachable", errAddressForbidden)
-		}
-
-		return addr, nil
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
+	case err == nil:
 		if !addr.Is4() || addr.String() != host {
-			return netip.Addr{}, fmt.Errorf("%w: the host must be an IP address in canonical form", errAddressForbidden)
+			return netip.Addr{}, fmt.Errorf("%w: the host must be an IP address in canonical form", invalid)
 		}
-		if !allowPrivate && forbiddenAddr(addr) {
-			return netip.Addr{}, fmt.Errorf("%w: the address is not globally reachable", errAddressForbidden)
-		}
-
-		return addr, nil
-	}
-	if !validDNSName(host) {
-		return netip.Addr{}, fmt.Errorf("%w: the host must be a DNS name or an IP address in canonical form", errAddressForbidden)
+	case !validDNSName(host):
+		return netip.Addr{}, fmt.Errorf("%w: the host must be a DNS name or an IP address in canonical form", invalid)
 	}
 
-	return netip.Addr{}, nil
+	return addr, nil
 }
 
 // validDNSName reports whether host is a DNS name of letters, digits and
@@ -215,7 +246,8 @@ func validDNSName(host string) bool {
 // It is wider than sameURL, as servers take more than one spelling of a
 // path for the same: the scheme and the query do not count, nor a trailing
 // dot of the host, nor how the path is escaped, or slashes and dots in it
-// that change nothing.
+// that change nothing. An IPv6 address that carries an IPv4 one is the same
+// address in another form.
 func reachesIngress(u *url.URL, ingress string) bool {
 	v, err := url.Parse(ingress)
 	if err != nil {
@@ -231,7 +263,16 @@ func location(u *url.URL) string {
 		port = ""
 	}
 
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") + ":" + port + path.Clean("/"+u.Path)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if v4, ok := carriedIPv4(addr); ok {
+			addr = v4
+		}
+		host = addr.String()
+	}
+
+	return host + ":" + port + path.Clean("/"+u.Path)
 }
 
 // sameURL reports whether u is the URL raw as relay/1 compares URLs:

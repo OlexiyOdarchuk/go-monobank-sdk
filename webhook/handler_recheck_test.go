@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -70,7 +71,7 @@ func TestHandler_failedRecheckAnswers503(t *testing.T) {
 
 // recheck is the longest a delivery signed with a rotated key may have
 // to wait for a key fetch.
-const recheck = 5 * time.Second
+const recheck = 30 * time.Second
 
 // warmWithClock installs a fake clock at the current time before Warm,
 // so the key fetched by Warm opens a real refresh window.
@@ -116,11 +117,12 @@ func TestHandler_atMostOneKeyFetchPerInterval(t *testing.T) {
 	h, err := NewHandler(context.Background(), Options{Keys: prov, OnEvent: nopOnEvent})
 	require.NoError(t, err)
 	clk := warmWithClock(t, h)
+	forged := base64.StdEncoding.EncodeToString(make([]byte, 64))
 
 	for round := 1; round <= 3; round++ {
 		clk.Advance(recheck)
 		for i := range 50 {
-			h.ServeHTTP(httptest.NewRecorder(), signedPOST(testWebhookBody, "AAAA", fmt.Sprintf("random-%d", i)))
+			h.ServeHTTP(httptest.NewRecorder(), signedPOST(testWebhookBody, forged, fmt.Sprintf("random-%d", i)))
 		}
 		assert.Equal(t, int32(1+round), prov.calls.Load(), "round %d", round)
 	}

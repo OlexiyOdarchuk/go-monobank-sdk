@@ -117,8 +117,9 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		default:
 			return at(path, n, raw), true
 		}
-		for _, f := range n.fields {
-			sub := member(raw, f.name)
+		subs := members(raw, n)
+		for i, f := range n.fields {
+			sub := subs[i]
 			if sub == nil {
 				continue
 			}
@@ -243,22 +244,46 @@ func typeOf(raw []byte) JSONType {
 	return Integer
 }
 
+// members are the values of the fields of n in the object obj, as [member]
+// gives each.
+func members(obj []byte, n *node) []json.RawMessage {
+	subs := make([]json.RawMessage, len(n.fields))
+	v := reflect.New(n.raw)
+	if json.Unmarshal(obj, v.Interface()) != nil {
+		return subs
+	}
+	for i := range subs {
+		subs[i], _ = v.Elem().Field(i).Interface().(json.RawMessage)
+	}
+
+	return subs
+}
+
 // member is the value of key name in the object obj as the decoder would
 // take it (a case-insensitive match, the last of repeated keys), or nil
 // when there is none.
 func member(obj []byte, name string) json.RawMessage {
-	st := reflect.StructOf([]reflect.StructField{{
-		Name: "V",
-		Type: reflect.TypeFor[json.RawMessage](),
-		Tag:  reflect.StructTag(`json:` + strconv.Quote(name)),
-	}})
-	v := reflect.New(st)
+	v := reflect.New(rawStruct(name))
 	if json.Unmarshal(obj, v.Interface()) != nil {
 		return nil
 	}
 	raw, _ := v.Elem().Field(0).Interface().(json.RawMessage)
 
 	return raw
+}
+
+// rawStruct is a struct with a json.RawMessage for each name.
+func rawStruct(names ...string) reflect.Type {
+	fields := make([]reflect.StructField, len(names))
+	for i, name := range names {
+		fields[i] = reflect.StructField{
+			Name: "V" + strconv.Itoa(i),
+			Type: reflect.TypeFor[json.RawMessage](),
+			Tag:  reflect.StructTag(`json:` + strconv.Quote(name)),
+		}
+	}
+
+	return reflect.StructOf(fields)
 }
 
 func firstByte(raw []byte) byte {

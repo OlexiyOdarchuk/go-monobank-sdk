@@ -56,6 +56,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -82,12 +83,7 @@ func New(token string, opts ...monobank.Option) *Client {
 		monobank.WithBaseURL(BaseURL),
 		monobank.WithAuth(heldToken{token: &token}),
 	}
-	cl := &Client{c: monobank.New(append(base, opts...)...)}
-	// Chained after the options, so a hook from WithRequestHook still
-	// runs, first. See countAttempt.
-	cl.c.ChainRequestHook(countAttempt)
-
-	return cl
+	return &Client{c: monobank.New(append(base, opts...)...)}
 }
 
 // Close releases the client's background resources (see
@@ -103,12 +99,15 @@ type TokenAuth struct {
 }
 
 // SetAuth adds X-Token and Accept to the request. A nil request is a
-// no-op.
+// no-op. An empty token is [auth.ErrEmptyToken], one that cannot be sent
+// [auth.ErrInvalidToken].
 func (a TokenAuth) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
-	r.Header.Set("X-Token", a.Token)
+	if err := auth.NewPersonal(a.Token).SetAuth(r); err != nil {
+		return err
+	}
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/json")
 	}
@@ -128,6 +127,10 @@ func (a TokenAuth) LogValue() slog.Value {
 type heldToken struct{ token *string }
 
 func (h heldToken) SetAuth(r *http.Request) error { return TokenAuth{Token: *h.token}.SetAuth(r) }
+
+// OnlySetsToken lets the root client check the token before it asks the rate
+// limiter.
+func (h heldToken) OnlySetsToken() {}
 
 // String returns the masked form, without the token. An empty token
 // prints as empty, so a missing setting stays visible.

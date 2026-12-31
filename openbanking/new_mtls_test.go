@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +76,8 @@ func TestNew_withoutCertificateFailsHandshake(t *testing.T) {
 	pool := x509.NewCertPool()
 	require.True(t, pool.AppendCertsFromPEM(caPEM))
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
-	cli := New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(&http.Client{Transport: tr}))
+	cli := New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(&http.Client{Transport: tr}),
+		monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 	t.Cleanup(func() { _ = cli.Close() })
 
 	_, err := cli.ConsentStatus(context.Background(), "c1")

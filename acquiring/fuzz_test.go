@@ -102,7 +102,7 @@ func FuzzDiscountValue(f *testing.F) {
 		cli := New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
 			sent++
 			return &http.Response{
-				StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`)),
+				StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"invoiceId":"i","pageUrl":"https://pay"}`)),
 			}, nil
 		})))
 		_, err := cli.CreateInvoice(t.Context(), &CreateInvoiceRequest{

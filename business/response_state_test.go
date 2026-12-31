@@ -63,11 +63,17 @@ func TestResponseWithoutStateIsAnError(t *testing.T) {
 			`{}`, `null`, `{"` + call.field + `":""}`, `{"` + call.field + `":null}`,
 			`{"id":"BODY-MARK"}`, `{"` + other[call.field] + `":"BODY-MARK"}`,
 			`{"updatedAt":"2026-08-15T11:45:00Z","declineReason":"BODY-MARK"}`,
+			`{"` + call.field + `":" "}`, `{"` + call.field + `":"\t\r\n"}`,
+			"{\"" + call.field + "\":\"\u00a0\u3000\"}", `{"id":"BODY-MARK","` + call.field + `":"  "}`,
 		} {
 			t.Run(call.name+"/"+body, func(t *testing.T) {
 				_, got, err := call.do(t, clientAnswering(t, body))
 				require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-				assert.EqualError(t, err, "business: the response has no "+call.field)
+				if body == "null" {
+					assert.ErrorContains(t, err, "the answer is null")
+				} else {
+					assert.EqualError(t, err, "business: the response has no "+call.field)
+				}
 				assert.False(t, got, "no result comes with the error")
 				var apiErr *monobank.APIError
 				assert.NotErrorAs(t, err, &apiErr)
@@ -91,10 +97,11 @@ func TestResponseStateOfAnotherTypeIsAnError(t *testing.T) {
 }
 
 // Only the state is needed: the id of the payment, updatedAt and
-// declineReason stay optional. A state the spec does not name is one.
+// declineReason stay optional. A state the spec does not name is one, and
+// spaces around it are kept.
 func TestResponseWithOnlyAStateIsAccepted(t *testing.T) {
 	for _, call := range stateCalls() {
-		for _, want := range append(call.values, "SOME_FUTURE_STATE") {
+		for _, want := range append(call.values, "SOME_FUTURE_STATE", " IN_STATEMENT ") {
 			t.Run(call.name+"/"+want, func(t *testing.T) {
 				state, got, err := call.do(t, clientAnswering(t, `{"`+call.field+`":"`+want+`"}`))
 				require.NoError(t, err)
@@ -108,9 +115,9 @@ func TestResponseWithOnlyAStateIsAccepted(t *testing.T) {
 func TestBlankRegistryReferenceIsRefused(t *testing.T) {
 	calls := map[string]func(t *testing.T, c *Client, reference string) error{
 		"SubmitSalaryRegistryBatch": func(t *testing.T, c *Client, reference string) error {
-			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &SubmitSalaryRegistryBatchRequest{
-				RegistryReference: reference, Recipients: SalaryRecipients{{Amount: 1}},
-			})
+			in := validBatch()
+			in.RegistryReference = reference
+			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &in)
 
 			return err
 		},

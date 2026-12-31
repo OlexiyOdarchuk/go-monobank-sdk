@@ -79,7 +79,7 @@ Test offline with monobanktest and keep real credentials out of fixtures.
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 17 |
 | corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
@@ -193,6 +193,15 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
+Щоб вибрати гривневий рахунок списання, передайте в `PaymentCreateRequest.Account`
+його `AccountID` з `ClientInfo`. Без цього поля картку вибирає банк. З рахунку ФОП
+можна переказати кошти лише на власну картку через `PaymentReceiverCard`.
+Призначення такого платежу має містити щонайменше 6 символів.
+
+Отримувача й призначення перевірено до запиту: `personal.ErrInvalidReceiver` (реквізити лише
+одного виду; IBAN — UA і 27 цифр; картка — 13–19 цифр із правильною контрольною; телефон —
+`0XXXXXXXXX` або `380XXXXXXXXX`) і `personal.ErrInvalidPurpose` (3–420 символів).
+
 Якщо `CallbackURL` пропустити, банк надішле фінальний статус на вебхук
 токена, якщо він налаштований. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
 окрему HTTPS-адресу в `CallbackURL`. Тіло сповіщення має формат
@@ -201,11 +210,12 @@ fmt.Println(status.Status)
 збереженим ідентифікатором.
 
 Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
-скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. За статусу
+скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. Після помилки не повторюйте
+скасування, а прочитайте `cli.PaymentStatus`. За статусу
 `personal.PaymentPartiallyCompleted` перевірте `status.Legs` для кожної картки.
 
 `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`. Після
-таймауту, 5xx або відповіді, яку не вдалося прочитати, платіж міг бути створений.
+таймауту, 5xx або відповіді, яку не вдалося прочитати чи в якій немає `paymentId`, платіж міг бути створений.
 Повторіть виклик із тим самим `ExternalID`: протягом 24 годин банк відхиляє
 повторний `externalId`, тож другого платежу не буде. Відповідь 4xx на повтор
 відхиляє лише сам повтор: перший запит міг створити платіж, тож не беріть через неї
@@ -216,6 +226,16 @@ fmt.Println(status.Status)
 приймає `monobanktest.JSON(...)` або `monobanktest.Error(...)` з відповіддю банку.
 
 ## Швидкий старт: Webhook (приймати події)
+
+В обробниках вебхуків, callback, токенів і API relay поле `BodyTimeout` обмежує
+читання всього тіла запиту. Нуль означає типові 10 с, від’ємне значення вимикає
+власний ліміт. Після таймауту, а у приймачів запитів банку й на обірване тіло, відповідь 408. Задайте `ReadHeaderTimeout` і
+`ReadTimeout` сервера. Дедлайн від `ReadTimeout` не подовжується лише тоді, коли
+`ReadTimeout` не довший за ліміт обробника. Інакше обробник починає відлік заново з
+читання тіла, а дедлайн, який встановив middleware, замінює.
+Щоб завжди зберігати наявний дедлайн, задайте від’ємний `BodyTimeout`.
+Якщо обгортка приховує `SetReadDeadline` і не реалізує
+`Unwrap() http.ResponseWriter`, читання обмежує лише `ReadTimeout` сервера.
 
 ```go
 package main
@@ -264,6 +284,20 @@ func main() {
 }
 ```
 
+Ця коротка програма на SIGTERM зупиняється одразу. У продакшені дайте подіям,
+що вже обробляються, завершитися, як у [`examples/webhook`](examples/webhook):
+
+- на SIGTERM викличте `http.Server.Shutdown`, а потім `WaitForHandlers`
+  обробника, з одним контекстом на обидва, на 10 с довшим за `EventTimeout`
+  (типово 30 с). `WaitForHandlers` чекає на події, що вже обробляються: по HTTP/2
+  `Shutdown` не чекає на ту, з’єднання якої банк уже закрив. Якщо є relay,
+  перед ними викличте `Relay.Shutdown` з власним таймаутом;
+- після першого сигналу викличте `stop` від `signal.NotifyContext`, щоб другий
+  сигнал завершив процес одразу;
+- задайте контейнеру час на зупинку, більший за суму обох таймаутів.
+  Типових значень замало: Docker дає 10 с (`docker stop --timeout`,
+  `stop_grace_period`), Kubernetes — 30 с (`terminationGracePeriodSeconds`).
+
 Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 Вимкнути вебхук: `DeleteWebHook(ctx)`; порожню адресу `SetWebHook` відхиляє.
 
@@ -280,16 +314,18 @@ func main() {
 - якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
   і банках; решта отримує 200 і йде в `OnOtherAccount`,
 - підписану подію, яку SDK не може розібрати (поле не того типу чи тіло не
-  JSON), віддає сирою в `OnUnparsed` разом із причиною й готовим посиланням
-  на issue, а без `OnUnparsed` відповідає 200 і передає причину й посилання в
-  `OnError` (звіт перед надсиланням прочитайте),
+  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в
+  `OnUnparsed` разом із причиною й готовим посиланням на issue, а без
+  `OnUnparsed` відповідає 200 і передає причину й посилання в `OnError` (звіт
+  перед надсиланням прочитайте); задайте хоча б одну з цих функцій, бо без
+  обох від такої події не лишиться сліду,
 - відсіює повторні доставки, щоб Mono-ретраї не виконали ваш callback двічі:
-  типово в памʼяті цього процесу (10 000 подій), а для продакшену задайте
-  `Dedup`, `DedupContext` чи `DedupClaim` з постійним сховищем,
+  типово в памʼяті цього процесу (100 000 подій), а для продакшену задайте
+  `Dedup`, `DedupContext`, `DedupClaim` чи `DedupToken` з постійним сховищем,
 - виконує `OnEvent` на контексті, який не скасовується, коли банк розриває
   зʼєднання через 5 с, а обмежений `EventTimeout` (типово 30 с), тож запис у
   базу доходить до кінця й потрапляє в дедуплікатор,
-- повертає 200/400/401/405/413/500/503 відповідно до результату.
+- повертає 200/401/405/408/413/500/503 відповідно до результату.
 
 Правильний підпис означає, що подію сформував monobank, але не те, що вона
 призначена вашому серверу. Тому дайте банку адресу, яку неможливо вгадати: з
@@ -378,8 +414,39 @@ func main() {
 }
 ```
 
+`cli.Grants(ctx, 0, "")` повертає першу сторінку чинних доступів компанії.
+Поки `page.NextCursor != nil`, наступну сторінку можна отримати через
+`cli.Grants(ctx, 0, *page.NextCursor)`. Банк дозволяє 10 запитів на хвилину на ключ.
+Рахується кожен HTTP-запит, разом з автоматичними повторами SDK. Усі сторінки читає
+`for grant, err := range cli.GrantsIter(ctx)`: він сам чекає, щоб не перевищити ліміт.
+Безстроковий лише доступ, у якого `ExpiresAt` дорівнює `nil`. Якщо він не `nil`, але `IsZero()`,
+кінець невідомий: `ExpiresAtText` має текст, який не вдалося прочитати, або порожній, якщо банк
+не надіслав поля.
+`ErrGrantsUnreadable` каже, що якийсь рядок пропущено; решта доступів читається.
+Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
+через `RevokeGrant` маски зі списку недостатньо.
+
+Для доступу з правом `auth.PermMonoID` викличте `cli.MonoID(ctx, requestID)`.
+Банк погоджує це право окремо. Якщо доступ його не має, метод повертає
+`corporate.ErrNoMonoIDData`. Повернений `MonoIDInfo` приховує дані у `fmt`
+та `slog`. JSON містить відкриті персональні дані, тому не записуйте його в логи.
+
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+Події корпоративного вебхука приймає `corporate.NewBankRequestHandler`: перевіряє
+підпис і віддає сире тіло в `OnRequest`. Повтор події він типово відсіює за
+`statementItem.id` у пам'яті процесу й відповідає на нього 200; для постійного сховища
+задайте `Dedup`, `DedupContext` чи `DedupClaim`, а `NoDedup` дедуплікацію вимикає.
+
+Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
+шляху з випадковим сегментом. Специфікація (v261113) не згадує підпису цього
+запиту; співробітники monobank написали в чаті розробників 2026-12-14, що він не
+має `X-Key-Id` і `X-Sign`. Обробник передає лише неперевірений `requestId`, а
+повтори й паралельні виклики не об'єднує. Ігноруйте ID, яких ви не отримали від
+`SignatureCreate`, а для своїх прочитайте стан через `SignatureStatus` перед
+будь-якою дією. Сповіщення може не надійти, тож опитуйте стан і без нього, поки
+запит чинний (72 години).
 
 ## Швидкий старт: Business API (юр. особи)
 
@@ -387,11 +454,13 @@ func main() {
 import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 
 cli := business.New(os.Getenv("MONO_BUSINESS_TOKEN"))
-accs, _ := cli.Accounts(ctx)
+accs, err := cli.Accounts(ctx)
+if err != nil { return err }
 
 key, err := business.NewIdempotencyKey() // UUID v4
 if err != nil { return err }
-out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+if err != nil { return err }
 ```
 
 Усі мутаційні endpoint-и приймають `Idempotency-Key` — генеруйте його через
@@ -465,15 +534,38 @@ http.Handle("/webhooks/monobank-business", h)
 і може надіслати події одразу після нього. Тому спершу запустіть обидва
 обробники, і лише тоді викличте `SaveWebhook`. Обидві адреси мають бути `https`
 без редіректів: банк їх не виконує. Задайте `ReadHeaderTimeout` і `ReadTimeout`
-у `http.Server`: обробники самі не обмежують читання запиту.
+у `http.Server`.
 
 Токени не зберігаються, а обчислюються з `TokenSecret` і поточної хвилини, тож
 виданий токен чинний і після перезапуску, і в інших екземплярів із тим самим
-секретом. Тримайте годинники екземплярів синхронізованими. Щоб замінити секрет,
-додайте нову пару в `Credentials` поруч зі старою в усіх екземплярах, викличте
-`SaveWebhook` з новою і приберіть стару не раніше як за 12 хвилин. Якщо
-токен-ендпоінт у вас власний, передайте в `Tokens` функцію, що повертає всі
-видані ним непрострочені токени; вона викликається на кожну доставку.
+секретом. Тримайте годинники екземплярів синхронізованими. Щоб замінити секрет:
+
+1. Додайте нову пару в `Credentials` поруч зі старою в усіх екземплярах. Якщо
+   змінюється і секрет підпису, додайте новий у `SigningSecrets` поруч зі старим.
+2. Дочекайтеся, поки жодна доставка не чекає на повтор: 30 хвилин після цього
+   оновлення всі екземпляри працювали, а кожна доставка отримала відповідь за
+   15 с і не 3xx, 408, 429 чи 5xx. Тоді викличте `SaveWebhook` з новими
+   значеннями. Якщо секрет підпису не змінюється, передайте поточний.
+3. Якщо `SaveWebhook` повернув помилку, залиште старі значення і викличте його
+   ще раз: старі налаштування можуть досі діяти. Після успіху зачекайте ще
+   щонайменше 30 хвилин, а тоді приберіть стару пару і старий секрет підпису з
+   усіх екземплярів.
+4. Звірте виписку з платежами, отриманими від часу перед заміною: подія, яку
+   банк перестав надсилати, є лише там.
+
+Стара пара не подовжує дії вже виданого токена: щонайбільше за 12 хвилин його
+буде відхилено, а повтор, що отримав 401, більше не прийде. Вона лишається, бо
+банк ще може попросити токен зі старою парою.
+
+30 хвилин — це запас, а не число від банку: п'ять спроб (підтримка банку) з
+інтервалом 4–5 хвилин займають 16–20 хвилин, а специфікація не гарантує ні
+інтервалу, ні кількості. Документація не каже, чи має повтор новий токен, тому
+крок 2 важливий. Якщо секрет витік, не чекайте ні в кроці 2, ні в кроці 3:
+викличте `SaveWebhook`, щойно нові значення є в усіх екземплярах, приберіть старі
+одразу після його успіху і покладіться на виписку.
+
+Якщо токен-ендпоінт у вас власний, передайте в `Tokens` функцію, що повертає
+всі видані ним непрострочені токени; вона викликається на кожну доставку.
 
 Сума: у виписці `amount` — ціле число в копійках зі знаком, а у вебхуку —
 десяткове число в гривнях (`1500.00` — це 1500 грн), і напрям платежу каже
@@ -482,20 +574,31 @@ http.Handle("/webhooks/monobank-business", h)
 `payment.incoming`, `Payment.Status` — `DONE`, а `Payment.Reverse` — `false`.
 
 Доставка — щонайменше раз, тож `OnEvent` має бути безпечним для повтору.
-Дедуплікація ввімкнена за замовчуванням і тримається в памʼяті процесу (до 10000
+Дедуплікація ввімкнена за замовчуванням і тримається в памʼяті процесу (до 100 000
 ключів): після перезапуску вона порожня, а між екземплярами не спільна. Для
 продакшену задайте `Dedup`, `DedupContext` або `DedupClaim` зі сховищем, яке
 переживає перезапуск. Якщо екземплярів кілька, беріть `DedupClaim`: з двома
 іншими два екземпляри все ще можуть обробити одну подію одночасно.
 
-Банк повторює доставку (приблизно кожні 5 хвилин) лише після таймауту, помилки
-зʼєднання, 3xx, 408, 429 і 5xx; будь-яка інша відмова 4xx остаточна: подія не
-прийде знову, і шукати її треба у виписці. Ні інтервалу, ні кількості спроб банк
-не гарантує. На помилку з `OnEvent` обробник відповідає 500, і банк повторює
-доставку. Для тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він
-підписує запит так, як це робить банк, а `monobanktest.BusinessTokenRequest`
-будує запит до токен-ендпоінта. Робочий приклад —
-[`examples/business-webhook`](examples/business-webhook).
+За відповіддю підтримки банку від 24.12.2026, банк робить до 5 спроб з
+інтервалом 4 хвилини, ігнорує `Retry-After` і припиняє надсилання після зміни
+токена; якого саме токена, підтримка не уточнила. `X-Bank-Delivery-Id`
+унікальний для кожної спроби. Переказ між рахунками однієї компанії дає дві
+події. Відповідь про `reverse` неоднозначна, тому обробляйте сторно окремо.
+Версія підпису одна, про нову повідомлять заздалегідь. У призначенні платежу
+підтримка радить уникати переносів рядка. Одиниці довжини й допустимість
+порожнього рядка залишилися без відповіді.
+
+Банк повторює доставку лише після таймауту, помилки зʼєднання, 3xx, 408, 429 і
+5xx; будь-яка інша відмова 4xx остаточна: подія не прийде знову, і шукати її
+треба у виписці. Ні інтервалу, ні кількості спроб специфікація не гарантує. На
+помилку з `OnEvent` обробник відповідає 500, і банк повторює доставку. Для
+тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він підписує запит
+так, як це робить банк, а `monobanktest.BusinessTokenRequest` будує запит до
+токен-ендпоінта. Робочий приклад —
+[`examples/business-webhook`](examples/business-webhook); він же показує, як
+зупинити сервер на SIGTERM. Задайте контейнеру час на зупинку, більший за його
+40 с: типових 10 с у Docker і 30 с у Kubernetes замало.
 
 ## Швидкий старт: Acquiring (еквайринг)
 
@@ -504,11 +607,11 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 
 cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
-inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
+inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // копійки → 100.00 грн
     Currency: currency.UAH,    // або просто 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-        Reference:   "order-42",
+        Reference:   "order-42-1", // новий для кожної спроби оплати
         Destination: "Замовлення №42",
     },
     Validity:    600,
@@ -518,14 +621,25 @@ inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
                                                   // підтримка monobank за запитом)
     WithAppURL:  true,                            // ← попросити ще й deep link у застосунок
 })
+if err != nil { return err }
 // → клієнту віддаєте inv.PageURL (веб) або inv.AppURL (застосунок monobank);
 //   статус — через webhook або InvoiceStatus. Редірект — ненадійний індикатор
 //   оплати; істину беріть з webHookUrl.
+```
 
+```go
 // Верифікація acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // Поле `key` із /api/merchant/pubkey — це base64(PEM(SPKI)).
-keyResp, _ := cli.PubKey(ctx)
-pub, _ := keyResp.Public() // або acquiring.ParsePubKey([]byte(keyResp.Key))
+keyResp, err := cli.PubKey(ctx)
+if err != nil {
+    http.Error(w, "key unavailable", 500)
+    return
+}
+pub, err := keyResp.Public() // або acquiring.ParsePubKey([]byte(keyResp.Key))
+if err != nil {
+    http.Error(w, "bad key", 500)
+    return
+}
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -533,17 +647,107 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 
 // Mono може доставити те саме тіло кілька разів. Дедуплікуйте persistent
 // за invoiceId і SHA-256 перевіреного тіла (повтор повторює тіло байт у
-// байт), а стани впорядковуйте за modifiedDate. acquiring.DedupKey(inv) —
+// байт), а стани впорядковуйте за modifiedDate. acquiring.DedupKey(event) —
 // для коду, що має лише розібраний стан.
-inv, _ := acquiring.ParseWebhook(body)
+event, err := acquiring.ParseWebhook(body)
+if err != nil {
+    http.Error(w, "bad body", 400)
+    return
+}
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
-dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
+dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh додає перевірку віку modifiedDate; краще її не
 // вмикати: modifiedDate — час зміни інвойсу, а не надсилання вебхука.
 ```
 
+Оплати й повернення з невідомим результатом:
+
+Виклики, що списують, повертають, фіналізують, створюють чи закривають рахунок,
+клієнт надсилає один раз, хоч би які параметри повторів задано. Повторити їх
+може лише власний шар повторів (`RoundTripper`, `WithHTTPDoer`, проксі). Якщо у
+вас є такий шар, будь-яка помилка після надсилання означає «невідомо», а ні 4xx,
+ні відповідь `failure`, ні запис `failure` не закриває спроби: переходьте до
+правила 4.
+
+1. **Одна відкрита спроба.** Перед новим списанням за замовлення кожен
+   попередній рахунок, ID якого ви знаєте, має бути закритий: `failure`,
+   `expired`, `reversed`, якщо повернено всю суму (складіть записи `success` у
+   `CancelList`), або інвалідований через `RemoveInvoice` і після цього не
+   `processing`, `hold` чи `success`. Рахунок у `created` ще можуть оплатити.
+   Про `failure` документація цього не каже, тож викличте `RemoveInvoice` і для
+   нього, якщо покупець має його сторінку, а тоді знову перевірте статус.
+2. **Втрачена відповідь** (немає відповіді, 408, 429, 5xx) означає «невідомо», а
+   не «не вдалося». Виняток — `monobank.NotSent(err)` дорівнює `true`: запит точно
+   не дійшов до банку, цю спробу закрито. Давайте кожній спробі новий
+   `Reference`, збережений разом із замовленням до надсилання. Перегляньте всі рядки з цим `Reference` у
+   `Statement` від часу перед першою спробою дотепер, з тим `code`, з яким
+   створено рахунок; для QR-каси спершу прочитайте `QRDetails`, інакше жодне з
+   двох читань не покаже оплати, зробленої між ними. `success` доводить оплату,
+   за `hold` і `processing` стежать за ID рахунку, `failure` закриває спробу,
+   лише якщо її `Reference` надіслано один раз. Нічого не знайдено або читання
+   не вдалося: досі невідомо, не списуйте знову, перевірте пізніше, далі
+   правило 4.
+3. **Повернення.** Давайте кожній спробі повернення власний новий `ExtRef`,
+   збережений до надсилання разом із вашим ID цього повернення. Шукайте в
+   `CancelList` з `InvoiceStatus` усі його спроби. Запис `success` для будь-якої
+   з них: повернення зроблено, більше нічого за ним не надсилайте. `processing`:
+   чекайте. Надсилайте нову спробу, лише коли кожна попередня не вдалася:
+   отримала власну відповідь зі статусом `failure` або 4xx, крім 408 і 429, або
+   має запис `failure` зі своїм `ExtRef`, якщо цей `ExtRef` надіслано один раз.
+   Банк не описує дедуплікації за `ExtRef`. Спроба в `processing` або та, про
+   яку з цього нічого не відомо, блокує будь-яке нове повернення за цим
+   рахунком, зокрема часткове: перевірте пізніше; якщо лишається невідомою, далі
+   правило 4.
+4. **Вихід.** Спробу, що лишається невідомою, перевіряє людина в кабінеті
+   мерчанта або через підтримку банку. Запишіть відповідь: тоді спроба
+   вважається виконаною або невдалою. Виняток: після втраченої відповіді на
+   `CreateInvoice` без `QrID` можна створити новий рахунок, бо покупець не
+   отримав `PageURL` загубленого. Це не стосується `PaymentDirect`,
+   `WalletPayment` і `SyncPayment`: вони списують одразу.
+
+Така сама обережність потрібна для `SubscriptionEdit` з `RefundAmount > 0`:
+після втрати відповіді результат невідомий. `SubscriptionStatus` показує, чи
+підписку скасовано, але не показує, чи зроблено повернення. Не робіть
+повернення ще раз, доки банк не підтвердить результат.
+
+Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
+`monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
+каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
+Так само, якщо відповідь обірвалася посередині або має `errCode`. `Statement`,
+`SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
+потрібного поля (ID, статусу, суми, валюти) й повертають решту разом із помилкою; так
+само `InvoiceStatus` з історією повернень. Така відповідь неповна.
+
+Перш ніж вирішити, що замовлення оплачене або не оплачене:
+
+- **Виписка.** Статусу для повернення немає: воно є лише в `CancelList` рядка,
+  тож перевірте його перед відправленням товару.
+- **QR-каса.** Рахунок ваш, якщо `InvoiceStatus` показує ваш `Reference`; не
+  скидайте суми чужого. Документація не каже, що після `QRResetAmount` рахунок
+  не можна оплатити, тож закрийте і його (правило 1). Після `ORDER_IN_PROGRESS`
+  не створюйте іншого рахунку, стежте за цим `InvoiceID`.
+- **3-D Secure.** У відповіді `PaymentDirect` і `WalletPayment` спершу
+  перевірте `Status`: `success` і `failure` кінцеві. Відправляйте покупця на
+  `TDSUrl`, лише якщо `Status` дорівнює `processing` і `TDSUrl` не порожній;
+  інакше, поки статус не кінцевий, викликайте `PollInvoice`. Документація не
+  каже, чи може `TDSUrl` прийти з кінцевим статусом.
+- **`SyncPayment`.** Запит не має `webHookUrl`, тож не чекайте на вебхук:
+  прочитайте `Status` у відповіді, а поки він не кінцевий, викликайте
+  `PollInvoice`. Оплата — лише `success`. На `hold` `PollInvoice` зупиняється
+  тільки з `TreatHoldAsTerminal`.
+- **Підписки.** Якщо список списань порожній, спершу спробуйте раніший
+  `DateFrom`. Потім передайте `""` як статус списання в
+  `ClassifyChargeWithPaid`: якщо `Summary.TotalPaid` не менший за 1, результат —
+  `HealthUnknown`, який не забирає доступу, або `HealthWalletDead`.
+  `TotalPaid` рахує всі списання за весь час, тож не показує, що поточний
+  період оплачено. Після скасування рахуйте оплачений період від останнього
+  успішного списання. Документація не задає порядку списань, а сторінка за
+  замовчуванням містить 20, тож прочитайте всі сторінки через
+  `SubscriptionPaymentsAll` і порівняйте `ChargedAt`. Якщо це списання ви
+  повернули, його період уже не оплачений.
+
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
-`FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
+`FinalizeInvoice` із сумою; часткове списання холду — `FinalizeInvoicePartial`),
 рекурент через токенізовані картки, регулярні платежі
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR-каси,
 повернення (повне — `CancelInvoice`, часткове — `CancelInvoicePartial`;
@@ -565,9 +769,9 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
-order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
     ClientPhone:  "+380501234561",                // ...1 = sandbox-успіх
     TotalSum:     installment.NewMoney(2499, 99), // 2499.99 UAH (типована Money)
@@ -581,9 +785,15 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     },
     ResultCallback: "https://shop/api/chast/cb",
 })
+if err != nil { return err }
 // → poll cli.OrderState(ctx, order.OrderID) до WAITING_FOR_STORE_CONFIRM
 // → видали товар → cli.ConfirmOrder(ctx, order.OrderID)
 ```
+
+Якщо `Program.Type` порожній, `CreateOrder` надсилає `"type":"payment_installments"`.
+Непорожнє значення передає без змін. Саму структуру запиту метод не змінює.
+За специфікацією поле не використовується. Значення надсилається за
+замовчуванням для сумісності.
 
 Підпис тіла рахується автоматично (HMAC-SHA256 з вашим store-secret).
 Для вхідного callback від банку — `cli.VerifyCallback(body, signatureHeader)`.
@@ -608,7 +818,7 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 постійного дедуплікатора записуйте цей ключ у тій самій транзакції, що й роботу, або
 видаляйте, коли робота не вдалася. Дедуплікатор не захищає від повтору чужого запиту:
 підпис не покриває часу, а дедуплікатор у пам'яті забуває ключі після перезапуску й
-найстаріший ключ, коли їх більше за місткість (типово 10 000), тож повторний callback
+найстаріший ключ, коли їх більше за місткість (типово 100 000), тож повторний callback
 може знову запустити `OnEvent`. Callback —
 лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
@@ -643,18 +853,26 @@ cli, err := jar.New()
 if err != nil { return err }
 
 // 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+if err != nil { return err }
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
-short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) Якщо є тільки share-посилання:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
+if err != nil { return err }
 // → short.LongJarID можна закешувати й далі ходити в ByLongID
 ```
 
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
 
-`ByLongID` і `ByShortID` самі повторюють відповідь 429 або 5xx: 3 спроби разом із
+`ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи `currency`.
+`ByShortID` повертає й відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
+`JarAmount` — 0.
+
+`ByLongID` і `ByShortID` самі повторюють запит після 429, 5xx або мережевої помилки: 3 спроби разом із
 першою, базова пауза 500 мс, щонайбільше 30 с, з повагою до `Retry-After`, як і в решти
 клієнтів SDK. `ByShortID` — `POST`; банк його не документує, а SDK вважає його читанням, тож запит
 може піти більше ніж раз. Обмежуйте виклик дедлайном контексту.
@@ -670,14 +888,16 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog-логер, request/response hooks, клієнтський rate limiter.
-- Вбудований `*http.Client` має таймаут 60 с на кожну спробу. Власний
+- Вбудований `*http.Client` має таймаут 60 с на кожну спробу, з них до 10 с на
+  зʼєднання; так само в `installment`, `jar` і `openbanking.NewMTLSHTTPClient`. Власний
   клієнт із `WithHTTPClient` зберігає свій таймаут; змінити лише таймаут:
   `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
 - `WithBaseURL(uri)` — шлях у `uri` стає префіксом кожного запиту
   (`https://proxy.example/mono` → `.../mono/personal/client-info`), для
   reverse proxy, що маршрутизує за префіксом і знімає його. Підпис
   `corporate` покриває шлях без префікса. Для самих API передавайте
-  лише схему й хост.
+  лише схему й хост. Адреса без схеми чи хоста, з логіном, query, fragment
+  або портом поза 1–65535 дає `ErrInvalidURL` з першого запиту.
 - `WithMaxResponseSize(n)` — найбільше тіло відповіді (типово 64 МіБ);
   довше дає `ErrResponseTooLarge`. З тіла помилки `APIError.Body`
   читаються перші 64 КіБ. Порожнє тіло там, де очікується JSON, дає
@@ -686,8 +906,18 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
-  `jar` повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
+  ваш `*http.Client`). Після мережевої помилки, також коли обірвалася
+  відповідь, повторюються лише читання й
+  запити з `Idempotency-Key`, а якщо відповіді не було зовсім, то й видалення
+  в `business` та `RevokeConsent` і `CancelPayment` в `openbanking`; якщо зʼєднатися не вдалося зовсім, нічого не
+  надіслано, тож повторюється будь-який запит. Для записів останнє діє лише зі
+  стандартним транспортом (`*http.Transport`): інший, зокрема обгортка, може не
+  повідомляти про свої зʼєднання. Якщо результат запису невідомий (відповідь загубилася
+  чи непридатна, 408, 5xx), помилка каже, що операція могла виконатися: перевірте стан, перш ніж
+  повторювати. `installment` має власний клієнт і `installment.WithRetry`
+  з тими самими числами: повторює лише виклики, що читають, а ті, що
+  створюють чи змінюють, надсилає один раз; `jar`
+  повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -696,12 +926,20 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   для CMS-модулів.
 - `WithUnsafeRetries(bool)` — за замовчуванням POST/PATCH ретраяться
   ЛИШЕ за наявності заголовка `Idempotency-Key` (інакше 502 від
-  балансера може створити дублікат операції). Вмикайте, якщо точно
-  знаєте, що ваш endpoint ідемпотентний і дублі прийнятні.
+  балансера може створити дублікат операції). Опція вмикає повтори для решти
+  POST/PATCH (наприклад, адрес вебхуків чи контактів), крім тих, чий godoc каже,
+  що запит надсилається один раз. Виклики, що рухають гроші
+  або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
+  і згоди Open Banking надсилаються один раз і з нею. Винятки —
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus`,
+  `corporate.RegistrationStatus` і
+  `openbanking.TestCertificateStatus`: вони лише читають і повторюються без
+  `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
-  corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
-  `errors.Is` проти sentinel-помилок (див. нижче).
+  corp-api як `errorCode`, acquiring і relay як `errCode`), `TraceID` та сирим body. Реалізує
+  `errors.Is` проти sentinel-помилок (див. нижче). У тексті помилки — статус, метод,
+  шаблон маршруту, код і опис; тіла й значень зі шляху там немає.
 - `WithRequestHook` / `WithResponseHook` — підключіть власні метрики чи
   трейсинг без замін транспорту. Перезаписують один одного — щоб
   ДОДАТИ hook поверх існуючого (наприклад, application hook +
@@ -709,14 +947,19 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   Для повноцінного middleware-chain — `WithRoundTripper(http.RoundTripper)`:
   чистий слот під OpenTelemetry / Datadog / circuit-breaker, що зберігає
   таймаут і Cookie-jar вбудованого `*http.Client`.
-- `WithUserAgent(string)` — перевизначає дефолтний User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono використовує його
-  у support-кейсах для розрізнення твого сервісу серед інших юзерів
-  SDK. Експортовано `monobank.UserAgent()` — якщо хочеш зберегти
-  SDK-частину і додати свій префікс. У `jar` та `installment` власні опції:
-  `jar.WithUserAgentPrefix("acme/1.2.3")` і `installment.WithUserAgentPrefix("acme/1.2.3")`
-  додають частину застосунку перед SDK-частиною. Не вказуй там секретів чи персональних
-  даних: значення бачить банк.
+- `WithUserAgentPrefix(string)` — додає частину застосунку перед SDK-частиною `User-Agent`:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` дає
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono використовує його у
+  support-кейсах для розрізнення твого сервісу серед інших юзерів SDK. Такі самі опції мають
+  `jar` та `installment`. Дозволено лише видимі символи ASCII і пробіли всередині (пробіли й
+  табуляції на краях прибираються), тож назву пиши латиницею. Порожнє чи інше значення
+  відхиляється: кожен виклик повертає `monobank.ErrInvalidUserAgent`, нічого не надсилаючи (у
+  `jar` та `installment` помилку повертає `New`). Не вказуй там секретів чи персональних даних:
+  значення бачить банк.
+- `WithUserAgent(string)` — замінює `User-Agent` цілком; SDK-частину для власного значення дає
+  `monobank.UserAgent()`. Порожнє значення чи з самих пробілів ігнорується, а з переносом рядка
+  чи іншим керівним символом ASCII, крім табуляції, кожен виклик повертає
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — реалізує `io.Closer`; зупиняє sweeper
   фоновим `KeyedLimiter`. Безпечно викликати на клієнті без лімітера.
 
@@ -725,7 +968,7 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 За замовчуванням `WithBaseURL("http://...")` для не-loopback-хоста
 повертає `monobank.ErrInsecureBaseURL` із першого `Do` — щоб
 конфігураційна помилка не призвела до відправлення X-Token у
-відкритому вигляді. Loopback дозволений завжди — і `localhost`, і
+відкритому вигляді. Loopback дозволений завжди — і `localhost` у будь-якому регістрі, і
 вся `127.0.0.0/8`, і `::1` (через `net.IP.IsLoopback`, не лише
 дослівні `localhost`/`127.0.0.1`). Свідомо обійти для MITM-проксі
 чи staging-у за VPN-ом:
@@ -753,7 +996,7 @@ cli := personal.New(token,
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 Що покрито:
@@ -761,7 +1004,7 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (підписні секрети),
   `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (значення й вказівник),
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, маскує обидва поля `business.TokenCredentials`, а для
@@ -772,11 +1015,15 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar`, `webhook`: IBAN → країна й останні 4, номер картки →
-  останні 4, імʼя → перша літера, РНОКПП/ЄДРПОУ, номери документів,
-  `clientId`, CVV, термін дії й токени карток → `***`, `sendId` і id
-  квитанцій не показуються, вільний текст (призначення, коментарі), а в
-  `jar` і назва банки, імʼя власника та зображення → лише ознака
-  наявності. `acquiring` маскує запити, відповіді, позиції кошика, рядки
+  останні 4, імʼя → перша літера й `***` (довжини не видно), РНОКПП/ЄДРПОУ,
+  номери документів, `clientId`, id рахунків і банок у `bank`, CVV, термін
+  дії й токени карток → `***`, `sendId` і id квитанцій не показуються,
+  вільний текст (призначення, коментарі), зарплата й `leClientID` у
+  `business`, а в `jar` і назва банки, імʼя власника та зображення → лише
+  ознака наявності. IBAN до 8 символів, маска картки до 6 або значення з
+  не-ASCII символом приховується цілком. Імʼя контрагента в
+  `bank.Transaction` і `business.WebhookPayment`, а в останньому й обидва
+  IBAN → `***`. `acquiring` маскує запити, відповіді, позиції кошика, рядки
   виписки, дані мерчанта, співробітників, субмерчантів і отримувачів
   спліту: імена, IBAN і маски карток (`maskedPan`) → `***` цілком, тексти
   замовлення (`reference`, `destination`, `comment`, `extRef`), назви
@@ -788,9 +1035,14 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
+- У `fmt` і slog клієнти `jar`, `personal`, `corporate`, `business`,
+  `acquiring`, `openbanking`, `bank` і `monobank.Client` показують лише
+  тип та замасковані базові адреси. `acquiring` також показує режим.
+  Токени, ключі й User-Agent приховано.
 - **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
   від адреси власної схеми застосунку — лише схема (`myapp://***`), а без
-  `//` після двокрапки (`myapp:done`) — `***`. Посилання `openbanking`
+  `//` після двокрапки (`myapp:done`) або з невидимим чи керівним символом
+  або хибним UTF-8 у хості — `***`. Посилання `openbanking`
   (`_links`) показуються лише ознакою наявності. Так само, як адреси,
   показуються посилання `acquiring` на сторінки оплати, QR, 3-D Secure і
   чека. Де адреса сама є
@@ -798,6 +1050,12 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 
 Чого маска не робить:
 
+- Типізований nil-вказівник на відповідь чи клієнта, переданий у slog
+  напряму, дає не `<nil>`, а текст паніки («LogValue panicked») зі
+  стеком: метод `LogValue` має отримувач-значення. Перевіряйте вказівник
+  на nil перед записом: у разі помилки запишіть лише помилку або
+  передайте `fmt.Sprint(response)` для тексту `<nil>`. Непорожній
+  вказівник передавайте напряму, щоб зберегти структуровані поля.
 - `json.Marshal` DTO не маскується: JSON — це формат обміну з банком.
   Тому `slog.NewJSONHandler` маскує значення, передане в slog
   напряму, але не DTO у вашій структурі, зрізі чи map, зокрема зріз,
@@ -806,7 +1064,15 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   кількість.
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
-  ключі SDK зберігає так, що їх не видно й там.
+  ключі SDK зберігає так, що їх не видно й там. Так само клієнт SDK у
+  неекспортованому полі не показує токен чи ключ, але його базова адреса
+  й User-Agent можуть надрукуватися як є.
+- Вказівник на звичайний зріз, map чи власну структуру з DTO
+  (`*[]installment.Product`), який лежить у структурі, зрізі чи map,
+  `fmt` з `%s` і `%q` друкує без маски: дієслово вказівнику не підходить,
+  і методи елементів не викликаються. Беріть `%v` або іменований тип
+  списку з SDK (`bank.Accounts`, `business.Contacts`,
+  `openbanking.AccountList`), який маскує себе сам.
 - `%p` і `%w` зі значенням, яке не є помилкою, `fmt` обробляє сам, без
   `Format`, тож маска не діє. Це стосується всіх типів SDK.
 - Маскування працює для `fmt` і slog. Інструменти, що читають поля
@@ -838,7 +1104,7 @@ corp-api шле `X-Rate-Limit-Retry-After-Seconds` — його врахован
 > `403` з HTML-тілом (а не JSON `errorDescription`) і заблокувати IP
 > приблизно на добу — це не те саме, що `403` про права токена.
 > Sentinel `ErrForbidden` все одно зматчиться за статусом, але
-> `APIError.ErrorDescription` буде порожнім, а `Body` міститиме HTML.
+> `APIError.IsEdgeBlock()` поверне true.
 > Не ретрайте такий `403` агресивно. (Поведінка недокументована офіційно,
 > описана [community-докою](https://github.com/andrew-demb/monobank-api-community-docs).)
 
@@ -862,25 +1128,30 @@ cli := personal.New(token,
 чи 5xx, тож кожна спроба бере з лімітера один токен. Сигнатура
 `RateLimiter.Wait(ctx)` сумісна з `*golang.org/x/time/rate.Limiter` —
 підставляйте, якщо вам потрібні дрібніші налаштування. Повтори теж чекають на
-лімітер: якщо банк постійно відповідає 503, виклик із цим прикладом триває
+лімітер (виклики чекають у порядку черги, а очікування, довше за дедлайн
+контексту, завершується помилкою одразу): якщо банк постійно відповідає 503, виклик із цим прикладом триває
 близько 2 хвилин, а якщо токен щойно витрачено — до 3, тож задавайте дедлайн
 контексту.
 
 Ліміт виписки рахується на токен, тож використовуйте один `Limiter` на токен
 для всіх його викликів виписки, незалежно від рахунку. `KeyedLimiter` створює
-окрему корзину на ключ із контексту — лише для лімітів, які справді
-рахуються на ключ; для виписок корзини на рахунок ризикують `429`. За
-`idleTTL > 0` корзини, до яких не
-зверталися довше, видаляє фоновий sweeper, щоб мапа не росла безкінечно
-(`idleTTL <= 0` вимикає eviction — годиться для коротких CLI-утиліт, але
-у long-running сервісах задавайте розумне значення, ~10× за `every`).
-Корзина видаляється лише тоді, коли вона знову повна і на ній ніхто не
-чекає, тож видалення не дає обійти ліміт.
+окрему корзину на кожен ключ. Без явного ключа персональний клієнт задає
+типовий ключ маршруту: одна корзина на всі виписки клієнта, окрема на кожен
+маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Для рахунків,
+балансів і виписки `openbanking` типовий ключ — ID згоди. Явний
+`monobank.WithLimiterKey` має пріоритет над ключем маршруту. Тому, якщо один
+`KeyedLimiter` обслуговує кілька токенів, задавайте явний ключ на кожен токен.
+За `idleTTL > 0` корзини, до яких не зверталися довше, видаляє фоновий
+sweeper, щоб мапа не росла безкінечно (`idleTTL <= 0` вимикає eviction —
+годиться для коротких CLI-утиліт, але у long-running сервісах задавайте
+розумне значення, ~10× за `every`). Корзина видаляється лише тоді, коли вона
+знову повна і на ній ніхто не чекає, тож видалення не дає обійти ліміт.
 
 ### Структуровані помилки
 
-Усі personal/corporate/business/acquiring API повертають помилки у форматі
-`{"errorDescription": "..."}`. SDK розпарсює їх у поле `APIError.ErrorDescription`:
+Personal, corporate і business API повертають помилки у форматі
+`{"errorDescription": "..."}`, acquiring — `{"errCode": "...", "errText": "..."}`. Опис
+(`errorDescription`, `errText` або `message`) лежить у полі `APIError.ErrorDescription`:
 
 ```go
 _, err := cli.ClientInfo(ctx)
@@ -905,8 +1176,22 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+`monobank.NotSent(err)` каже, що запит точно не дійшов до банку: SDK відмовив йому сам
+або не вдалося зʼєднатися. `false` означає «надіслано або невідомо».
+
+`apiErr.IsEdgeBlock()` відрізняє блокування адреси на межі мережі банку (403 зі сторінкою)
+від відмови API, `apiErr.IsVPNBlocked()` — відмову через VPN чи проксі. `apiErr.TraceID`
+назвіть підтримці банку.
+
+Open Banking повертає список повідомлень. Код і текст першого стоять у `ErrorCode` і
+`ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
+прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
+не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
+Перевіряйте її першою, до `context.DeadlineExceeded` та інших причин для повтору: така
+причина може бути всередині неї.
+
 `installment` має власний формат і власний `installment.APIError` з полями
-`Message`, `TraceID`. Підпис callback порівнюється або з
+`Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
 `installment.ErrCallbackSignatureMismatch` (для wrong MAC) — окремі
 sentinels дозволяють security-телеметрії розрізняти "malformed request"
@@ -914,24 +1199,34 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 Інші локальні sentinel-помилки, які варто знати:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
-- `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
+- `auth.{ErrEmptyToken, ErrInvalidToken}` — порожній X-Token або такий, що починається чи закінчується пробілом або має недозволений у заголовку символ, відхиляється до першого запиту.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
+
+Порожні ідентифікатори в шляху, query чи тілі та ті, що складаються лише з пробільних
+символів, SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `acquiring`,
+`personal`, `corporate` і `openbanking`, `business.ErrInvalidRequest` (для `Operation` —
+`business.ErrOperationRefRequired`), `jar.ErrEmptyJarID` або `jar.ErrEmptyClientID` через `errors.Is`.
+
+Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
+рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — публічні endpoint-и
 
 - `Rates(ctx)` — поточні курси банку.
 - `Rates.Convert(amount Money, to Code)` — конвертує суму за курсом
-  банку. Потрібен прямий курс пари, у будь-якому напрямку: крос-курс із
-  двох пар через гривню не рахується. Без прямого курсу повертається
+  банку для пари, у будь-якому напрямку. Якщо такого немає, рахує через
+  гривню: це оцінка, а не курс банку. Якщо немає і цих курсів, повертається
   `bank.ErrNoRate`.
+- `Rates.Pair(a, b Code)` — рядок із ціною `a` у валюті `b`.
 - `ServerKey(ctx)` — публічний ECDSA-ключ для верифікації webhook;
   кешується, рефрешиться автоматично у `webhook.Handler`.
 
@@ -948,44 +1243,59 @@ sentinels дозволяють security-телеметрії розрізнят�
   крім раннього збою, це виносить запит ключа з 5 с першої доставки.
   Обмежений дедлайном `ctx`, без нього — 10 с.
 - Дедуплікація ввімкнена за замовчуванням: без `Dedup`, `DedupContext` і
-  `DedupClaim` обробник бере власний `MemoryDeduper` на 10 000 подій. Він
-  живе в одному процесі: після перезапуску порожній, інші процеси його не
+  `DedupClaim` обробник бере власний `MemoryDeduper` на 100 000 подій (повний займає
+  приблизно 13–25 МБ). Він живе в одному процесі: після перезапуску порожній, інші процеси його не
   бачать. `Options.NoDedup` вимикає дедуплікацію; разом із дедуплікатором
   це помилка `ErrDedupConflict`.
 - `Options.DedupContext` (`ContextDeduper`) — дедуп для сховищ із
   контекстом і помилками (Redis, SQL). Помилка `Has` → 503 без виклику
   `OnEvent`; помилка `Add` після успішного `OnEvent` → 200 і `OnError`.
   Mono повторює вебхук через 60 і 600 с, а тоді вимикає його, тож збій
-  сховища на ~11 хвилин і довше може вимкнути вебхук. Разом із `Dedup`
-  задавати не можна (`ErrDedupConflict`).
+  сховища на ~11 хвилин і довше може вимкнути вебхук. Підтримка банку
+  підтвердила (30.12.2026): після трьох невдалих доставок його треба
+  зареєструвати знову через `SetWebHook`, щоб отримувати наступні
+  транзакції. Разом із `Dedup` задавати не можна (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU-set на `Data.Transaction.ID` (id транзакції
   з payload-у); підставте власну реалізацію `Deduper` для Redis/SQL —
   in-memory deduper втрачає стан при рестарті, що дозволяє replay
   валідно підписаного webhook-у. Нульове значення `MemoryDeduper` теж
-  готове до роботи (місткість 10 000); коли ключів більше за місткість,
+  готове до роботи (місткість 100 000); коли ключів більше за місткість,
   забувається найдавніше використаний, і повторна доставка з ним знову запустить
-  `OnEvent`.
+  `OnEvent`. Якщо забуто ключ, використаний менш ніж 11 хвилин тому,
+  `OnError` отримає про це помилку: збільште місткість.
 - `Options.MaxBodyBytes` — стеля на розмір тіла запиту (за дефолтом
   1 MiB через `DefaultMaxBodyBytes`). Захист від OOM на публічно
   доступному webhook-URL.
-- Запит серверного ключа спільний для конкурентних запитів і
-  дроселюється: наступний не раніше ніж через 5 с після попереднього,
-  успішного чи ні, кожен обмежений 3 с. POST-и з випадковим `X-Key-Id`
-  коштують не більше одного звернення до `/bank/sync` на 5 с.
+- Запит серверного ключа спільний для конкурентних запитів і дроселюється:
+  наступний не раніше ніж через 30 с після успішного й 5 с після невдалого.
+  Доставка чекає на нього до 3 с від свого приходу й отримує 503, а сам запит
+  триває далі (до 45 с), і наступна доставка вже має ключ. Лімітер клієнта
+  (`WithRateLimiter`) цих запитів не затримує; прямий виклик `ServerKey` чи
+  `PubKey` на нього чекає.
 - Поки дедуплікацію не вимкнено, одночасні доставки тієї самої транзакції
-  виконуються по черзі в межах процесу, тож `OnEvent` не запуститься
-  двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`): атомарний
-  `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
-  яку тримає інша репліка, отримує 503. Оренда в сховищі має бути довшою
-  за `EventTimeout` плюс 2 с і коротшою за 60 с. Помилка `OnEvent` звільняє
-  ключ і дає 500; паніка теж звільняє ключ, а тоді йде далі як паніка
-  обробника (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в HTTP/2).
+  виконуються по черзі в межах процесу, тож `OnEvent` не запуститься двічі. Друга
+  чекає до 3 с від свого приходу (разом з очікуванням ключа), потім отримує 503.
+  Для кількох реплік — `DedupClaim` (`ClaimDeduper`) або `DedupToken`
+  (`TokenDeduper`, те саме з токеном, за яким сховище впізнає свою оренду):
+  атомарний `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
+  яку тримає інша репліка, отримує 503. Оренда в сховищі має бути довшою за
+  `EventTimeout` плюс 4 с (з relay плюс 9 с) і коротшою за 60 с. Кожен виклик
+  сховища має 2 с: якщо `Has` чи `Claim` не встигає, відповідь 503. Помилка
+  `OnEvent` звільняє ключ і дає 500; паніка теж звільняє ключ, а тоді йде далі як
+  паніка обробника (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в
+  HTTP/2).
 - `Options.Accounts` — список id рахунків і банок; `nil` пропускає всі
   події, порожній список чи порожній id — помилка `ErrInvalidAccounts`.
   Події по інших рахунках отримують 200 без дедуплікатора й `OnEvent` і
   йдуть в `OnOtherAccount`; подія, яку `Parse` не розбирає, туди не йде, а
   потрапляє в `OnError` з `ErrUnparsedOtherAccount`.
-- `Options.OnUnparsed` отримує підписану подію, яку `Parse` не розбирає
+- `Options.OnPayment` отримує кінцевий стан платежу, створеного через
+  `personal.Client.CreatePayment` без `callbackUrl`: за специфікацією банк
+  надсилає його на вебхук токена. Чи підписує банк цей запит, специфікація не
+  каже; без дійсного підпису відповідь 401, як і для решти. Помилка функції —
+  500 і повторна доставка.
+- `Options.OnUnparsed` отримує підписану подію, яку `Parse` не розбирає або в
+  якій немає `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` — рахунку)
   (`*webhook.Unparsed`): сире тіло `Body` і причину `Reason` — шлях поля й
   JSON-типи, без значень із тіла. Повернув `nil` — 200, помилку — 500, і
   Mono повторить доставку. Без `OnUnparsed` така подія отримує 200, а
@@ -1003,15 +1313,19 @@ sentinels дозволяють security-телеметрії розрізнят�
   список, отримує 200 без `OnUnparsed`, а `OnError` — помилку з
   `ErrUnparsedOtherAccount`; подія, рахунок якої не прочитати, йде в
   `OnUnparsed`. Подія невідомого типу, навіть з іншою формою `data`, йде в
-  `OnUnknownType`.
-- `Options.EventTimeout` (типово 30 с) обмежує перевірку дедуплікатора й
-  `OnEvent`. Їхній контекст зберігає значення запиту, але не скасовується
-  разом із ним. Обробник відповідає після `OnEvent`, тож
-  `http.Server.Shutdown` чекає на нього: дайте `Shutdown` більше часу, ніж
-  `EventTimeout`.
+  `OnUnknownEvent`, раз на тіло: помилка — 500 і повторна доставка. Старіша
+  `OnUnknownType` помилки не повертає; задати можна лише одну з них. Без обох
+  відповідь 200, а `OnError` отримує `ErrUnknownType`.
+- `Options.EventTimeout` (типово 30 с) обмежує `OnEvent`. Його контекст зберігає
+  значення запиту, але не скасовується разом із ним. Час до `OnEvent` сюди не
+  входить: до 3 с від приходу доставки на очікування і 2 с на перевірку
+  дедуплікатора, з relay ще до 4 с на його `Record`. Обробник відповідає після
+  `OnEvent`. При зупинці викличте `http.Server.Shutdown`, потім `WaitForHandlers`,
+  і дайте їм на 10 с більше, ніж `EventTimeout`. `WaitForHandlers` мають усі
+  обробники вебхуків і callback-ів.
 - Підпис, що не перевірився, коли `X-Key-Id` відрізняється від ключа в
   кеші, отримує 401 лише після перевірки ключем, отриманим уже після
-  приходу запиту. Поки такого ключа отримати не можна (5 с після
+  приходу запиту. Поки такого ключа отримати не можна (30 с після
   будь-якого запиту ключа, зокрема одразу після `Warm`, або поки
   провайдер ключа падає) — 503, і Mono повторить доставку. Кожен
   відхилений POST іде в `OnError` (без тіла).
@@ -1033,9 +1347,13 @@ r, err := relay.New(relay.Options{
         {URL: "http://tickets:8080/hook", AllowInsecure: true}, // квиток на благодійний захід за донат
     },
 })
+if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+if err != nil { return err }
 // При зупинці, до http.Server.Shutdown:
-err = r.Shutdown(ctxWithDeadline)
+if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
+// Потім srv.Shutdown і h.WaitForHandlers зі спільним власним таймаутом. Час на
+// зупинку контейнера має бути більший за суму обох; типових 10 с у Docker і 30 с у Kubernetes замало.
 ```
 
 - Ціль отримує запит банку без змін: тіло байт у байт, `X-Sign` і
@@ -1045,7 +1363,7 @@ err = r.Shutdown(ctxWithDeadline)
   HTTP-бібліотека додає свої (`Host`, `Content-Length` тощо); на
   наявність чи відсутність цих заголовків ціль не має покладатися.
 - Відповідь банку не чекає на цілі. Повтори через 60 і 600 с після
-  мережевої помилки, тайм-ауту (5 с), 408, 429 чи 5xx; до 4 доставок
+  мережевої помилки, таймауту (5 с), 408, 429 чи 5xx; до 4 доставок
   одночасно й до 1024 у черзі на ціль; редиректи й проксі з оточення не
   використовуються. Черга в пам'яті.
 - Пересилаються лише події рахунків і банок власника (з client-info через
@@ -1058,8 +1376,9 @@ err = r.Shutdown(ctxWithDeadline)
   пам'яті й, за бажанням, у `Options.Record`). `X-Mono-Relay-Hops` не дає
   relay-ям зациклитися (не більше 4).
 - `Shutdown(ctx)` зупиняє приймання (503, банк повторить пізніше) і
-  чекає на чергу до дедлайну `ctx`. Це єдине місце в SDK, що запускає
-  власні горутини.
+  чекає на чергу до дедлайну `ctx`. Горутини запускають і інші частини
+  SDK; повний перелік у розділі «Background work» файлу
+  [`ARCHITECTURE.md`](ARCHITECTURE.md#background-work).
 - Цілі бачать персональні дані подій, які пропускає їхній фільтр: скажіть
   про це тим, хто їх запускає.
 
@@ -1114,7 +1433,7 @@ GET /relay/v1/events/next?after=<курсор>&wait=<0..25>
 - Курсор має вигляд `<епоха>.<номер>`. Інша епоха, пропуск у номерах або `204`
   з курсором, більшим за ваш `after`, означають, що події могли бути
   відкинуті: прочитайте виписку один раз.
-- На ключ — один запит одночасно (`409 PULL_IN_PROGRESS`). Тайм-аути
+- На ключ — один запит одночасно (`409 PULL_IN_PROGRESS`). Таймаути
   HTTP-клієнта й проксі перед relay мають бути довші за `wait`; `ReadTimeout`
   і `WriteTimeout` самого `http.Server` relay на час очікування подовжує.
 
@@ -1155,13 +1474,14 @@ errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилав�
 //    але для еквайрингу): верифікація → парсинг → dedup → колбек.
 //    Dedup за invoiceId і хешем тіла; ключ авторефрешиться при поганому підписі.
 //    Ключ завантажується на першому POST; h.Warm(ctx) — одразу.
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, // *acquiring.Client (PubKeyProvider)
     // Dedup типово — у памʼяті процесу; у проді — persistent (Redis/SQL)
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // помилка → 500 → Mono ретраїть; nil → 200
     },
 })
+if err != nil { return err }
 mux.Handle("/mono/webhook", h)
 
 // 2. Reconciliation: добити статус, якщо webhook загубився. "expired"
@@ -1170,10 +1490,14 @@ mux.Handle("/mono/webhook", h)
 //    інвойсів статус треба опитувати. Плюс diff виписки.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → термінальний стан або acquiring.ErrPollTimeout
-stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
+}) // → термінальний стан або acquiring.ErrPollTimeout; 408, 429, 5xx і обрив звʼязку перечікує
+if err != nil { return err }
+stmt, err := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
-// LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
+// Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
+// Повернення звіряються лише із заданим LocalPayment.Refunded; якщо повернень не було,
+// Refunded: &money.Money{} покаже кожне з cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або
@@ -1182,6 +1506,7 @@ items, err := acquiring.NewBasket().
     AddItem("Кава", "SKU-1", 2, money.UAH(45).Minor, acquiring.WithUnit("шт.")).
     AddItem("Чай", "SKU-2", 1, money.UAH(30).Minor).
     Build(money.UAH(120).Minor)
+if err != nil { return err }
 
 // 4. Типізовані помилки API ({errCode, errText}) з предикатами.
 if _, err := cli.InvoiceStatus(ctx, id); err != nil {
@@ -1193,16 +1518,25 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.
+// Скасування ця функція не бачить: спершу перевірте sub.Status.
+if sub.Status == acquiring.SubscriptionCancelled { /* доступ до кінця оплаченого періоду */ return nil }
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // дочекайтеся першого платежу
 case acquiring.HealthChargeFailed: // тимчасово — тримати доступ у grace-вікні
-case acquiring.HealthWalletDead:   // токен мертвий — попросити перепривʼязку картки
+case acquiring.HealthWalletDead:   // збій токена картки: скасуйте цю підписку, потім попросіть клієнта оформити нову
 case acquiring.HealthActive:       // ок
 }
 ```
 
 - `NewWebhookHandler` дзеркалить `webhook.NewHandler`: спільний дроселюваний
-  запит ключа, черга для одночасних доставок одного стану, `MaxBodyBytes`
-  (дефолт 1 MiB), `OnError`-хук, ack-200 для GET-пінгу підписки.
+  запит ключа, `MaxBodyBytes` (дефолт 1 MiB), `OnError`-хук. Приймає лише
+  POST. Стани одного інвойсу виконуються по черзі в межах
+  процесу, але порядок не гарантовано: `modifiedDate` звіряйте самі.
+- `OnUnparsed` отримує підписаний стан, який SDK не може прочитати або в якому
+  немає `invoiceId`, `status`, `amount` чи `ccy` (`*acquiring.UnparsedWebhook`).
+  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`; задайте хоча б
+  одну з двох.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
   `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
@@ -1213,16 +1547,18 @@ case acquiring.HealthActive:       // ок
   для кількох реплік зі спільним сховищем: помилка `OnEvent` звільняє ключ і
   дає 500, паніка теж звільняє ключ, а тоді йде далі як паніка обробника
   (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в HTTP/2). Нульове значення
-  `MemoryDeduper` готове до роботи (місткість 10 000); коли ключів більше за
+  `MemoryDeduper` готове до роботи (місткість 100 000); коли ключів більше за
   місткість, забувається найдавніше використаний, і повторна доставка з ним знову запустить
   `OnEvent`.
 - `EventTimeout` (типово 30 с) — як у `webhook`: `OnEvent` не переривається,
   коли зʼєднання обривається, а лише цим таймаутом.
 - Поганий підпис отримує 503, а не 401, поки ключ не можна отримати
-  наново: 5 с після будь-якого запиту ключа (зокрема одразу після `Warm`)
+  наново: 30 с після будь-якого запиту ключа (зокрема одразу після `Warm`)
   або поки провайдер ключа падає. Mono повторить доставку.
 - `MaxAge` типово вимкнений, і так краще лишити: він міряє `modifiedDate`,
-  тож доставку, що прийшла із запізненням, відхиляє на кожному повторі.
+  тож доставка, що прийшла із запізненням, отримує 200 без `OnEvent`, а
+  `OnError` — `ErrWebhookStale`. Стан без `modifiedDate` обробляється, і
+  `OnError` отримує `ErrWebhookNoTimestamp`.
 - `NewWebhookHandler` не ходить у мережу; `WebhookHandler.Warm(ctx)` завантажує
   ключ одразу й повертає помилку, якщо його не отримати. Рекомендовано
   викликати на старті, щоб запит ключа не потрапив у першу доставку.
@@ -1238,15 +1574,20 @@ case acquiring.HealthActive:       // ок
 ```go
 m := money.New(12550, currency.UAH)        // 125.50 грн
 k := money.UAH(125.50)                      // 12550 копійок — без плутанини *100
-p, _ := money.ParseMajor("0.10", currency.UAH) // 10 копійок, ціломатематично (без float-похибки)
+p, err := money.ParseMajor("0.10", currency.UAH) // 10 копійок, ціломатематично (без float-похибки)
+if err != nil { return err }
 fmt.Println(money.UAH(125.50).Major())     // 125.5 — назад у гривні
 trip, err := m.Mul(3)                      // → ErrOverflow при MaxInt64*N
 if err != nil { return err }
 sum, err := m.Add(other)                   // різні валюти → error
                                            // переповнення → ErrOverflow
+if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків після коми
 ```
+
+`ParseMajor` не приймає знаків, яких валюта не має (`"1.505"` у гривнях — помилка), крім
+зайвих нулів у кінці: `"1.500"` — це 1.50 UAH. Крапка завжди відділяє дробову частину.
 
 `Money` серіалізується в JSON як ціле число мінорних одиниць — wire-сумісно
 з форматом Mono. `Money.Major` / `String` поважають
@@ -1279,12 +1620,29 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` і `currency.Parse("980")` обидва → `980` — приймає
   alpha-3 або числовий код рядком (corp-api шле формат непослідовно).
+- Відомі й коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках: `BYR`,
+  `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` читається як 532, тепер це `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.
 - `mcc.Code(3500).Category()` → `mcc.CategoryHotels` (3000-3299 авіакомпанії,
   3300-3499 оренда авто, 3500-3999 готелі).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (аптека-override).
+
+### `openbanking` — статуси, суми й тестовий сертифікат
+
+- Після старту авторизації опитуйте `ConsentStatus`, доки `ConsentStatus.IsValid` (згодою
+  можна користуватися) або `ConsentStatus.IsFinal` (вона вже не стане дійсною) не дасть `true`.
+- `CreatePayment` і старти авторизації повертають `SCAApproach`, спосіб підтвердження, який
+  обрав банк, а `CreateConsent` і старти авторизації — `Location`, адресу створеного. Обидва
+  поля SDK читає із заголовків відповіді там, де їх описує специфікація; без заголовка вони
+  порожні.
+- `Amount.Money` перетворює текстову суму на `money.Money` точно або повертає `false`, якщо
+  вона туди не вміщується (наприклад, має третій знак після крапки).
+- `NewSandbox` — клієнт без сертифіката для `RequestTestCertificate` і
+  `TestCertificateStatus`. CSR можна передати як PEM або як його base64; приймається лише запит
+  на сертифікат, на все інше повертається `ErrInvalidRequest`.
 
 ### Пагінатори
 
@@ -1306,9 +1664,13 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   контакти.
 - `business.Client.StatementAll` — виписка з курсором по часу від
   старих операцій до нових (`direction=DOWN`, як у специфікації);
-  секунду, що не вмістилась у сторінку, дочитує однією сторінкою на 500,
+  `pageSize` 0 означає 500; секунду, що не вмістилась у сторінку,
+  дочитує однією сторінкою на 500,
   а про секунду з 500 операціями й більше повідомляє помилкою
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — виписка за курсором `pageId`: на кожній сторінці
+  спершу проведені записи, потім ті, що в обробці. Курсор, що повторився, — помилка
+  `openbanking.ErrRepeatedPage`, посилання без курсора — `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   списки підписок та їх платежів.
 
@@ -1321,7 +1683,8 @@ srv := monobanktest.NewServer(t)
 srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Тест"})
 cli := personal.New("token", srv.Option())
 
-info, _ := cli.ClientInfo(ctx) // повертає те, що зашили вище
+info, err := cli.ClientInfo(ctx) // повертає те, що зашили вище
+if err != nil { t.Fatal(err) }
 ```
 
 Білдери покривають типові сценарії: клієнт-інфо, виписки за період,
@@ -1334,9 +1697,10 @@ info, _ := cli.ClientInfo(ctx) // повертає те, що зашили ви�
 signer := monobanktest.NewAcquiringWebhookSigner(t)        // P-256 keypair
 srv := monobanktest.NewServer(t).WithAcquiringPubKey(signer) // віддає /api/merchant/pubkey
 cli := acquiring.New("tok", srv.Option())
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, OnEvent: onEvent,
 })
+if err != nil { t.Fatal(err) }
 
 body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
     InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,
@@ -1360,6 +1724,50 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 Кожен HTTP-виклик (включно з ретраями) стає окремим span-ом із атрибутами
 `http.method`, `http.url`, `http.status_code`. Винесено в окремий
 sub-module, щоб OTel не тягнувся у проєкти, які його не використовують.
+
+### Звіти про незадокументовану поведінку
+
+Пакет [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
+визначає, що робить SDK, коли monobank відповідає не так, як описує документація: тіло не
+декодується, значення enum невідоме, статус або тіло помилки не описані, з'явилося нове поле.
+Поки що звіти створюють лише обробники вебхуків (`webhook`, `acquiring`, `corporate`,
+`installment`, `business`), і лише для подій із дійсним підписом; клієнти їх **ще не створюють**.
+
+За замовчуванням SDK один раз на звіт і процес пише попередження в лог із посиланням на
+заповнене issue й нічого не надсилає. Надсилання вмикає лише застосунок, у `main`:
+
+```go
+undocumented.Configure(undocumented.Config{Autoreport: true})
+```
+
+Тоді звіти йдуть на `https://monobank.ishawyha.dev/report/v1`, сервер супровідника SDK.
+Він зберігає звіт, а раз на годину відкриває за збереженими звітами публічні issue в цьому
+репозиторії, щонайбільше 5 нових на добу, або оновлює наявні. Лічильник в issue — це кількість
+днів, коли таку поведінку бачили, а не кількість звітів. Що надсилається:
+
+- версія SDK, ОС і архітектура, день за UTC;
+- вид звіту, ендпоінт у написанні документації або назва вебхука, що зробив SDK, а для
+  вебхука ще й статус відповіді;
+- пакет клієнта й назви заданих опцій, назви параметрів запиту, номер спроби;
+- статус, тип вмісту й назви заголовків із фіксованих списків, скільки було інших
+  заголовків, чи були заголовки ліміту запитів і `Retry-After`;
+- тіла запиту й відповіді як JSON-типи під іменами, які знає SDK; будь-який інший ключ — `?`;
+- для вебхука — що підпис дійсний; чи обрізано тіло, щоб звіт уклався в ліміт розміру;
+- поле, очікуваний і отриманий JSON-типи; для невідомого значення enum ще його довжина й
+  клас символів (`camelCase`), крім `gender` і `documentType`.
+
+Ніколи не надсилаються значення, ідентифікатори, імена, суми, токени, значення заголовків і
+параметрів, назви невідомих ключів. Як і в будь-якому запиті, сервер бачить IP-адресу: програми
+або проксі, заданого в середовищі (`HTTPS_PROXY`), через який ідуть і звіти.
+
+Кожен звіт іде один раз на процес, у фоні, щонайбільше 2 одночасно й 20 на годину, до 5 с.
+Нічого не надсилається з тестових бінарників, `go run`, debug-збірок, версії SDK, що не є
+релізом, від клієнта зі зміненою базовою адресою чи HTTP-клієнтом і від приймача вебхуків,
+ключі якого надходять не від клієнта SDK. Не надсилається й звіт з ендпоінтом або назвою поля
+поза спільним із сервером списком.
+
+`Config.OnReport` передає звіти вашому коду, з `Autoreport` чи без нього;
+`monobanktest.CaptureReports(t)` передає їх тесту.
 
 ## Приклади
 
@@ -1398,7 +1806,7 @@ Wire-ідентифікатори (HTTP-заголовки, JSON-ключі) л�
 ## Сумісність
 
 - Go: 1.26+ для обох модулів — кореневого та `otelmonobank`.
-- Перевірено на 1.26.x у CI.
+- Перевірено на 1.26.x і 1.27.x у CI.
 - Race-clean — `go test -race ./...` проходить.
 
 ## Зв'язок з vtopc/go-monobank

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -311,10 +312,10 @@ func TestFailedGrantCannotWidenDelivery(t *testing.T) {
 	done := make(chan error)
 	go func() { _, err := r.UpdateKey(t.Context(), id, KeyUpdate{Scope: &Filter{}}); done <- err }()
 	<-entered
-	assert.Empty(t, r.wanted(&e, nil))
+	assert.Empty(t, r.wanted(&e, nil, matchAnswers{}))
 	close(release)
 	require.ErrorIs(t, <-done, errState)
-	assert.Empty(t, r.wanted(&e, nil))
+	assert.Empty(t, r.wanted(&e, nil, matchAnswers{}))
 }
 
 func TestReAdoptionValidatesAndRestoresSettings(t *testing.T) {
@@ -412,7 +413,7 @@ func heldKeyTarget(t *testing.T, slots int) (r *Relay, key, id string, w *heldWr
 func wantedHosts(r *Relay) []string {
 	e := readEvent([]byte(stmt("jar", "x", 5)))
 	hosts := []string{}
-	for _, t := range r.wanted(&e, nil) {
+	for _, t := range r.wanted(&e, nil, matchAnswers{}) {
 		hosts = append(hosts, t.host)
 	}
 
@@ -473,7 +474,7 @@ func TestRevokingAKeyStopsItsTargetsAtOnce(t *testing.T) {
 				var wg sync.WaitGroup
 				wg.Go(func() { err = r.RevokeKey(t.Context(), id) })
 				<-w.started
-				assert.Empty(t, wantedHosts(r), "the target gets nothing while the file is written")
+				assert.Equal(t, []string{"tickets.example"}, wantedHosts(r), "the queue still accepts events")
 				assert.Empty(t, r.Targets())
 				w.results <- result
 				wg.Wait()
@@ -1098,7 +1099,7 @@ func TestAdoptionErrorsLeaveOutTheBanksText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if req.Method == http.MethodGet && !tt.read {
-					_, _ = io.WriteString(w, `{"webHookUrl":"`+old+`"}`)
+					_, _ = io.WriteString(w, `{"clientId":"c1","webHookUrl":"`+old+`"}`)
 
 					return
 				}
@@ -1488,6 +1489,13 @@ func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
 		"plain http": {func(_ *APIOptions, state []byte) []byte {
 			return []byte(strings.Replace(string(state), "https://two.example", "http://two.example", 1))
 		}, 1, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
+		// Files written before these were refused may have them.
+		"a space in the URL": {func(_ *APIOptions, state []byte) []byte {
+			return []byte(strings.Replace(string(state), "https://two.example/", "https://two.example/a ", 1))
+		}, 1, http.StatusBadRequest, "BAD_REQUEST"},
+		"a host that cannot be": {func(_ *APIOptions, state []byte) []byte {
+			return []byte(strings.Replace(string(state), "https://two.example/", "https://two..example/", 1))
+		}, 1, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts := base
@@ -1542,7 +1550,7 @@ func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
 			// Options that allow it again bring it back.
 			again := base
 			again.StateFile = opts.StateFile
-			if name != "the key's slots" && name != "plain http" { // changes of the file
+			if bytes.Equal(state, file) { // not a change of the file
 				back := newAPIRelay(t, again)
 				assert.Contains(t, wantedHosts(back), held.Host)
 			}

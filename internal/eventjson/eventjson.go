@@ -1,7 +1,8 @@
 // Package eventjson reads the keys of a webhook body that the SDK looks at
 // itself, as monobank-rs reads them: the few keys of a personal webhook that
-// the relay's filters and the handler's age check use, and the payment of a
-// corp-api webhook and the request for its access token (package business).
+// the relay's filters and the handler's age check use, the payment of a
+// corp-api webhook and the request for its access token (package business),
+// and the request id of a monoKEP callback (package corporate).
 //
 // The body is checked against the JSON grammar of RFC 8259 and nothing
 // more: a value nobody reads (another key's value, anything below the

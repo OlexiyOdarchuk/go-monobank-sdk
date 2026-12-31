@@ -209,6 +209,8 @@ func TestReport_EnumValueRule(t *testing.T) {
 		if m != "" {
 			assert.NotContains(t, rep.IssueURL(), url.QueryEscape(m), m)
 		}
+		number := undoc.NewEnumHitAs(undoc.PathOf("accounts", "[]", "type"), m, undoc.Integer)
+		assert.Equal(t, "?", number.Value(), m)
 	}
 	for _, v := range []string{"newCard", "fop", "eAid", "UAH_2", "card1234", strings.Repeat("a", 32)} {
 		assert.True(t, undoc.EnumValueShown(v), v)

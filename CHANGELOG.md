@@ -9,6 +9,120 @@
 
 ### Added
 
+- **`WaitForHandlers(ctx)` у `webhook.Handler`, `acquiring.WebhookHandler`,
+  `corporate.BankRequestHandler`, `corporate.SignatureCallbackHandler`,
+  `installment.CallbackHandler` і `business.WebhookHandler` (#631)** чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
+  на подію, з’єднання якої банк закрив. Викликайте його після `http.Server.Shutdown`; relay, як і
+  раніше, зупиняйте першим (`Relay.Shutdown`).
+- **`monobank.NotSent(err)` (#601).** `true`, лише коли запит точно не дійшов до банку: SDK
+  відмовив йому сам, не дочекався черги в лімітері або не зміг зʼєднатися (останнє відомо лише зі
+  стандартним транспортом). Працює з помилками всіх пакетів, також `jar` та `installment`.
+
+- **Поле `APIError.TraceID` і методи `APIError.IsEdgeBlock` та `IsVPNBlocked` (#600).** `TraceID` —
+  заголовок `Trace-Id` відповіді, для звернення до підтримки банку. Методи впізнають блокування
+  адреси на межі мережі банку (403 зі сторінкою замість JSON) і відмову `VPN_BLOCKED`. `APIError` без
+  назв полів у коді перестане компілюватися.
+- `DedupToken` в опціях `webhook.Handler`, `acquiring.WebhookHandler`,
+  `corporate.BankRequestHandler`, `installment.CallbackHandler` і `business.WebhookHandler` та
+  інтерфейс `TokenDeduper` у `webhook`, `acquiring`, `installment` і `business`: це
+  `DedupClaim`, де `Claim` повертає токен, а `Complete` і `Release` отримують його назад. Так
+  сховище не закриє й не звільнить ключ, оренда якого минула і який уже взяла інша репліка.
+  `MemoryDeduper` реалізує цей інтерфейс; наявні дедуплікатори працюють як раніше (#605).
+
+- `acquiring`: помилка `ErrInvalidRequest`, константи `POSLanguageUkrainian`,
+  `POSLanguageEnglish`, `QRAmountMerchant`, `QRAmountClient`, `QRAmountFixed` (#603).
+- `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
+  разом із повторами; повторений банком курсор завершує його помилкою
+  `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
+  додати метод `GrantsIter` (#596).
+- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
+  `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
+  `KeyReasonInvalidSign`) (#596).
+- `corporate` читає `inn` (`MonoID`) і `tin` підписанта також як число; `auth.Corp` маскується у
+  `fmt` і `slog`, як інші типи (#596).
+
+- **`openbanking`: виписка всіма сторінками й зручніші відповіді (#590).** Інтерфейс `API` не
+  змінився.
+  - `Client.TransactionsAll` — ітератор за всіма сторінками виписки; курсор, що повторився, —
+    помилка `ErrRepeatedPage`.
+  - Поля `SCAApproach` у `CreatePaymentResponse` і `StartAuthorisationResponse` та `Location` у
+    `CreateConsentResponse` і `StartAuthorisationResponse` — із заголовків відповіді; у JSON їх
+    нема.
+  - `NewSandbox` — клієнт для заявок на тестовий сертифікат.
+  - `ConsentStatus.IsValid` і `IsFinal`; `Amount.Money` — точна сума в `money.Money` або
+    `false`.
+
+- `openbanking.AcceptedError` і `openbanking.ErrUnreadablePageLink` (#589), див. «Changed».
+
+- `bank.Rates.Pair` знаходить рядок курсу пари; `bank.Jar.HasBalance` показує, чи був у відповіді
+  баланс банки; `personal.ErrInvalidReceiver` і `personal.ErrInvalidPurpose` (#593).
+
+- `installment.WithRetry` змінює або вимикає (`WithRetry(1, 0, 0)`) повтори викликів, що
+  читають; `installment.APIError` має поля `RetryAfter` (пауза, про яку просить банк) і
+  `Route` (шлях виклику). Якщо ви створюєте `APIError` без назв полів, додайте назви (#583).
+
+- `installment.OrderStateInfo.IsWaitingForStoreConfirm` — чи замовлення у стані
+  `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
+  `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
+
+- **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
+  отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
+  специфікація, а без нього хеш тіла; через префікс одне сховище може служити й
+  `webhook.Handler`. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
+  `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
+- `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
+  `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
+  на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
+  Специфікація (v261113) не згадує підпису; співробітники monobank написали в чаті
+  розробників 2026-12-14, що сповіщення не має `X-Key-Id` і `X-Sign`. Стан власних запитів
+  читайте через `SignatureStatus`; сповіщення може й не надійти, тож опитуйте стан і без
+  нього. `EventTimeout` (0 означає 30 с) обмежує `OnRequestID`, `BodyTimeout` (0 означає
+  10 с, після нього 408) читання тіла, `MaxBodyBytes`
+  (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
+  повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
+
+- **`webhook.Options.OnPayment`: кінцевий стан платежу (#604).** За специфікацією банк
+  надсилає його на вебхук токена, коли платіж створено без `callbackUrl`; раніше таке тіло
+  потрапляло в `OnUnknownType`. Чи підписаний цей запит, специфікація не каже: без дійсного
+  `X-Sign` відповідь 401, як і для решти.
+- **`acquiring.WebhookHandlerOptions.OnUnparsed` (#604)** отримує підписаний стан інвойсу,
+  який SDK не може прочитати (`acquiring.UnparsedWebhook`: тіло, причина й готовий звіт). Без
+  цієї функції відповідь 400, а `OnError` отримує `acquiring.ErrWebhookUnparsed`.
+
+- `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
+  `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
+  параметрами чи без них. Усе інше — `jar.ErrInvalidShareLink`.
+- Нові поля `jar` (#594): `Info.Description`, `Info.Closed` і `Info.HasClosed`, за яким видно, чи
+  відомо, що банку закрито; `SendInfo.OwnerName`, `SendInfo.Currency` і `SendInfo.HasJarAmount`,
+  за яким відсутній `jarAmount` відрізняється від нуля. У логах опис та імʼя власника
+  замасковано. Якщо ви створюєте `Info` чи `SendInfo` без назв полів, додайте назви.
+- `currency` знає коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках
+  (#594): `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`. `ANG` читається як 532, номер
+  його наступника `XCG`, тож друкується як `XCG`.
+
+- `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
+  формі `YYYY-MM-DD` (#497).
+
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
+  декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
+  за нуль, означає, що оплат не було.
+
+- Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
+  `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
+  `openbanking.Client` і `bank.Client` показують тип і замасковані базові
+  адреси, `acquiring` також режим. Токени, ключі та User-Agent приховано (#523).
+
+- **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
+  `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
+  `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
+  `business.BatchAttributes`, `business.BatchEmployees`, `business.FailedEmployees`,
+  `business.SalaryRegistryRecipients`, `business.SalaryRegistryRecipientErrors`,
+  `openbanking.AccountList`, `openbanking.TransactionList`, `personal.PaymentLegs` (`LogValue`
+  вони вже мали). Маска тепер діє з `%s` і `%q` й тоді, коли вказівник на список лежить у
+  структурі, зрізі чи map. JSON не змінився.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -23,10 +137,37 @@
   IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
   значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
 
+- **`monobank.WithUserAgentPrefix` (#501).** Опція спільного клієнта, що додає частину
+  застосунку перед `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`, за тими самими правилами,
+  що й у `jar` та `installment`. Порожнє значення або значення не лише з видимих символів ASCII
+  і пробілів відхиляється: `New` не повертає помилки, тож кожен виклик повертає
+  `ErrInvalidUserAgent`, нічого не надсилаючи. `WithUserAgent`, як і раніше, замінює заголовок
+  цілком. Нові експортовані імена: `monobank.WithUserAgentPrefix`,
+  `monobank.ErrInvalidUserAgent`.
+
 - **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
   `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:
   `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
+
+- `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
+  `GrantedAt` нульовий, якщо банк не надіслав дати або її не вдалося прочитати;
+  безстроковим доступ робить лише `"expiresAt": null` (`ExpiresAt` дорівнює `nil`). Якщо поля
+  немає або воно не є RFC 3339, сторінка читається далі, а `ExpiresAt` вказує на нульовий час
+  (доступ читається як завершений, а не безстроковий); текст банку лежить у новому полі
+  `ExpiresAtText`, порожньому, коли поля не було (#596, #625). У решті полів рядка число читається
+  як текст, а значення іншого типу лишається порожнім. Рядок, що не є об'єктом, зокрема `null`, не потрапляє на сторінку, а разом із нею повертається
+  `ErrGrantsUnreadable`; `GrantsIter` читає далі й повідомляє про це наприкінці. Відповідь без
+  `grants` є помилкою, що обгортає `monobank.ErrEmptyResponse`.
+  Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
+- `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
+  приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
+  (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
+  перевірте права доступу. Реалізаціям `corporate.API`
+  і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
@@ -55,6 +196,10 @@
   `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
+
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
 
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
@@ -86,7 +231,7 @@
   читає `webhook/relay` (протокол `relay/1`, спільний з monobank-rs). Фільтр SDK не читає:
   його ви пишете самі або маршалите `relay.Filter`; хибний відхиляє relay (`400
   BAD_FILTER`, `403 OUT_OF_SCOPE`), і відповідь приходить як `*monobank.APIError` з кодом
-  в `ErrorCode` (relay відповідає `{"errCode", "errText"}`; текст — у `Body`). Адреса
+  в `ErrorCode` (relay відповідає `{"errCode", "errText"}`; текст — в `ErrorDescription`). Адреса
   перевіряється першою і так само, як у `SetWebHook`. Порожній, з самих пробілів чи `null`
   фільтр, а також текст, що не є JSON, дає `ErrInvalidWebHook`, запит не надсилається: для
   запиту без фільтра є `SetWebHook`. `SetWebHook` для тієї самої адреси лишає фільтр, який
@@ -154,6 +299,18 @@
   або звірити до оновлення: після нього повтор із тим самим ключем відхиляється локально, а
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
+
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Нові методи:
+  - `MonoPayKey.ExpiresAtTime`, `MonoPayKeyImportRequest.ExpiresAtTime`;
+  - `POSTransactionCancelStatusResponse.CreateTimeParsed` і `ModifyTimeParsed`;
+  - `SubscriptionStatusResponse.StartDateTime`, `EndDateTime` і `NextChargeDateTime`;
+  - `SubscriptionPayment.ChargedAtTime`;
+  - `SubscriptionListItem.StartDateTime`, `CreatedTime`, `NextChargeDateTime` і
+    `EndDateTime`.
+
+  Самі поля лишаються рядками. Приймається лише RFC 3339: порожній або некоректний рядок,
+  зокрема без часової зони, дає помилку.
 
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
@@ -265,28 +422,51 @@
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
   `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
   будь-який шлях `/bank/*` — `404`. Облікові дані в `X-Token`: relay-ключ (`mrk_…`, у стані
-  лише його SHA-256), admin-секрет (`relay.NewSecret`, щонайменше 32 символи) і токен
-  власника рахунку, лише з `relay.AccountCheck` (перевірка через client-info банку, не
-  частіше ніж раз на 5 с, з кешем; токен, який банк прийняв за останні 24 години, цих 5 с не
-  чекає). Після 10 невдалих облікових даних за хвилину з однієї адреси (IPv6 — за /64) —
-  `429` з `Retry-After` для всього, крім чинного relay-ключа; `X-Forwarded-For` читається
-  лише від `TrustedProxies`. Ключі в коді: `Relay.IssueKey`, `Keys`, `UpdateKey`,
-  `RevokeKey`; стан у `APIOptions.StateFile` (атомарний запис, режим `0600`). Тіла запитів
+  лише його SHA-256), admin-секрет (`relay.NewSecret`, щонайменше 32 символи ASCII, без пробілу
+  на початку й у кінці та без керівних символів: заголовок їх не передає) і токен власника
+  рахунку,
+  лише з `relay.AccountCheck` (перевірка через client-info банку, не частіше ніж раз на 5 с,
+  з кешем; токен, який банк прийняв за останні 24 години, цих 5 с не чекає). Після 10
+  невдалих облікових даних за хвилину з однієї адреси (IPv6 — за /64) — `429` з
+  `Retry-After` для всього, крім чинного relay-ключа; `X-Forwarded-For` читається лише від
+  `TrustedProxies`. Ключі в коді: `Relay.IssueKey`, `Keys`, `UpdateKey`, `RevokeKey`; стан у
+  `APIOptions.StateFile` (атомарний запис, режим `0600`). Пошкоджений файл стану `New`
+  відхиляє: кожне поле обов'язкове, назви точні, повтори, невідомі поля й текст після
+  об'єкта — помилка, яка називає поле й номер запису. Client-info банку, у якому поле
+  верхнього рівня повторюється або який не є UTF-8, дає `503 BANK_UNAVAILABLE`. Тіла запитів
   читаються так само строго, як фільтр, і не більші за 64 KiB; `name` — до 256 байтів,
-  `expiresAt` — не пізніше за 9999 рік. `DELETE` ключа відповідає `204`, інший метод на
-  відомому шляху — `405` з `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`; повна
-  таблиця відповідей — у документації пакета. Нові типи й помилки: `Secret`, `KeyRequest`,
-  `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
-  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Адреси цілей: лише
-  `https`, без діапазонів IPv4 з переліку протоколу, з IPv6 лише `2000::/3` без службових
-  діапазонів і `64:ff9b::/96`.
+  `expiresAt` — не більше за 253402207200 (30 грудня 9999 року, 22:00 UTC), як і в
+  monobank-rs; пізніший у файлі стану читається як ця межа. Тіло, що не надійшло повністю,
+  бо обірвалося, має хибні chunk-и чи надходило довше за `BodyTimeout`, — `408`.
+  `errText` не має префіксів на
+  кшталт `relay: bad filter:`; у помилках Go вони є. `DELETE` ключа відповідає `204`, інший
+  метод на відомому шляху — `405` з `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`;
+  повна таблиця відповідей — у документації пакета. Нові типи й помилки: `Secret`,
+  `KeyRequest`, `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`,
+  `ErrInvalidAPIOptions`, `ErrNoAPI`, `ErrKeyNotFound`, `ErrInvalidKeyRequest`,
+  `ErrTooManyKeys`. Адреси цілей: лише `https`, без діапазонів IPv4 з переліку протоколу, з
+  IPv6 лише `2000::/3` без службових діапазонів і `64:ff9b::/96`.
 - **`jar.PayLink`: посилання на банку з підставленими сумою й коментарем (#173).** `jar.PayLink(jarID, amount, comment)` будує `https://send.monobank.ua/jar/<id>?a=…&t=…` без запиту до банку й повертає `jar.ErrInvalidPayLink` на суму не в гривнях або не більшу за нуль, порожній чи без видимих символів коментар, керівний символ, понад 160 одиниць UTF-16, id не з латинських літер і цифр. Коментар записано байт у байт як `%XX`: сторінка зводить адресу до нижнього регістру, і великі літери зберігаються. Межі суми банки (10–29 999 ₴ на перевірених) не перевіряються, вони свої в кожної банки. Параметри `a` і `t` банк не документує. Поведінка та сама, що в monobank-rs. Банка — для зборів; приймати на неї оплату за товари чи послуги неофіційно, і це регулює НБУ.
 
 - **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
   інтеграції SDK, пʼять прикладів з тестами й архів `monobank-skill.zip` у релізах.
+- **`webhook.Options.OnUnknownEvent` (#604)** отримує подію невідомого типу, як і
+  `OnUnknownType`, але може повернути помилку: тоді відповідь 500, і банк повторить доставку.
+  Обидві функції разом — помилка `webhook.ErrUnknownTypeConflict`.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
-  поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
-  нічого не надсилає: `Configure` лише зберігає налаштування.
+  поведінку API monobank, а також тип `Report` і `Kind`. `Config.Autoreport` — згода
+  застосунку надсилати звіти (лише назви й JSON-типи, без значень) на сервер супровідника
+  SDK, щонайбільше 20 на годину; `Config.OnReport` передає звіти вашому коду. За
+  замовчуванням нічого не надсилається (#606).
+- **Обробники вебхуків `webhook`, `acquiring`, `corporate` (`BankRequestHandler`),
+  `installment` і `business` пишуть у лог попередження** про подію з дійсним підписом, яка не
+  декодується, має невідомий тип або невідоме значення enum: одне на процес для кожної такої
+  поведінки, у `Config.Logger` пакета `undocumented`, а без нього в `slog.Default()`. Відповідь
+  банку й виклики ваших функцій не змінилися. Клієнти таких звітів ще не створюють (#606).
+- `monobanktest.CaptureReports` передає тесту звіти про незадокументовану поведінку й нічого
+  не надсилає (#606).
+- `laravelmonobank` тепер вимагає Laravel Go v0.7.0. Мінорна версія модуля відповідає версії фреймворку.
+
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
   `laravelmonobank.New()` у `laravel.Options.Packages` створює клієнти з
@@ -298,6 +478,12 @@
   `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
   відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
   збирається на Go 1.26.
+- **Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API
+  relay (#521).** Нуль означає типові 10 с, від’ємне значення вимикає власну межу.
+  Дедлайн, який встановив middleware, обробник замінює. Так само й на маршрутах
+  `laravelmonobank`, але тіло JSON Laravel читає ще до обробника, тож для нього діє лише
+  межа Laravel: `SERVER_BODY_TIMEOUT`, скільки часу тіло може не надсилати нових даних.
+
 - **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
   частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє
   заголовок `signature` через `Client.VerifyCallback` на сирому тілі, розбирає callback
@@ -322,7 +508,7 @@
   `order_id|state|order_sub_state`, як у monobank-rs. Повторний callback отримує 200
   без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, щоб повтор відпрацював, а
   паніка звільняє ключ і йде далі як паніка обробника. Нульове значення
-  `MemoryDeduper` готове до роботи (місткість 10 000).
+  `MemoryDeduper` готове до роботи (місткість 100 000).
   Це не захист від повтору чужого запиту: підпис не покриває часу, тож перед дією
   читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
   дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і
@@ -341,6 +527,12 @@
   `Allow` на `OPTIONS`; коли в застосунку є запасний маршрут, 404 на `GET` із хибним
   секретом теж показує існування префікса) і додає до місць, де видно повну адресу, звіти про помилки для
   стороннього сервісу та рядки журналу, що пишуться під час запиту.
+- **Заміна секрету токена corp-api і зупинка сервера вебхуків.** Godoc
+  `business.TokenHandler`, README і Agent Skill описують заміну покроково: `SaveWebhook`
+  викликають, коли жодна доставка не чекає на повтор, а стару пару прибирають щонайменше
+  через 30 хвилин після його успіху, а не через 12. Приклади серверів завершують роботу на
+  SIGTERM через `Shutdown` з таймаутом, другий сигнал зупиняє процес одразу; описано, який
+  час на зупинку потрібен контейнеру.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
 - **Godoc `acquiring.PaymentDirectRequest` і `acquiring.CardData` звірено з порталом
@@ -367,6 +559,16 @@
   `FiscalCheck.SplitReceiverID` вказує отримувача, у касі якого виписано чек, а
   `BasketItem.Tax` обов'язкове для позицій отримувачів із Вчасно.Касою. Поведінка й типи не
   змінилися.
+- **Godoc `acquiring`, README і Agent Skill: як визначити, що оплата відбулася.** Чотири
+  правила для оплат і повернень із невідомим результатом: одна відкрита спроба на
+  замовлення, пошук за `Reference` після втраченої відповіді, запис кожної спроби
+  повернення, перевірка людиною. Рядок виписки означає оплату лише зі статусом `success`, а
+  повернення є тільки в його `CancelList`. Для підписки описано порожній список списань,
+  пошук останнього успішного списання на всіх сторінках, перевірку скасування перед
+  `ClassifyChargeWithPaid` і скасування старої підписки після `HealthWalletDead`. Покупця
+  відправляють на `TDSUrl` лише зі статусом `processing`. `SyncPayment` не має `webHookUrl`,
+  тож вебхука не чекають. Відповіді 408 і 429 godoc більше не називає відмовою банку.
+  Поведінка й типи не змінилися.
 - **`jar.ErrRateLimited`: відповідь «забагато запитів» у `ByLongID` і `ByShortID`
   (#172).** API банок на перевищення ліміту відповідає `429`, а також `200`, з `errCode`
   `TMR` у тілі. Тепер для будь-якого `429` від цих endpoint-ів (і від проксі перед ними)
@@ -402,6 +604,465 @@
 
 ### Changed
 
+- **Доставка чекає не довше 3 с від свого приходу (#631)**: на ключ банку й на паралельну доставку
+  тієї самої події разом, також у `webhook/relay`. Потім відповідь 503, `OnError` отримує помилку, і
+  банк доставить подію знову. Раніше кожне очікування ключа мало власні 3 с, а повторна доставка
+  чекала, доки банк закриє з’єднання.
+- **Увага: `Has` і `Claim` дедуплікатора та `Record.Has` у relay мають по 2 с (#631)**, як досі
+  `Add`, `Complete` і `Release`. Сховище, повільніше за 2 с, тепер дає 503 там, де раніше його
+  чекали до `EventTimeout`; `OnError` отримує помилку. Цю межу не налаштувати, а після трьох
+  невдалих доставок поспіль банк вимикає персональний вебхук. `EventTimeout` тепер цілком належить
+  функції застосунку (`OnEvent` тощо), тому оренда ключа для `DedupClaim` і `DedupToken` має бути
+  довшою за `EventTimeout` плюс 4 с, а з relay плюс 9 с (було 2 с). `Claim` із токеном може
+  повернути токен разом із помилкою: обробник звільнить ключ, якщо сховище встигло його взяти.
+- **Увага: один типовий тайм-аут у всіх пакетах (#601).** 60 с на спробу й 10 с на зʼєднання; було
+  30 с в `installment` і `openbanking` (`DefaultTimeout`), 15 с у `jar`, а зʼєднання чекало до 30 с.
+  Власний `*http.Client` чи транспорт не змінюється. Якщо змінити `http.DefaultTransport` на місці
+  після першого запиту, SDK цього не побачить: присвойте змінній інший транспорт або передайте
+  власний клієнт.
+
+- **Увага: помилку, з якою запит не дійшов до банку, SDK загортає (#601).** Текст, `errors.Is` і
+  `errors.As` ті самі, `*url.Error` лишається зверху. Порівняння через `==`, наприклад із
+  `context.Canceled` після очікування в лімітері, замініть на `errors.Is`.
+
+- **Увага: `Limiter` одразу відмовляє виклику, черга якого не дійде до дедлайну контексту (#601).**
+  Помилка відповідає `context.DeadlineExceeded`, але `ctx.Err()` у цю мить ще `nil`: перевіряйте
+  помилку, а не `ctx.Err()`. Цикл, який повторює виклик без власної паузи, раніше чекав у лімітері
+  до дедлайну, тепер не чекає. Оцінка враховує всіх, хто попереду, також тих, хто згодом скасує
+  очікування.
+
+- **`Limiter` обслуговує виклики в порядку черги (#601).** Скасоване очікування віддає своє місце.
+  Хибний токен `personal`, `business` чи `acquiring` місця в лімітері не займає. `KeyedLimiter` має
+  окрему чергу на кожен ключ.
+
+- **Увага: налаштування й токен перевіряються до першого запиту (#600).** Базова адреса без схеми
+  чи хоста, з логіном, query, fragment або портом поза 1–65535 дає `monobank.ErrInvalidURL`
+  (`jar.New` — новий `jar.ErrInvalidBaseURL`). Логін до власного проксі з Basic auth задавайте через
+  `WithRequestHook` і `r.SetBasicAuth`. `http://LOCALHOST` приймається, як і `http://localhost`, також
+  для адрес вебхуків. Порожній токен або з самих пробілів — `auth.ErrEmptyToken`, тепер
+  також у `business` і `acquiring`; токен із пробілом чи переносом рядка на початку або в кінці чи
+  з недозволеним у заголовку символом — новий `auth.ErrInvalidToken`. Токен із файлу обріжте
+  через `strings.TrimSpace`. Адреса запиту для `Client.Do` — лише шлях, без власного хоста.
+
+- **Увага: `null` замість даних і зайві дані після JSON у відповіді тепер помилка (#600).** `null`
+  відповідає `ErrEmptyResponse`; `Client.Do` з `*json.RawMessage` віддає його як є.
+
+- **Увага: текст `monobank.APIError` — статус, метод, шаблон маршруту, код і опис від банку (#600).**
+  Тіла в ньому більше немає, воно в полі `Body`. `ErrorDescription` заповнюється також з `errText`
+  і `message`. `%#v`, `slog` і `encoding/json` показують ті самі дані, що й текст; поля не
+  змінилися. Помилка читання відповіді називає метод, маршрут, статус і поле:
+  `decode response of GET https://api.monobank.ua/personal/client-info (HTTP 200): field …`.
+  Ваш тип, у який вбудовано `*monobank.APIError`, тепер отримує і його `Format`, `LogValue` та
+  `MarshalJSON`, тобто друкується як сама `APIError`: дайте йому власні методи або тримайте помилку в
+  полі з імʼям і повертайте її з `Unwrap`. Те саме з `installment.APIError` і
+  `jar.APIError` (#630): `fmt` і `slog` друкують їхній текст, а `encoding/json` пише поля, де тексти
+  банку обрізано так само. `monobank.APIError{…}` без назв полів перестане компілюватися через нове
+  поле `TraceID`.
+
+- `Accept: application/json` надсилається завжди, `Content-Type` — лише з тілом (#600).
+
+- `jar`: інший тип JSON у необовʼязковому полі (назва, ціль, імʼя, аватар тощо) більше не є
+  помилкою всієї відповіді; поле лишається порожнім. ID, сума й валюта перевіряються, як і
+  досі (#600).
+
+- **Увага: адресу вебхука, яку можна прочитати як іншу, відхилено (#620).** SDK надсилає адресу
+  такою, як її написано, або не надсилає зовсім. Відхиляються `\` і текст не в UTF-8 будь-де;
+  у хості невидимі й повноширинні символи, крапки не з ASCII (`。`, `．`, `｡`), `%` і все інше
+  не з ASCII, що не є літерою, цифрою чи діакритичним знаком (`ⓔ`, емодзі), стилізовані
+  цифри (`𝟏`) та шістнадцяткове число замість IPv4 (`0x7f000001`); частина хоста, де змішано
+  напрямки письма, як-от латинська літера з арабськими цифрами (#635); сегмент `.` або `..` у
+  шляху, також як `%2e`. Таке ім'я можна задати у формі `xn--`. Помилка називає правило, але
+  не адресу. Діє для `SetWebHook`, `SetWebHookWithFilter`, `CreatePayment`, `corporate.Auth`,
+  `SignatureCreate`, `SaveWebhook`, а в `webhook/relay` для цілей і `IngressURL`. Хост і
+  порт в `IngressURL` записують так само, як для цілі, зареєстрованої через HTTP (#635): імʼя з
+  ASCII (`xn--`) без `_` або IP-адреса в канонічній формі, порт не порожній і без нуля на початку.
+  `http`, приватні адреси й будь-який порт дозволені. Ціль, яку релей зберіг раніше, стає на паузу
+  зі звітом в `OnError`; старт це не зупиняє. Ціллю не може бути й адреса самого релея в іншій
+  формі: IPv6, що містить ту саму IPv4. Регістр, `:443`, крапка в кінці хоста, `приклад.укр`
+  (крім `IngressURL`) і крапки всередині сегмента дозволені, як і раніше.
+
+- **Увага: запити повторюються й після мережевих помилок (#587).** Читання й запити з
+  `Idempotency-Key` SDK повторює після розриву зʼєднання чи тайм-ауту спроби так само, як після
+  5xx: до 3 спроб, з тими самими паузами й у межах дедлайну контексту. Якщо зʼєднатися не
+  вдалося зовсім (помилка DNS, відмова у зʼєднанні, TLS), нічого не надіслано, тож повторюється
+  будь-який запит, також той, що надсилається один раз. Записів без ключа це стосується лише зі
+  стандартним транспортом: інший, зокрема обгортка для трасування, може не повідомляти про свої
+  зʼєднання. Решта записів після мережевої помилки не
+  повторюється. `jar` повторює обидва пошуки після мережевої помилки теж. Тайм-аут діє на кожну
+  спробу, тож без дедлайну контексту виклик може тривати довше, ніж раніше. Помилка, яка сама
+  не мине (недовірений сертифікат, відмова вашого власного `HTTPDoer`), для читань теж
+  повторюється, тож типово приходить на 0,75–1,5 с пізніше.
+  `WithRetry(1, 0, 0)` вимикає всі повтори.
+
+- **Увага: відповідь, що обірвалася, більше не кінець виклику (#587).** Читання й запити з
+  `Idempotency-Key` SDK повторює, як після іншої мережевої помилки, також у `jar` та `installment`.
+  Запис, відповідь на який не вдалося використати (обірвалася, задовга, не той JSON, немає ID), дає
+  помилку, яка каже, що операція могла виконатися: банк запит прийняв. Те саме каже помилка з
+  неочікуваним успішним статусом, наприклад 202. Це стосується й викликів без тіла відповіді: вони
+  успішні, лише якщо відповідь прийшла цілою. Якщо JSON (обʼєкт, список чи рядок) встиг прийти
+  цілим, запис успішний. Метод, який повертає лише помилку й очікує 200, приймає і 204.
+- **Увага: помилка запису каже, що операція могла виконатися (#633).** Так після втраченої
+  відповіді, тайм-ауту після надсилання, 408 і 5xx, а після відмови банку (4xx, також 429) чи
+  невдалого зʼєднання — лише якщо так закінчилася попередня спроба того самого виклику. Якщо
+  `monobank.NotSent` дає `true`, примітки немає. `*monobank.APIError`, `*installment.APIError` і
+  `*url.Error` тоді всередині обгортки: діставайте їх через `errors.As`, а не приведенням типу.
+  `os.IsTimeout(err)` і `err.(net.Error)` для такої помилки тепер дають `false`: беріть
+  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. `acquiring.Client.Receipt`
+  з адресою пошти так само каже, що лист могли надіслати.
+- **Увага: 200 з `errCode` — помилка й для методів, що повертають лише помилку (#633).** Раніше так
+  робив лише `acquiring`. Порожній чи `null` `errCode`, `{}`, HTML і звичайний текст лишаються
+  успіхом.
+- **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
+  `DeleteContactsBatch`, `DeletePayslips` і `DeleteImport` у `business`, `RevokeConsent` і
+  `CancelPayment` в `openbanking` SDK повторює, коли зʼєднання розірвалося чи минув тайм-аут спроби,
+  а відповіді не було зовсім. Якщо відповідь почалася й обірвалася, вони не повторюються.
+- **Увага: 4xx після повтору (#587, #633).** Якщо попередня спроба того самого виклику могла
+  виконатися (наприклад, 502, а потім 403), помилка зберігає статус і каже, що операція могла
+  виконатися, а виклик з `Idempotency-Key` треба повторювати з тим самим ключем.
+- **Увага: 404 чи інший 4xx на повторене видалення або скасування (#587).** У `business` і
+  `openbanking` 404 означає «вже видалено», лише якщо попередня спроба могла виконатися (відповідь
+  загубилася або 5xx; не 429) і тіло 404 порожнє або JSON-обʼєкт. Інакше після такої спроби, а для
+  `DeleteContactsBatch` завжди, `business` повертає помилку з `ErrOutcomeUnknown` і статусом, а
+  `openbanking` читає стан. Якщо в `openbanking` і повтор, і читання стану дали 404, це тепер
+  означає, що скасовано. Після самих лише 429 помилка банку повертається як є.
+
+- **Увага: журнал рівня Debug показує шаблон маршруту замість шляху зі значеннями (#587).** Було
+  `/personal/statement/<рахунок>/…`, стало `/personal/statement/{account}/{from}/{to}`. Шаблон
+  знаходиться й тоді, коли базова адреса має власний шлях; так само в спанах `otelmonobank`.
+
+- **Увага: інший текст помилок (#587).** Помилка декодування називає поле, а не його значення:
+  `decode response: field "accounts[0].balance" is not a whole number`; `*json.UnmarshalTypeError`
+  і далі знаходить `errors.As`. Відповідь, яка не є JSON, дає `not JSON (offset 0)` із місцем
+  замість символу з неї. Текст остаточної помилки після повторів більше не починається з
+  `transient HTTP 503:`.
+
+- **Увага: `corporate` перевіряє запити до надсилання (#596).** Нічого не надсилається, а помилка
+  називає поле, якщо:
+  - `requestID` у `ClientInfo`, `MonoID`, `Transactions`, `TransactionsRange(Iter)`, `CheckAuth`,
+    `CheckAuthStatus`, `SignatureStatus` чи `SignatureCancel` порожній, має пробіли на краях або
+    керівні символи (`ErrEmptyID`);
+  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з
+    шістнадцяткових цифр (для `Dstu256` і `Gost` їх має бути 64), не задано `HashType`
+    (банк узяв би застарілий Gost) або `CallbackURL` не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`). Адресу `http` поза
+    localhost, яку раніше SDK надсилав, тепер пропускає лише `AllowInsecureCallback(true)`,
+    призначений для тестів і налагодження; для `X-Callback` він діє, як і раніше;
+  - період `Transactions` не йде від меншого до більшого або довший за 2 682 000 с
+    (`bank.ErrInvalidTimeRange`);
+  - право не є латинською літерою (`ErrInvalidPermissions`), `SendIDs` не мають вигляду `jar/…`
+    (`ErrInvalidSendID`), `X-Callback` містить пробіли, логін, фрагмент, не-ASCII символи чи
+    неможливий порт (`ErrInvalidCallback`, її текст тепер «corporate: invalid X-Callback»);
+  - назва в `Rename` порожня або довша за 200 символів (`ErrInvalidCompanyName`).
+- **Увага: неповна відповідь у `corporate` стала помилкою (#596).** Вона обгортає
+  `monobank.ErrEmptyResponse`, коли бракує `id` у `GetSettings`, `permissions` у `ClientInfo`,
+  `status` у `RegistrationStatus` і `RegistrationCancel` (а для `Approved` і `keyId`), `requestId`
+  чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
+  повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
+  помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
+  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
+  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
+- **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
+  і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
+- **Увага: `corporate.Register`, `RegistrationStatus` і `RegistrationCancel` звіряють відкритий ключ
+  (#596).** Без ключа береться ключ, яким клієнт підписує запити; інший ключ відхиляється
+  (`ErrPublicKeyMismatch`). Якщо власна реалізація `auth.CorpAuthMakerAPI` не має `PublicKeyPEM`,
+  переданий ключ надсилається як є, а без ключа повертається `ErrNoPublicKey`. `X-Key-Id` у цих
+  запитах більше не надсилається: за специфікацією він не потрібен.
+
+- **Увага:** `openbanking.RequestTestCertificate` на продакшн-адресі (типова для `New`)
+  повертає `ErrInvalidRequest`, нічого не надсилаючи (#590). Створюйте клієнт через
+  `NewSandbox`.
+- **Увага:** з `monobank.KeyedLimiter` типовий ключ `openbanking.Accounts`, `Balances` і
+  `Transactions` — ID згоди, а не порожній (#590). Ключ із `WithLimiterKey` має пріоритет.
+- `openbanking`, тестові сертифікати (#590): 201 без тіла — успіх; якщо тіло 201 не
+  читається — `*AcceptedError`; `TestCertificateStatus` повторюється після 429 і 5xx, як
+  читання; CSR у вигляді PEM SDK сам кодує в base64.
+- **Увага:** `openbanking.RequestTestCertificate` і `TestCertificateStatus` приймають лише запит
+  на сертифікат: один блок PEM або його base64, інакше `ErrInvalidRequest`, нічого не
+  надсилаючи (#590). Текст навколо блока відкидається.
+
+- **Увага: `openbanking` повідомляє про неповні відповіді (#589).** Раніше відсутнє поле
+  читалося як порожнє значення.
+  - Відсутнє, `null` або порожнє обов'язкове поле (ID, статус, `accounts`, `balances`,
+    `account`, поля згоди) — помилка, сумісна з `monobank.ErrEmptyResponse`.
+  - Якщо `CreateConsent`, `StartConsentAuthorisation`, `CreatePayment` чи
+    `StartPaymentAuthorisation` отримав 201, а відповіддю не можна скористатися, помилка —
+    `*AcceptedError`. Не повторюйте виклик: об'єкт може існувати. Прочитане (зокрема ID)
+    метод повертає разом із помилкою, тіло — в `AcceptedError.Body`. Перевіряйте цю помилку
+    першою: причиною в ній може бути тайм-аут, але як `net.Error` вона тайм-аутом не є.
+  - `_links.next` з адресою, у якій не читається `pageId`, — `ErrUnreadablePageLink` від
+    `Transactions` разом зі сторінкою. Раніше така сторінка вважалася останньою. Посилання без
+    адреси й далі означає останню сторінку, `Links.Next` тоді `nil`. `NextPageID` тепер читає
+    `pageId` і з адреси, шлях якої не розбирається.
+  - `PSU.IDType` без `ID` і `CorporateIDType` без `CorporateID` — `ErrInvalidRequest`.
+- **Увага:** `openbanking.CreateConsent` і `StartConsentAuthorisation` надсилаються один раз і з
+  `WithUnsafeRetries` (#589): друга згода може замінити першу.
+- **Увага:** текст помилки API в `openbanking` — код і текст першого повідомлення банку (#589).
+  Вони ж у `APIError.ErrorCode` і `ErrorDescription`, які досі були порожніми. Якщо
+  повідомлення нема, текст так і каже; тіло лишається в `APIError.Body`.
+- `openbanking`: поле рядка виписки з іншим типом, ніж у специфікації, більше не є помилкою
+  всієї сторінки (#589). Число замість тексту зберігається як записане, призначення текстом
+  стає списком з одного елемента, решта лишається порожньою. Так само читається рахунок
+  сторінки. Рядок `null` — помилка, як і будь-який рядок, що не є об'єктом.
+- `openbanking`: помилка розбору відповіді називає поле, але не його значення (#589). Для дати
+  це тепер `*json.UnmarshalTypeError`, а не `*time.ParseError`.
+- `openbanking.RevokeConsent` і `CancelPayment` читають статус із власним `X-Request-ID`, а не з
+  тим, що заданий через `ContextWithRequestID` (#589).
+
+- **Увага: неповні відповіді `personal`, `corporate` і `bank` тепер є помилкою (#593).** `null`
+  замість виписки чи курсів, дані клієнта без `clientId` (лише `personal`), статус або скасування
+  платежу без `paymentId` чи `status`, ключ банку без `serverKeyId` дають помилку, що відповідає
+  `monobank.ErrEmptyResponse`; рядок виписки без `id`, `time` або `amount` — помилку з його
+  номером. Раніше це читалося як порожній результат. `ClientInfo`, `PaymentStatus`,
+  `CancelPayment` і `CreatePayment` разом із такою помилкою повертають те, що вдалося
+  прочитати, тож перевіряйте `err`, а не результат на `nil`. Помилка `CancelPayment` після
+  відповіді 200 каже, що платіж може бути скасований. У тестах із `monobanktest.WithClientInfo` задайте `ID`.
+- **Увага: `personal.CreatePayment` перевіряє отримувача й призначення до запиту (#593)**:
+  реквізити лише одного виду, IBAN, код, картка (з контрольною цифрою) і телефон у форматах
+  специфікації, призначення 3–420 символів і не з самих пробілів. Номер із `+` або пробілами
+  відхиляється.
+- **Увага:** `personal.Transactions` відхиляє `bank.ErrInvalidTimeRange` період, у якому `to` не
+  пізніше за `from`, і довший за 2 682 000 с (#593). Нульовий `to` не перевіряється.
+- **Увага:** адреса вебхуку чи callback у `personal`, `corporate`, `business` і `webhook/relay` не
+  може містити пробілів, порту поза 1–65535 чи неможливого хоста, як-от `1.2.3.4.5` (#593).
+  Ціль `webhook/relay` з такою адресою у файлі стану не зникає: вона на паузі, а `OnError`
+  отримує попередження.
+- **Увага:** `bank.Rates.Convert` за відсутності курсу пари рахує через гривню замість
+  `ErrNoRate` (#593). Це оцінка, а не курс банку; `Rates.Pair` покаже, чи є курс самої пари.
+- `personal.PaymentStatus` лише читає, тож повторюється після 429 і 5xx, як `GET` (#593).
+- `bank.ServerKey.ServerTime` без часу у відповіді є нульовим `time.Time`, а не 1970 роком;
+  у логах банка без балансу не показує `0` (#593).
+
+- **`installment` типово повторює виклики, що лише читають** (стан, дані й інформація про
+  заявку, перевірка сплати, перевірка клієнта, звіт, гарантійні листи): до 3 спроб після 429,
+  500, 502, 503, 504 і мережевих помилок, з паузою від 500 мс до 30 с або за `Retry-After`, у
+  межах дедлайну контексту. Тайм-аут HTTP-клієнта діє на кожну спробу, тож без дедлайну
+  контексту виклик може тривати довше, ніж раніше. Виклики, що створюють або змінюють,
+  надсилаються один раз, як і досі. Якщо ви повторюєте запити самі, вимкніть це через
+  `installment.WithRetry(1, 0, 0)` (#583).
+
+- **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**
+  `New` повертає `ErrInvalidBaseURL`, якщо базова адреса без схеми `http(s)` чи хоста або має ім'я
+  користувача, пароль, порт поза 1–65535, query чи fragment; скісні риски в кінці адреси
+  відкидаються. Доступ до власного проксі за логіном задавайте в `Transport` клієнта з
+  `WithHTTPClient`. Id магазину з самих пробілів — `ErrEmptyStoreID`, з керівним символом —
+  `ErrInvalidStoreID`; секрет із самих пробілів — `ErrEmptySecret`.
+  `OrderState`, `ConfirmOrder` і `RejectOrder` без `order_id` у відповіді та `ReturnOrder` без
+  `status` повертають `ErrIncompleteResponse`. Після `ConfirmOrder`, `RejectOrder` і
+  `ReturnOrder` ця помилка означає, що банк міг уже виконати дію: її текст радить прочитати
+  стан замовлення, перш ніж повторювати виклик.
+  Порожній рядок замість суми — `ErrInvalidMoney`, а не 0; виняток — суми в даних гарантійного
+  листа, де сама сума дорівнює нулю, а текст лишається в полі `…Raw`. `ParseCallback` і `CallbackHandler`
+  відхиляють `order_id` чи `state` із самих пробілів. Порожні `AdditionalParams`,
+  `FinancialCompanyMerchantInfo` та `Invoice` гарантійного листа не потрапляють у запит. У логах
+  і `fmt` замість довжини `sign_len` і `stamp_len` тепер `sign:***` і `stamp:***`.
+
+- **Увага: `acquiring.Client.FinalizeInvoice` із сумою 0 повертає `ErrInvalidAmount` (#603)** і нічого
+  не надсилає: специфікація вимагає `amount`. Раніше запит ішов без суми. Щоб списати весь
+  холд, передайте його суму.
+- **Увага: `acquiring` відхиляє до надсилання запити, які не відповідають специфікації (#603).**
+  Нова помилка `ErrInvalidRequest`: `WalletPayment` і `SyncPayment` не рівно з одним джерелом
+  оплати чи без валюти, `WalletPayment` без `InitiationKind`; `SubscriptionCreate` з `Interval`
+  не у формі `1d`, `2w`, `1m`, `1y`; `SubscriptionEdit` з дією, відмінною від `cancel`; відʼємні
+  `Limit` і `Page` у списках підписок (0, як і раніше, означає типове значення);
+  `MonoPayKeyImport` без ключа; `Receipt` з адресою із самих пробілів (порожня, як і раніше,
+  означає «без листа»); `Language` повернення за POS, відмінна від `uk` і `en`. `DateTo`, раніший
+  за `DateFrom`, дає `ErrInvalidPeriod`. У кошику назва чи код із самих пробілів дають
+  `ErrBasketName` і `ErrBasketCode`.
+- **Увага: `acquiring.Client.MonoPayKeyImport` і `MonoPayKeyDelete` надсилаються один раз (#603)**,
+  навіть із `WithUnsafeRetries`: повтор міг додати ключ удруге або показати виконане видалення як
+  помилку.
+- `acquiring`: безкоштовний рядок кошика надсилається з `"total":0` (#603). `Terminal` і
+  `TerminalListResponse` приховують назву в логах і `fmt`. `WithCMS` не надсилає значення із
+  самих пробілів, а друге значення надсилає й без нього. Текст `ErrInvalidPeriod` більше не
+  згадує виписку.
+- **Увага: `acquiring` перевіряє відповіді 200 (#602).** Раніше відповідь без потрібних полів
+  декодувалася як порожня. Тепер запис без ID чи статусу (для рахунку й підписки без ID чи
+  `PageURL`) повертає помилку, у тексті якої сказано, що операцію могло бути виконано, з ID, якщо
+  він відомий, і разом із тим, що вдалося прочитати. Так само, якщо зʼєднання обірвалося посеред
+  тіла чи воно довше за `WithMaxResponseSize`; ціле JSON-значення перед обривом приймається.
+  Відсутнє, `null` чи порожнє поле відповідає `monobank.ErrEmptyResponse`. Читання без
+  обовʼязкових полів, `errCode` замість списку й текст після JSON теж дають помилку.
+  `RemoveInvoice`, `SubscriptionEdit`, `SubscriptionRemove`, `POSTransactionCancel`,
+  `QRResetAmount`, `DeleteCard` і `MonoPayKeyDelete` повертають таку помилку за `errCode` у тілі
+  200 і за обірваного тіла, навіть якщо не прийшло нічого: там міг бути `errCode`. Порожнє тіло,
+  204 чи інше ціле тіло означає успіх.
+- **Увага: `Statement`, `SubscriptionList` і `SubscriptionPayments` в `acquiring` повертають
+  прочитані рядки разом із помилкою (#602)**, якщо в іншому рядку немає ID, статусу, суми чи
+  валюти, або не читаються `profitAmount`, `agentFee` чи `splitReceiverList`. Так само `Wallet` з
+  карткою без токена чи номера та `InvoiceStatus` з історією повернень і `finalAmount`.
+  `SubscriptionListAll` і `SubscriptionPaymentsAll` віддають таку помилку після рядків сторінки й
+  читають далі, якщо цикл не зупинено; порожня сторінка перед останньою їх більше не закінчує
+  (три поспіль закінчують помилкою), а рядки без `totalPages` закінчуються помилкою. Інші поля,
+  що не читаються, лишаються порожніми, а числа замість тексту в кодах (`rrn`, `approvalCode`) і
+  валюта текстом приймаються. З `metadata` лишаються рядкові значення, навіть якщо є інші.
+- **Увага: `acquiring.Client.PollInvoice` перечікує 408, 429, 5xx і запит без цілої відповіді
+  (#602)** до свого дедлайну, з паузою `Interval` або довшою з `Retry-After`; раніше така помилка
+  закінчувала опитування. Якщо пауза довша за дедлайн, `ErrPollTimeout` повертається одразу й
+  містить цю помилку. Без `Timeout` і дедлайну контексту опитування недоступного банку триває,
+  доки контекст не скасовано. З іншою помилкою повертається останній відомий стан, а не nil.
+- **Увага: `acquiring.ReconcileStatement` (#602)** додає лише повернення у валюті рахунку;
+  повернення в іншій валюті чи сума понад int64 завжди дають розбіжність `refund`. З кількох
+  рядків одного рахунку рядок `success` пояснює рядки `failure` і старіші `hold` та `processing`,
+  решта порівнюється: кожен наступний `success` дає розбіжність `extra`, а повернення всіх рядків
+  додаються. Повернення, яке є лише в пропущеному рядку, теж дає розбіжність `refund`. Однакові в
+  усіх полях рядки рахуються як один. Локальний статус `reversed` збігається з `success`, якщо
+  повернуто всю суму.
+
+- **Увага: виклики, що рухають гроші, надсилаються один раз і з `WithUnsafeRetries` (#577).**
+  Банк не описує для них дедуплікації, тож автоматичний повтор після 5xx міг виконати операцію
+  двічі. Опція більше не діє на: `acquiring` — `CreateInvoice`, `CancelInvoice`,
+  `CancelInvoicePartial`, `FinalizeInvoice`, `FinalizeInvoicePartial`, `RemoveInvoice`,
+  `PaymentDirect`, `SyncPayment`, `WalletPayment`, `POSTransactionCancel`,
+  `POSTransactionCancelWithResponse`, `QRResetAmount`, `SubscriptionCreate`,
+  `SubscriptionEdit`, `SubscriptionRemove`; `openbanking` — `CreatePayment`,
+  `StartPaymentAuthorisation`; `personal` — `CancelPayment` (`CreatePayment` уже був таким).
+  Якщо ви вмикали опцію, тепер отримаєте 429 чи 5xx після першого запиту: перевірте стан
+  операції, перш ніж повторювати. Без опції клієнт, як і раніше, не повторює ці виклики. Три виклики `business` із
+  `Idempotency-Key` повторюються, як і раніше; решту `POST` опція повторює, крім
+  тих, чий godoc каже, що запит надсилається один раз.
+
+- **Увага: порожній або з самих пробілів ID у запиті чи тілі відхиляється до запиту (#563).** Інші
+  значення надсилаються без змін. `acquiring`: `ErrEmptyID` для всіх обов'язкових ID, а
+  `SubscriptionEdit`, який ID не перевіряв, тепер теж; помилка `SubscriptionPayments` без
+  `SubscriptionID` відповідає `ErrEmptyID`. `personal`: `ErrEmptyID` для `PaymentStatus`,
+  `CancelPayment` і `ExternalID` у `CreatePayment`. `corporate`: `ErrEmptyID` для `RevokeGrant`,
+  `SignatureStatus` і `SignatureCancel`. Помилка в `acquiring` і `personal.PaymentStatus` /
+  `CancelPayment` тепер обгорнута й називає аргумент або поле: порівнюйте її через `errors.Is`,
+  а не `==`. `business`: `ErrInvalidRequest` для
+  `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
+  `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `jar.Client.ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи
+  `currency` (#594).** Раніше такі поля ставали нулем або порожнім рядком.
+- **Увага: `jar.Client.ByShortID` перевіряє id до запиту (#594).** Id із самих пробілів —
+  `ErrEmptyClientID`, а не з латинських літер і цифр (наприклад, ціле посилання) — новий
+  `ErrInvalidClientID`.
+- **Увага: вилучені валюти тепер мають назву й свою кількість знаків (#594).**
+  `currency.Code(191).String()` повертає `HRK` замість `191`; `BYR` не має дробових знаків, тож
+  125 — це `125 BYR`, а не 1.25. `business.Account.BalanceMoneyChecked`,
+  `business.BalancePoint.MoneyChecked` і `business.WebhookPayment.AmountMoney` перераховують
+  такі валюти замість `ErrUnknownCurrency`.
+- `money.ParseMajor` приймає зайві нулі в кінці дробової частини (#594): `"1.500"` у гривнях —
+  це 1.50. Інші зайві знаки, як і раніше, помилка.
+- **Увага: `business` відхиляє до надсилання запити, що не можуть бути правильними (#581).**
+  Помилка називає поле, а для отримувача й номер рядка, і ніколи не повторює значення.
+  - `PreparePayment`: `Currency` має бути `980`, єдина валюта за специфікацією. **Якщо ви
+    передавали `"UAH"`, як у попередньому прикладі в документації пакета, замініть на `"980"`.**
+    Ключ ідемпотентності — без пробілів на краях і без керівних символів; решта ключів
+    надсилається без змін.
+  - `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch`: обов'язкові `SenderIBAN`,
+    `SalaryRegistryType`, `From` і `To` (`YYYY-MM-DD`, `To` не раніше за `From`), `IBAN` кожного
+    отримувача; для `CreateSalaryRegistry` ще `RegistryName`, `FullName` і щонайменше один
+    отримувач. **Один неправильний рядок зупиняє весь реєстр чи пакет до надсилання**; помилка
+    називає перший такий рядок.
+  - `SubmitSalaryRegistryBatch` і `SearchSalaryRegistryRecipients`: людину визначає або `INN`, або
+    `DocumentType` з `DocumentNumber`. Обидва разом чи жодного — помилка: за специфікацією
+    рядок пакета з обома зберігається з помилкою і не оплачується, а пошук відповідає 400.
+    Пошук без `RegistryID` і без `RegistryReference` теж відхиляється (400 за специфікацією).
+  - `CreateContact` і `CreateSalaryRegistry`: `INN`, `DocumentType` чи `DocumentNumber` із самих
+    пробілів або, без `INN`, документ без типу чи номера.
+  - `AccountBalances`: справжні дати `YYYY-MM-DD`, `dateTo` не раніше за `dateFrom`.
+  - `SaveWebhook` (`ErrInvalidWebhook`): `Login` чи секрет із самих пробілів.
+  - Рік `0000` у датах і в періоді розрахункових листів.
+
+  Решта помилок — `business.ErrInvalidRequest`. Нових експортованих імен немає.
+- **Увага: `business`: відповідь, якою не можна скористатися, тепер помилка (#580).** Помилка
+  відповідає `monobank.ErrEmptyResponse` і називає поле, а в списку й номер рядка; раніше на
+  місці відсутнього був нуль або порожня структура.
+  - `Accounts`, `Account`: немає `iban` чи `balance` або там `null`; `AccountBalances`: немає
+    `balance`; `Statement`, `StatementAll`: немає `amount`.
+  - `Operation`: немає `id` чи `amount`; `ContactByID`: немає `id`;
+    `SearchSalaryRegistryRecipients`: немає `registryState`.
+  - `UploadPayslips`, `ImportStatus`, `SendPayslipsToMobile`: немає `result`, статусу чи однієї з
+    кількостей. Для `UploadPayslips` і `SendPayslipsToMobile` така помилка, як і відповідь 200,
+    яку не вдалося розібрати, відповідає ще й `business.ErrOutcomeUnknown`: листи могли бути
+    завантажені або надіслані, тож перед повтором перевірте `ImportStatus`.
+  - `StatementAll`: операція без часу (`monobank.ErrEmptyResponse`) або поза запитаним періодом
+    (`business.ErrStatementOrder`) зупиняє ітератор; раніше її мовчки пропускали.
+    Якщо у відповідях банку такі операції є, читайте період через `Statement`.
+  - `ContactsAll`, `SearchContactsAll`: та сама сторінка тричі поспіль зупиняє ітератор з
+    `monobank.ErrEmptyResponse`, незалежно від `hasMore`.
+
+  Тестові заглушки, що відповідали `{}`, тепер отримають помилку.
+- **`business.StatementAll`: `pageSize` 0 означає 500, а не типові для банку 10 (#580).** Довгий
+  період коштує менше запитів. На кожному краю ітератор просить на секунду більше й відкидає
+  зайве, бо специфікація не каже, чи входять межі до періоду. З нульовим `to` секунди з майбутнього
+  він не просить, крім випадку, коли лишилася одна секунда.
+- **Увага:** `business.StatementAll` з `to` раніше за `from` повертає одну помилку
+  `bank.ErrInvalidTimeRange` (також `business.ErrInvalidTimeRange`) замість порожнього
+  результату, також із нульовим `to`, коли `from` у майбутньому (наприклад, опитування з
+  `from` = остання операція + 1 с).
+- **Увага:** `business.PreparePayment` відхиляє `ErrInvalidRequest` порожні або з самих
+  пробілів `SenderIBAN`, `Receiver.IBAN`, `Receiver.EDRPOU`, `Receiver.Name`,
+  `UltimateDebit.ID`, а також `Destination` і непорожній `ExternalReference` з самих пробілів.
+- **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
+  `AToken` з самих пробілів.
+- **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на
+  краях або керівними символами. Так само роблять решта викликів `corporate` з `requestID` (#596).
+- **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
+
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
+  Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
+  `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
+  `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
+
+- **Увага: пробільний `Consent-ID` і некоректна дата рахунку в гарантійному листі тепер
+  відхиляються до запиту (#518).** `openbanking` повертає `ErrMissingConsentID`, а три методи
+  гарантійних листів `installment` перевіряють передану дату рахунку й повертають
+  `ErrInvalidInvoice`.
+
+- **Увага: `installment.CreateOrder` тепер надсилає поле `type` навіть за порожнього
+  `Program.Type` (#520).** У такому разі метод надсилає `"payment_installments"`.
+  Непорожнє значення передає без змін. За специфікацією поле не використовується,
+  значення надсилається за замовчуванням для сумісності.
+
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й
+  для відповіді без `summary`: вона декодується як 0 оплат.
+
+- **Увага: `acquiring.ClassifyCharge` для успішного списання з гаманцем `WalletFailed`
+  повертає `HealthActive` (#515).** Раніше було `HealthWalletDead`.
+
+- Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
+  маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
+  `client.mode=test`. Типізований nil-вказівник на клієнт у slog дає значення
+  «LogValue panicked» замість `<nil>`, тож перевіряйте на nil перед записом. Структура, що
+  вбудовує клієнта, успадковує його `Format` і `LogValue`: `fmt` друкує лише клієнта, без
+  решти полів структури.
+
+- **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
+  маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
+  магазину не показувався й раніше); стало:
+  `{storeID:… secret:*** baseURL:https://u2.monobank.com.ua}`, від адреси лише схема, хост і
+  порт. `LogValue`, `String`, `GoString` і `Format` мають тепер отримувач-значення; набір методів
+  `*installment.Client` не змінився, `installment.Client` отримав ці чотири методи.
+
+- **Увага: списки з маскою друкуються однаково з кожним дієсловом `fmt` (#505).** Було: вказівник
+  на `bank.Accounts` та інші списки з розділу Added — `&[{…}]`, а `%#v` — `bank.Accounts{{…}}`;
+  стало: `[{…}]`. `%v` самого списку не змінився.
+
+- **Увага: адреса, у хості якої є керівний, невидимий символ чи символ зміни напрямку або
+  хибний UTF-8, друкується в логах, `fmt` і текстах помилок як `***` (#505).** Було: хост як є;
+  стало: `***`. Хости звичайними літерами, зокрема кирилицею, друкуються, як і раніше.
+
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `bank` і `business` (#503).** Було →
+  стало:
+  - імена: перша літера й стільки зірочок, скільки літер (`О*****`) → перша літера й `***`
+    (`О***`), ім'я з однієї літери — `***`;
+  - `bank.Transaction.CounterName`: перша літера → `***`;
+  - `bank.Account`: `id` видно → `***`, як у `webhook.Data`; `bank.Jar`: `id` видно → `***`;
+  - `business.SalaryRecipient`: `amount` видно → `amountSet:true`;
+  - `business.Contact`: `leClientID` видно → `leClientIDSet:true`;
+  - `business.SalaryRegistryStatus`: `declineReasonLen` показував довжину причини → поля нема,
+    лишилося `declineReasonSet`;
+  - `business.WebhookPayment` і `business.WebhookEvent`: IBAN показували країну й останні 4
+    символи, ім'я контрагента — першу літеру → `***`;
+  - IBAN із 7–8 символів і маска картки з 5–6, а також такі значення з не-ASCII символом:
+    було видно частину → приховано цілком.
+
+  Якщо ви шукаєте в логах за цими значеннями, записуйте потрібне поле окремо, наприклад
+  `slog.String("account", acc.AccountID)`. JSON не змінився, нових експортованих імен немає.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
@@ -422,14 +1083,34 @@
   текстів помилок і збігається з monobank-rs. Адреси `http` і `https` друкуються, як і
   раніше: схема, хост і порт. JSON не змінився.
 
-- **Увага: `webhook/relay`: назва невідомого поля в тексті помилки екранує також DEL і керівні
-  символи C1 (#492).** В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у
-  помилці `relay.Filter.UnmarshalJSON` символ DEL (U+007F) і керівні символи U+0080–U+009F
-  (разом із NEL, U+0085) тепер записано як `\u007f`, `\u0080` … `\u009f` (малі шістнадцяткові
-  цифри, чотири знаки), а не як є; текст лишається однозначним і в одному рядку. Коди помилок,
-  решта тексту, `<` і обрізання назви до 64 символів не змінилися. Якщо ви порівнюєте текст
-  помилки з рядком, у якому є такий символ, оновіть порівняння або порівнюйте `errCode`. Нових
-  експортованих імен немає.
+- **Увага: `installment`: виклики гарантійного листа відхиляють порожній номер заявки й
+  пробільний номер рахунку (#496).** `GuaranteeLetterPDF`, `GuaranteeLetterData` і
+  `GuaranteeLetterDataV2` не надсилають запит, у якому `OrderID` порожній або з самих
+  пробільних символів (`ErrEmptyOrderID`) чи `Invoice.Number` складається з самих пробільних
+  символів (`ErrInvalidInvoice`, як у `CreateOrder`). Порядок перевірок: `nil`, `OrderID`,
+  `Invoice.Number`. Раніше такі запити йшли до банку. Порожній `Invoice.Number` означає «не
+  задано» й у запит не потрапляє, тож рахунок лише з `Date` надсилається, як і раніше. Якщо
+  виклик тепер відхиляється: передайте id заявки, який повернув `CreateOrder`, і справжній
+  номер рахунку або лишіть номер порожнім. Нових експортованих імен немає.
+
+- `webhook/relay` екранує керівні символи в назвах хостів у звітах про помилки (#499).
+
+- **Увага: `acquiring`: тексти помилок про суму, тип платежу, період і кошик більше не містять
+  значень (#454).** Раніше текст цитував значення, яке передав виклик: `got -5`,
+  `PaymentType "verification"`, дати `from` і `to`, а в кошику назву товару (`item "Кава"`),
+  кількість, ціну й суми. Тепер він називає поле запиту й правило, наприклад
+  `CancelRequest.Amount must not be negative`, а в кошику ще й позицію рядка, від 0, як у
+  `BasketOrder[i]`: `acquiring: basket item code is required (item 2)`. Позицію додають
+  `Basket.Add` і `AddItem`; `BasketItem.Validate` і `NewBasketItem` самі її не знають і
+  повертають сентинел, а для кількості, що не є скінченним числом, добутку, що не вміщується,
+  та підсумку з округленням — сентинел з коротким поясненням без значень. Зачеплено
+  `ErrInvalidAmount` (`CancelInvoice`, `FinalizeInvoice`, обидва `*Partial`, `CreateInvoice`,
+  `PaymentDirect`, `WalletPayment`, `SyncPayment`, `POSTransactionCancel`,
+  `SubscriptionCreate`, `SubscriptionEdit`), `ErrInvalidPaymentType`, `ErrInvalidPeriod` у
+  `Statement` і `ErrBasketCode`, `ErrBasketQty`, `ErrBasketSum`, `ErrBasketOverflow`,
+  `ErrBasketTotal`. Сентинели, `errors.Is`, умови відмови й запити не змінилися. Якщо код
+  порівнює чи розбирає текст цих помилок, переведіть його на `errors.Is`. Нових експортованих
+  імен немає.
 
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
@@ -440,19 +1121,32 @@
   логах за `reference`, записуйте його окремим полем:
   `slog.String("reference", inv.Reference)`. JSON не змінився.
 
+- **Увага: `installment.DailyReport` і `openbanking` відхиляють значення, які не можуть бути
+  правильними (#497).** Запит не надсилається, помилка не повторює значення; раніше такі запити
+  йшли до банку.
+  - `installment.DailyReport`: дата із самих пробільних символів дає `ErrEmptyDate`, як і порожня,
+    а та, що не є справжньою датою у формі `YYYY-MM-DD` (`2024-1-15`, `2024-02-30`, дата з часом
+    чи з пробілами навколо), — нову `installment.ErrInvalidDate`. Беріть
+    `t.Format(time.DateOnly)`.
+  - `openbanking`: id згоди, рахунку, платежу й авторизації із самих пробільних символів дає
+    `ErrEmptyID`, як і порожній. Передавайте id таким, як його повернув банк.
+
+  Нове експортоване ім'я: `installment.ErrInvalidDate`. Інтерфейси `API` не змінено.
+
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
   рядку й читабельним у логах. Перенесення рядка, повернення каретки й табуляція пишуться як
   `\n`, `\r`, `\t`; інші керівні символи, роздільники U+2028 і U+2029, символи нульової ширини,
   керування напрямком письма та варіантні селектори (зокрема після емодзі) — як `\u{202e}`;
   зворотна скісна риска — як `\\`; байти, що не є UTF-8, — як U+FFFD. Звичайний текст,
-  українською також, не змінюється. JSON-тіло, показане цілим, має власні зворотні риски, і
-  вони подвоюються: `"a\nb"` у тілі друкується як `"a\\nb"`; так виглядають помилки еквайрингу,
-  надруковані спільним клієнтом. Набір і форма такі самі, як у monobank-rs. Опис чи текст
-  помилки, довший за 512 символів, у `Error()` обрізається з «…», а обрізання тіла до 256
-  байтів більше не розрізає символ. Поля (`ErrorDescription`, `ErrorCode`, `Body`, `Code`,
+  українською також, не змінюється. Набір і форма такі самі, як у monobank-rs. Опис чи текст
+  помилки, довший за 512 символів, у `Error()` обрізається з «…». Поля (`ErrorDescription`, `ErrorCode`, `Body`, `Code`,
   `Text`, `ErrCode`, `ErrText`), `errors.Is` і `errors.As` не змінилися: якщо код порівнює чи
   розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `installment.APIError.Message` зберігає повний текст поля JSON (#502).**
+  Межа читання тіла помилки залишається 1 МіБ. Для логів використовуйте `Error()`,
+  що екранує керівні символи й обмежує текст до 512 символів.
 
 - **Увага: `installment.APIError.Error()` екранує невидимі й керівні символи (#484).** Тепер
   так само, як у `monobank`, `acquiring` і `jar` (#472): `Message` і `TraceID` лишаються в
@@ -462,6 +1156,25 @@
   екрануються ще й символи міжрядкових приміток U+FFF9, U+FFFA і U+FFFB. Поля (`Message`,
   `TraceID`, `Body` інших пакетів), `errors.Is` і `errors.As` не змінилися: якщо код порівнює
   чи розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `monobank.WithUserAgent`: пробільне значення ігнорується, а таке, що його не можна
+  надіслати, дає `monobank.ErrInvalidUserAgent` (#501).** Стосується всіх клієнтів на спільному
+  `monobank.Client`. Значення із самих пробілів тепер нічого не змінює, як і порожнє: банк
+  отримує стандартний `User-Agent` SDK, а не порожній заголовок. Якщо у значенні є перенос
+  рядка, NUL чи інший керівний символ ASCII, крім табуляції, кожен виклик клієнта повертає
+  `ErrInvalidUserAgent` ще до надсилання, без самого значення в тексті; раніше такий виклик
+  завершувався помилкою `net/http`. Це стосується й запиту до `Client.Do` із власним
+  `User-Agent`. Табуляція та українські літери всередині значення працюють, як і раніше. Якщо
+  виклики тепер відхиляються, приберіть із назви й версії застосунку перенос рядка, наприклад
+  через `strings.TrimSpace`.
+
+- **Увага: `WithUserAgentPrefix` приймає лише видимі символи ASCII і пробіли (#501).** Правило
+  спільне для `jar`, `installment` і нової опції спільного клієнта та узгоджене з monobank-rs.
+  Пробіли й табуляції на краях прибираються, решта має складатися з видимих символів ASCII і
+  пробілів; назва кирилицею, табуляція всередині, перенос рядка чи інший символ дає
+  `ErrInvalidUserAgent`. Якщо назва застосунку не латиницею, запишіть її латиницею:
+  `kramnytsia/1.2.3`. Парність дужок не перевіряється. У випущених версіях цієї опції ще не
+  було.
 
 - **Увага: `installment.CreateOrder` перевіряє межі зі специфікації до надсилання (#447).**
   Запит, що їх порушує, не надсилається; помилка називає поле, а не значення. Раніше такі
@@ -531,6 +1244,44 @@
 
   Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
   експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
+
+- **Увага: приймачі вебхуків і callback-ів однаково відповідають на хибні запити (#605).**
+  Стосується `webhook.Handler`, `acquiring.WebhookHandler`, `corporate.BankRequestHandler`,
+  `corporate.SignatureCallbackHandler`, `installment.CallbackHandler`,
+  `business.WebhookHandler` і `business.TokenHandler`.
+  - `acquiring.WebhookHandler` відповідає на `GET` 405, а не 200; `webhook.Handler` на `HEAD`
+    відповідає 200, а не 405. Кожна відповідь 405 має `Allow`.
+  - Обірване тіло отримує 408; раніше `webhook`, `acquiring`, `corporate` та `installment`
+    відповідали 400.
+  - `Content-Length`, більший за ліміт, отримує 413 одразу.
+  - Відповідь, дана до читання тіла, закриває зʼєднання HTTP/1. `BodyTimeout` рахується
+    відтоді, як обробник отримав запит.
+  - Підпис, який не може бути підписом (не base64, не та довжина чи форма), отримує 401 без
+    запиту ключа; раніше міг отримати 503.
+- **Увага: інші паузи запитів ключа у `webhook.Handler`, `acquiring.WebhookHandler` і
+  `corporate.BankRequestHandler` (#605).** Новий запит — через 30 с після успішного (було 5 с)
+  і 5 с після невдалого. Доставка чекає на ключ до 3 с, а розпочатий запит триває далі, до
+  45 с, і його ключ отримає наступна доставка; раніше повільний запит обривався. Підпис під
+  новим `X-Key-Id` або хибний підпис еквайрингу отримує 503 протягом 30 с після запиту ключа.
+- Обробники вебхуків беруть ключ поза лімітером клієнта (`WithRateLimiter`): доставка не чекає
+  на вільний слот і не забирає його. Прямий виклик `ServerKey` чи `PubKey` чекає, як і раніше
+  (#586).
+- **Увага: `MemoryDeduper` типово памʼятає 100 000 ключів (#605).** У випуску 2.3.0 було 1024. Повний займає
+  приблизно 13–25 МБ, залежно від довжини ключів, і росте поступово; місткість задає
+  `NewMemoryDeduper(n)`. Якщо він забув ключ, використаний менш ніж 11 хвилин тому (`webhook`,
+  `corporate`) чи 20 хвилин (`acquiring`, `installment`, `business`), `OnError` отримає про це
+  помилку без самого ключа, не частіше ніж раз на цей час.
+- Помилка тіла запиту, яке не вдалося прочитати, у приймачах вебхуків і callback-ів більше не
+  цитує запит (#605). `errors.Is` і `errors.As` знаходять причину, як і раніше.
+- **Увага: паніка `OnError` більше не змінює відповіді банку (#605).** Про паніку іншої функції
+  застосунку `OnError` дізнається до того, як вона піде далі в `net/http`.
+- **Увага: `business.NewWebhookHandler` і `NewTokenHandler` відхиляють секрети й логін із самих
+  пробілів (#605).**
+- **Увага: `BodyTimeout` типово обмежує читання тіла запиту 10 с (#521).** Від’ємне значення
+  вимикає власну межу. На таймаут читання обробники personal, acquiring, corporate,
+  installment і relay тепер відповідають 408, раніше 400. Це стосується й таймауту від
+  `ReadTimeout` сервера, також із від’ємним `BodyTimeout`. Після тіла, яке не прочитано до
+  кінця, обробники закривають з’єднання HTTP/1.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
@@ -664,6 +1415,9 @@
   обов'язкове; в `UpdateCompany` він, як і раніше, означає «не задано». Тип перевіряється після
   розміру (`ErrLogoTooLarge`) і до решти полів. Пропорції перевіряє банк. Нове експортоване ім'я:
   `ErrLogoWrongType`.
+- **Увага: `auth.NewCorpAuthMaker` відхиляє повторені або переставлені поля
+  атрибутів і відкритого ключа PKCS#8 (#462).** Експортуйте ключ повторно й звірте KeyID.
+
 - **Увага: `auth.NewCorpAuthMaker` суворіше читає файл ключа (#413).** Ключ SEC1
   (`EC PRIVATE KEY`, сам чи всередині PKCS#8) може містити лише версію, приватне значення,
   криву й публічний ключ, у цьому порядку. Функція повертає `ErrDecodePrivateKey` для ключа
@@ -728,20 +1482,22 @@
   обрізається до перших 512 символів (у символах, не байтах), як у monobank-rs; раніше він
   лишався таким, як надіслано. Повна відповідь (до 64 КіБ) — у `Body`. Решта без змін і тепер
   описана в godoc: назви `errorCode` і `errCode` читаються в будь-якому регістрі, число
-  зберігає свій запис (`1e3`), `Error()` не використовує `ErrorCode`, а код `TMR` зі статусом,
+  зберігає свій запис (`1e3`), а код `TMR` зі статусом,
   відмінним від 429, не є `ErrTooManyRequests`. Нових експортованих імен немає.
 
 - **`monobank.APIError.ErrorCode` читає й `errCode` (#429).** Код береться з `errorCode`, а
   коли його немає чи він порожній — з `errCode`, яким відповідають acquiring і relay. Тож помилку
   relay з `personal.Client` (`BAD_FILTER`, `OUT_OF_SCOPE`) можна розрізнити за `ErrorCode`, не
   розбираючи `Body`. Число й тут лишається текстом, яким його записано, а `null`, об'єкт, масив і
-  булеве значення коду не дають. `errText` у `ErrorDescription` не копіюється, тож текст `Error()`
-  не змінився. Для помилок acquiring `ErrorCode` раніше був порожнім, тепер заповнений, тож
+  булеве значення коду не дають. `errText` потрапляє в `ErrorDescription` (#600). Для помилок acquiring `ErrorCode` раніше був порожнім, тепер заповнений, тож
   непорожній `ErrorCode` більше не означає, що помилка прийшла від corp-api; результат
   `acquiring.AsAPIError` той самий. `monobanktest.ErrorWithCode` надсилає `errCode` разом з
   `errorDescription`, тож через спільний клієнт теж дає `ErrorCode`: тест, що очікував порожнє
   поле, треба оновити. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`, якщо він
   має вигляд коду, як і код з `errorCode`.
+
+- `business.SearchSalaryRegistryRecipients` типово повторює пошук після 429 або 5xx
+  без `WithUnsafeRetries` (#507). Правила повторів для запису не змінилися.
 
 - **Безпечні для повтору запити типово повторюються (#382).** Відповідь 429 або 5xx на
   `GET`, `HEAD`, `PUT`, `DELETE` чи `OPTIONS`, а також на `POST` і `PATCH` із заголовком
@@ -763,13 +1519,13 @@
   #395. Нових експортованих імен немає.
 
 - **`jar` і `installment` надсилають `User-Agent` SDK у кожному запиті (#485).** Раніше йшов
-  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`,
-  як у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова
-  опція `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
-  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення, перенесення рядка чи керівний символ `New`
-  відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не передавайте там
-  секретів і персональних даних. **Увага:** заголовок, який ставить `Transport` вашого
-  `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
+  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`, як
+  у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова опція
+  `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
+  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення або значення не лише з видимих символів ASCII і
+  пробілів `New` відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не
+  передавайте там секретів і персональних даних. **Увага:** заголовок, який ставить `Transport`
+  вашого `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
   немає, тепер піде значення SDK: перейдіть на `WithUserAgentPrefix` або ставте його завжди.
 
 - **`jar`: `ByLongID` типово повторює відповіді 429 і 5xx (#395).** Раніше пакет `jar` не
@@ -809,10 +1565,33 @@
   помилка, що й раніше (`*jar.APIError`, для 429 з `jar.ErrRateLimited`). Нових
   експортованих імен немає.
 
+- **Увага: з `monobank.KeyedLimiter` виклики, що ділили одну корзину, тепер чекають
+  незалежно (#453).** Усі виписки персонального API мають одну спільну корзину, кожен маршрут
+  платежів — власну, `ClientInfo` та решта викликів лишаються з порожнім ключем. Явний
+  `WithLimiterKey` має пріоритет. Якщо один `KeyedLimiter` обслуговує кілька токенів,
+  задавайте окремий ключ на кожен токен.
+
 - **`personal`: пауза між запитами діапазонної виписки рахується від кінця попереднього
   виклику (#382).** Раніше вона рахувалася від його початку, тож після повтору наступний
   запит міг піти раніше ніж за 60 с після останнього.
 
+- **Увага: підписана подія без обов'язкових полів більше не доходить до `OnEvent` (#604).**
+  - `webhook.Handler`: подія без `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` і
+    без рахунку) йде в `OnUnparsed`. Без цієї функції відповідь 200, як і раніше, а
+    `OnError` отримує `ErrUnparsed`. Раніше `OnEvent` отримував порожні поля, а подія без
+    рахунку вважалася чужою.
+  - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
+    `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
+  - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`,
+    а дедуплікатор не питають; з нею збій сховища йде в `OnError`, а відповідь лишається 200;
+    раніше про таку подію ніхто не дізнавався.
+  - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
+    йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
+    надісланого `X-Key-Id`.
+- **Увага: `acquiring.WebhookHandler` виконує стани одного інвойсу по черзі (#604),** також із
+  `NoDedup`. Інші інвойси не чекають. Доставка чекає, доки триває її запит, а тоді отримує
+  503. Черга діє в межах процесу й порядку не гарантує, тож `modifiedDate` звіряйте і далі.
 - **Увага: `webhook.Handler` і `acquiring.WebhookHandler` дедуплікують за замовчуванням,
   як і новий `installment.CallbackHandler` (#383).** Якщо не задано `Dedup`, `DedupContext`
   чи `DedupClaim`, обробник бере власний `MemoryDeduper`, як і `business`: повторна доставка
@@ -821,10 +1600,14 @@
   а після перезапуску порожня, тож для продакшену й кількох реплік задайте постійне сховище.
   Дедуплікатор, який ви вже задали, діє, як і раніше. Нове поле `NoDedup` в опціях трьох
   обробників вимикає дедуплікацію; разом із дедуплікатором воно дає `ErrDedupConflict`.
-  Типова місткість `MemoryDeduper` у цих пакетах тепер 10 000 ключів, а не 1024. Збій
+  Типова місткість `MemoryDeduper` у цих пакетах більша, ніж 1024 ключі, див. #605. Збій
   сховища (помилка `Has` у `DedupContext` чи `Claim` у `DedupClaim`) дає 503, бо він
   тимчасовий; невідомий стан із `Claim` дає 500. У `business` і для `Record` у
   `webhook/relay` те саме, див. наступний пункт.
+
+- За відповідями підтримки банку від 24.12.2026 і 30.12.2026 уточнено опис доставки
+  вебхуків (#508). Для corp-api це до п’яти спроб з інтервалом чотири хвилини. Персональний
+  вебхук після трьох невдалих доставок вимикається, і його треба зареєструвати знову.
 
 - **`business.WebhookHandler` і `webhook/relay`: збій сховища дає 503, а не 500 (#391).**
   Помилка `Has` у `DedupContext` чи `Claim` у `DedupClaim` обробника платіжних вебхуків
@@ -971,6 +1754,10 @@
   кодів невдачі (`noFopCard`, `notDirector`, `internal`; для схваленого й
   відхиленого запиту це вільний коментар оператора). `ProviderInfo.CanRename` —
   `*bool`, `nil` означає, що банк прапорця не надіслав.
+- **Увага: `acquiring.WebhookHandlerOptions.MaxAge` відповідає 200, а не 401 (#604).** Стан,
+  старший за `MaxAge`, не доходить до `OnEvent` і дедуплікатора, а `OnError` отримує
+  `ErrWebhookStale`: повтор приніс би той самий стан. Стан без `modifiedDate` тепер
+  обробляється, а `OnError` отримує `ErrWebhookNoTimestamp`. `VerifyWebhookFresh` не змінено.
 - **`webhook.Handler` відповідає 200 на порожній POST ще до перевірки підпису (#204).**
   Так банк перевіряє адресу корпоративного вебхука (специфікація: «тестовий POST без
   тіла», 5 с), як уже робить `corporate.BankRequestHandler`; раніше обробник давав 401
@@ -1059,12 +1846,13 @@
   зʼєднання.** Банк чекає відповідь 5 с, а тоді закриває зʼєднання; раніше
   разом із ним скасовувався контекст обробника, і запис у базу обривався на
   півдорозі. Тепер контекст зберігає значення запиту, але закінчується лише
-  через `EventTimeout` (за замовчуванням 30 с). У `webhook` і `acquiring` цей
-  самий контекст отримує перевірка дедуплікатора (`Has` чи `Claim`), тож
+  через `EventTimeout` (за замовчуванням 30 с). Перевірка дедуплікатора (`Has`
+  чи `Claim`) теж не скасовується разом із запитом і має власні 2 с, тож
   подію, яку обробник уже взяв, розрив не залишить ні записаною, ні
   звільненою. Оренда `ClaimDeduper` має бути довшою за `EventTimeout` плюс
-  2 с. Обробник відповідає лише після `OnEvent`, тому `http.Server.Shutdown`
-  чекає на нього. Корпоративний вебхук банк повторює одразу після 5 с без
+  4 с (34 с за замовчуванням), з relay плюс 9 с (39 с). Обробник відповідає
+  лише після `OnEvent`; при зупинці викличте `http.Server.Shutdown`, а потім
+  `WaitForHandlers`. Корпоративний вебхук банк повторює одразу після 5 с без
   відповіді, а перший `OnRequest` тепер не переривається, тож
   `corporate.BankRequestHandler` пропускає до `OnRequest` події
   `StatementItem` з тим самим `statementItem.id` по одній: повтор чекає, поки
@@ -1390,12 +2178,14 @@
   надсилаючи; раніше запит ішов у банк. Нульовий `Amount`, як і
   раніше, не надсилається: для `cancel` це повне повернення. У
   документації методів описано, що означає кожен результат. Коротко:
-  задавайте унікальний `ExtRef` кожному поверненню, бо банк не
-  дедуплікує запити; після таймауту чи 5xx не надсилайте запит
-  повторно автоматично, а зачекайте й перевірте `InvoiceStatus`
-  (статус запису з вашим `ExtRef` у `CancelList`; відсутність запису ще
+  задавайте новий `ExtRef` кожній спробі повернення (банк не описує
+  дедуплікації за ним, тож повтор він не робить безпечним); після
+  таймауту чи 5xx не надсилайте запит повторно автоматично, а
+  зачекайте й перевірте `InvoiceStatus` (статус записів з `ExtRef` усіх
+  спроб цього повернення у `CancelList`; спроба в `processing` або
+  невідома блокує нові повернення за рахунком; відсутність запису ще
   нічого не доводить, як і статус `hold` одразу після `finalize`);
-  4xx означає відмову лише без `WithUnsafeRetries`; відповідь без
+  4xx, крім 408 і 429, означає відмову; відповідь без
   помилки зі статусом `failure` означає, що повернення не вдалося.
 
 - **Увага: `acquiring.ReconcileStatement` порівнює валюту.** Якщо і в
@@ -1481,7 +2271,9 @@
   власника, `Accounts`, `AnyAccount`), запис уже пересланих подій
   (`Record`), `OnError`. Ціль отримує тіло й підпис банку без змін і сама
   перевіряє підпис. Відповідь банку не чекає на цілі; повтори через 60 і
-  600 с, до 4 доставок одночасно й 1024 у черзі на ціль, без редиректів і
+  600 с (після помилки мережі, таймауту, 408, 429 і 500–599; відповідь
+  600–999 не повторюється), до 4 доставок одночасно й 1024 у черзі
+  на ціль, без редиректів і
   проксі з оточення; `X-Mono-Relay-Hops` проти петель. Повтор банку після
   помилки `OnEvent` не пересилається вдруге (ключ запису
   `relay|<рахунок>|<id>`, як у monobank-rs). `Options.Accounts`
@@ -1529,10 +2321,11 @@
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
   для подій corporate-вебхука. Специфікація (v261113) описує підпис для
-  подій вебхука; про запит на `callbackUrl` monoKEP вона не каже ні що він
-  підписаний, ні що не підписаний, а обробник відповідає 401 на запит без
-  `X-Sign`, тож такий callback приймайте власним обробником як підказку й
-  звіряйте стан через `SignatureStatus`. За специфікацією
+  подій вебхука. Запит на `callbackUrl` monoKEP сюди не належить:
+  специфікація не згадує підпису, співробітники monobank написали в чаті
+  розробників 2026-12-14, що він не має `X-Key-Id` і `X-Sign`, а обробник
+  відповідає 401 на запит без `X-Sign`. Для нього є
+  `SignatureCallbackHandler`. За специфікацією
   (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
   `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
@@ -1575,7 +2368,7 @@
   уже є, нічого не роблять. Пауза після невдалої спроби на `Warm` не
   діє. `Warm` працює поза бюджетом вебхука, тож його запит ключа
   обмежений дедлайном `ctx`, а без дедлайну — 10 с; вебхук, що прийшов
-  тим часом, чекає на цей запит не довше 3 с.
+  тим часом, чекає на цей запит до 3 с від свого приходу.
 - **`ContextDeduper` і поле `DedupContext`** в обох пакетах — дедуп для
   сховищ, виклики яких приймають контекст і можуть завершитися помилкою
   (Redis, SQL): `Has(ctx, key) (bool, error)`, `Add(ctx, key) error`.
@@ -1598,8 +2391,8 @@
   `OnEvent` або `Release` після помилки чи паніки (обидва на контексті,
   що не скасовується разом із запитом, до 2 с). `ClaimBusy` → 503 без
   `OnEvent`, помилка `Claim` → 503. Незавершене захоплення сховище має
-  знімати саме після оренди (lease): довшої за `EventTimeout` плюс 2 с
-  (32 с за замовчуванням) і коротшої за 60 с. Більше ніж одне з `Dedup`,
+  знімати саме після оренди (lease): довшої за `EventTimeout` плюс 4 с
+  (34 с за замовчуванням), з relay плюс 9 с (39 с), і коротшої за 60 с. Більше ніж одне з `Dedup`,
   `DedupContext`, `DedupClaim` — помилка `ErrDedupConflict` (текст
   помилки змінено).
 
@@ -1649,7 +2442,7 @@
   токен, час і підпис, відсіює повтори. Платіж отримує `OnEvent` (`WebhookEvent`, сума —
   `WebhookPayment.AmountMoney`), а підписану подію, яку SDK не зміг прочитати, —
   `OnUnparsed` (`UnparsedWebhook`). Чинні токени дає функція `Tokens`, секретів підпису може
-  бути кілька на час заміни. Дедуплікація увімкнена, типово в пам'яті на 10 000 ключів; для
+  бути кілька на час заміни. Дедуплікація увімкнена, типово в пам'яті на 100 000 ключів; для
   спільного сховища є `DedupContext` і `DedupClaim`. Причини відмов: `ErrWebhookToken`,
   `ErrWebhookHeader`, `ErrWebhookVersion`, `ErrWebhookBadSignature`, `ErrWebhookStale`.
 - **`business.NewTokenHandler` (#296)**: готовий токен-ендпоінт (`TokenURL`) для платіжних
@@ -1749,6 +2542,9 @@
 
 ### Deprecated
 
+- `acquiring.T2PStatusFailed` (#603): такого статусу немає в переліку специфікації. Невдала оплата має
+  `T2PStatusRejected` або інший статус, відмінний від `T2PStatusSuccess`.
+
 - **`acquiring`: чайові й співробітники (`Employees`, `Employee`, `EmployeeList`,
   `CreateInvoiceRequest.TipsEmployeeID`, `TipsInfo` і поле `tipsInfo` статусу
   інвойсу) позначено як застарілі.** Їх немає в специфікації v2412 і на порталі
@@ -1764,6 +2560,68 @@
   використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
+
+- **`business`: ітератори більше не гублять рядків без помилки (#580).** `StatementAll` віддає всі
+  операції й тоді, коли банк не включає одну з меж періоду, коли в операцій немає `id` і коли
+  платіж та його реверс з однаковим `id` припали на межу сторінки. `ContactsAll` і
+  `SearchContactsAll` без `hasMore` у відповіді просять наступну сторінку після повної, а
+  контакт, що трапився на двох сторінках, віддають один раз.
+- **`business`: `counterEdrpou` і `currencyCode` операції читаються й тоді, коли банк надсилає
+  число (#580);** раніше через це не читалася вся сторінка виписки. Так само `balance` рахунку,
+  надісланий рядком.
+- Обхід виписки (`TransactionsRange`, `TransactionsRangeIter`, `bank.DrainWindow`) не губить рядків
+  з однаковим або порожнім `id`, коли сторінка обривається посеред секунди, хоч би в якому
+  порядку банк віддав цю секунду вдруге (#593). Повтором є однаковий рядок, інакше з тими самими
+  `id` і сумою, інакше з тими самими `id` і знаком суми, бо холд може провестися з іншою сумою.
+  Рядок без `id` порівнюється повністю, тож після проведення холду може прийти двічі.
+- `personal.CreatePayment` повертає `PaymentID`, також коли `status` не читається або
+  `paymentId` прийшов числом; `PaymentStatus` і `CancelPayment` теж читають такий `paymentId`;
+  `counterEdrpou` числом і коди `mcc`, `originalMcc`,
+  `currencyCode` текстом більше не ламають виписку (#593).
+
+- Методи, що надсилають запит один раз (`acquiring.Client.CreateInvoice` та інші), з контекстом
+  `nil` знову повертають помилку `net/http`, а не панікують (#583).
+
+- `installment` читає правильні відповіді, які раніше давали помилку, і не панікує (#582):
+  - `WithHTTPClient(nil)` лишає типовий клієнт;
+  - `CreateOrder` приймає 200 з `order_id` так само, як 201; без `order_id` його помилка
+    містить повідомлення банку;
+  - число на місці тексту в даних гарантійного листа читається як текст, а сума, що не є точною
+    сумою в копійках, не робить весь лист помилкою: її текст лишається в `InvoiceAmountRaw`,
+    `CreditAmountRaw` чи `CustomerPayAmountRaw`, а сама сума дорівнює нулю;
+  - суми у формі з експонентою (`1E+3`) читаються точно; `commission_percent` може бути рядком;
+  - помилка про нечитану відповідь або callback називає поле (`orders[2].commission`), а не його
+    значення;
+  - відповідь 405 від `CallbackHandler` має заголовок `Allow: POST`; `Accept` запиту PDF називає
+    і JSON, у якому приходять помилки.
+
+- `webhook/relay` повідомляє `OnError` про події з черги цілі, які після зміни фільтра цілі
+  чи scope ключа більше не проходять (#575): зазвичай одне повідомлення на зміну з id цілі,
+  кількістю подій і причиною. Раніше їх було видно лише в `TargetStatus.Dropped`. Повідомлення
+  надходить, коли в цілі не лишилося подій у черзі й у дорозі, а якщо вона весь час зайнята,
+  то з першою спробою, що закінчиться через 605 с або пізніше після першої такої втрати. Якщо
+  фільтр знову розширено до повторної спроби, подію буде надіслано.
+
+- `webhook/relay` остаточно обирає цілі тоді, коли ставить подію в чергу (#568). Під час
+  зміни адреси подія потрапляє в чергу рівно однієї з двох адрес. Якщо після очікування
+  подія вже нікому не потрібна, її не записано як передану, тож повторну доставку буде
+  передано. `OnError` отримує одне повідомлення про кожну непорожню чергу, відкинуту через
+  видалення чи призупинення цілі або відкликання чи завершення строку дії ключа: id цілі,
+  кількість подій і причину. Чергу ключа, строк дії якого минув, відкинуто, щойно настає час
+  доставки, навіть якщо ключів і цілей ніхто не змінює. Якщо саме тоді зберігається новий
+  строк дії, доставка чекає на збереження і черга лишається. Окреме повідомлення отримує
+  подія, яку вже надсилали в мить закриття цілі, якщо спроба не вдалася й повтору не буде.
+  «У чергу однієї з двох адрес» не означає «доставлено»: те, що стара адреса не встигла
+  отримати до збереження нової, відкинуто з повідомленням. `AdoptExisting` викликає
+  `OnError` після завершення, тож у ньому можна знову викликати `AdoptExisting`.
+
+- `webhook/relay` зберігає події під час запису відкликання ключа або видалення цілі
+  й відновлює доставку в разі помилки запису (#475). Межі черг діють і під час запису.
+  Доставка, яку вже взяли, але ще не почали надсилати, повертається на своє місце в черзі.
+  Запит `GET /relay/v1/events/next`, що вже чекає, під час запису подій не отримує. Якщо
+  його час вийде раніше, відповідь 204, і її курсор не підтверджує ці події.
+
+- `Client.Do` відхиляє недопустимі заголовки до транспорту. Помилковий POST більше не вважається надісланим. Помилка про значення називає заголовок і не цитує значення. `relay.AccountCheck` окремо повідомляє про некоректні User-Agent і базову адресу (#522).
 
 - **`webhook/relay`: `AdoptExisting` скасовує додану ціль, коли запит не надсилався (#438).**
   Якщо клієнт сам відхилив виклик `SetWebHook` (адреса `http`, хибний базовий URL чи опція,
@@ -1794,13 +2652,19 @@
   фрагмент замінено на `/***`, дані користувача перед хостом пропущено, від адреси власної схеми
   застосунку лишається тільки схема (`myapp://***`), а адреса, яка не розбирається, — це `***`. Порожнє значення лишається порожнім.
   Банку адреса, як і раніше, надсилається повністю.
-- **`webhook/relay`: назва невідомого поля в тексті помилки екранована за правилами JSON (#402).**
-  В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у помилці
-  `relay.Filter.UnmarshalJSON` керівний символ тепер записано як `\u0001`, а не `\x01`
-  (у `BAD_REQUEST` так само робить monobank-rs). Інші недруковані символи, які JSON не
-  вимагає екранувати (DEL, U+0080–U+009F, U+00A0, U+200B, U+202E, U+FEFF), тепер записано як
-  є, без екранування. Коди помилок, решта тексту й обрізання назви до 64 символів не
-  змінилися.
+- **`webhook/relay`: назва невідомого поля в тексті помилки екранована за правилами JSON
+  (#402, #492, #500).** В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у
+  помилці `relay.Filter.UnmarshalJSON` керівний символ тепер записано як `\u0001`, а не `\x01`
+  (у `BAD_REQUEST` так само робить monobank-rs). Символи, які не відображаються самі, записано
+  як `\uXXXX` (малі шістнадцяткові цифри, чотири знаки; символ вище U+FFFF — парою сурогатів,
+  як `\udb40\udc01` для U+E0001): DEL і керівні символи C1 (U+0080–U+009F), U+2028 і U+2029,
+  символи нульової ширини, керівні символи напрямку тексту, селектори варіантів, символи-теги
+  та інші з Default_Ignorable_Code_Point, а також U+FFF9–U+FFFB. Це набір, який
+  `internal/banktext` екранує в тексті помилок банку; його узгоджено з monobank-rs
+  (monobank-rs#362, #368). Текст лишається коректним JSON, однозначним і в одному рядку.
+  Українські літери, U+00A0 і самі емодзі лишаються як є, а U+FE0F і U+200D усередині емодзі
+  (вибір зображення, послідовності зі з'єднувачем) екрановано. Коди помилок, решта тексту й
+  обрізання назви до 64 символів не змінилися.
   Документацію доповнено: шлях із хибним `%`-екрануванням (`/relay/v1/%zz`) `net/http`
   відхиляє сам, без `X-Mono-Relay`: у HTTP/1.1 відповіддю `400` звичайним текстом, у HTTP/2
   скиданням потоку.
@@ -1840,6 +2704,16 @@
   повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
   остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
   відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
+- **`business`, `installment`: значення з самих пробільних символів у відповіді тепер вважається
+  відсутнім (#420).** `{"id":"  "}` чи `{"state":" "}` дає ту саму помилку, що й відповідь
+  без цього поля: `monobank.ErrEmptyResponse` для `id`, `state` і `status` у викликах
+  `business` (`PreparePayment`, `PaymentState`, `PaymentStateByReference`,
+  `CreateSalaryRegistry`, `SalaryRegistryStatus`, `SubmitSalaryRegistryBatch`) і
+  `installment.ErrIncompleteResponse` для `order_id` (`CreateOrder`, `DailyReport`), `id`
+  (`CreateQRCartWithResponse`), `state` (`OrderState`, `ConfirmOrder`, `RejectOrder`) і
+  для `OrderData` та `OrderInfo`, якщо інших полів заявки немає. Раніше таке значення
+  поверталося як справжнє. Значення з пробілами навколо тексту повертається без змін. Нових
+  експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає
@@ -1916,7 +2790,8 @@
 - **`webhook/relay`: префікс у формі IPv4-mapped у `TrustedProxies` тепер діє (#278).**
   `::ffff:10.0.0.0/104` у `relay.APIOptions` означає те саме, що `10.0.0.0/8`. Раніше такий
   префікс не збігався з жодною адресою, і `X-Forwarded-For` від цього проксі не читався.
-  IPv4-mapped префікс, коротший за `/96`, `relay.New` відхиляє з `ErrInvalidAPIOptions`.
+  IPv4-mapped префікс, коротший за `/96`, `relay.New` відхиляє з `ErrInvalidAPIOptions`, як і
+  IPv6-префікс, що охоплює весь цей діапазон (`::/0`): жодному IPv4-проксі він не відповідає.
 - **`webhook/relay`: `Shutdown` більше не чекає на `OnError`, який викликав `Forward` через
   повну чергу (#340).** Раніше `Shutdown` чекав, доки такий `OnError` повернеться, навіть
   після завершення свого контексту, а `OnError`, що сам викликав `Shutdown`, не повертався.
@@ -1932,7 +2807,7 @@
   `&MemoryDeduper{}` без `NewMemoryDeduper` писав у непроініціалізований список і
   панікував у `Add` уже після `OnEvent`: з'єднання обривалось, ключ лишався незаписаним,
   і кожен повтор запускав `OnEvent` знову. Тепер список створюється при першому `Add`
-  (місткість 10 000, як в `installment`); найдавніше використаний ключ забувається, коли
+  (місткість 100 000, як в `installment`); найдавніше використаний ключ забувається, коли
   їх більше за місткість, і повторна доставка з ним знову запустить `OnEvent`.
   Документація (README, ARCHITECTURE, godoc `DedupClaim` у `webhook` і `acquiring`) уточнює: помилка
   `OnEvent` звільняє ключ `DedupClaim` і дає 500, а паніка звільняє його й іде далі як

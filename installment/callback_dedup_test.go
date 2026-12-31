@@ -578,10 +578,11 @@ func TestMemoryDeduper_zeroValue(t *testing.T) {
 	var d MemoryDeduper
 	assert.Equal(t, 0, d.Len())
 	assert.False(t, d.Has("a"))
-	for i := range defaultMemoryCapacity + 1 {
+	const capacity = 100_000
+	for i := range capacity + 1 {
 		d.Add("k" + strconv.Itoa(i))
 	}
-	assert.Equal(t, defaultMemoryCapacity, d.Len(), "the default capacity")
+	assert.Equal(t, capacity, d.Len(), "the default capacity")
 	assert.False(t, d.Has("k0"), "the oldest key was evicted")
-	assert.True(t, d.Has("k"+strconv.Itoa(defaultMemoryCapacity)))
+	assert.True(t, d.Has("k"+strconv.Itoa(capacity)))
 }

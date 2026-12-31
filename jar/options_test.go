@@ -32,7 +32,7 @@ func TestWithHTTPClient_isApplied(t *testing.T) {
 
 func TestWithHTTPClient_nilKeepsDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"jarId":"x","extJarId":"x"}`))
+		_, _ = w.Write([]byte(`{"jarId":"x","amount":1,"currency":980,"extJarId":"x"}`))
 	}))
 	defer srv.Close()
 
@@ -58,7 +58,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func TestWithHTTPClient_nilKeepsEarlierClient(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"jarId":"x"}`))
+		_, _ = w.Write([]byte(`{"jarId":"x","amount":1,"currency":980}`))
 	}))
 	defer srv.Close()
 

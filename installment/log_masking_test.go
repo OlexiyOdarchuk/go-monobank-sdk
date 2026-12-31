@@ -64,8 +64,8 @@ func TestOrderShortInfoCardMask(t *testing.T) {
 
 func TestClientMasksBaseURL(t *testing.T) {
 	for _, c := range []struct{ base, want string }{
-		{"https://MARKuser:MARKpass@proxy.example:8443/MARKpath", "https://proxy.example:8443/***"},
-		{"https://MARKuser@proxy.example", "https://proxy.example"},
+		{"https://proxy.example:8443/MARKpath", "https://proxy.example:8443/***"},
+		{"https://proxy.example/", "https://proxy.example"},
 		{installment.BaseURLProduction, installment.BaseURLProduction},
 	} {
 		cli, err := installment.New("store-1", "MARKsecret", installment.WithBaseURL(c.base))

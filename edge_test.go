@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // --- APIError ---
@@ -24,22 +25,13 @@ func TestAPIError_ErrorContainsMethodURLAndStatus(t *testing.T) {
 		URL:                 "https://api.monobank.ua/personal/webhook",
 		StatusCode:          http.StatusUnauthorized,
 		ExpectedStatusCodes: []int{http.StatusOK},
-		Body:                []byte(`{"errorDescription":"bad token"}`),
+		ErrorDescription:    "bad token",
 	}
 	s := e.Error()
 	assert.Contains(t, s, http.MethodPost)
 	assert.Contains(t, s, "/personal/webhook")
 	assert.Contains(t, s, "HTTP 401")
 	assert.Contains(t, s, "bad token")
-}
-
-func TestAPIError_truncatesLongBody(t *testing.T) {
-	long := bytes.Repeat([]byte{'x'}, 1024)
-	e := &APIError{StatusCode: 500, Body: long}
-	s := e.Error()
-	// truncate keeps 256 chars + the ellipsis marker.
-	assert.Contains(t, s, "…")
-	assert.Less(t, len(s), 1024)
 }
 
 // --- SetBaseURL / WithBaseURL ---
@@ -79,29 +71,29 @@ func TestWithAuth_nilIgnored(t *testing.T) {
 
 func TestWithRetry_zeroAttemptsInheritsDefaults(t *testing.T) {
 	c := New(WithRetry(0, 0, 0))
-	assert.Equal(t, defaultRetry.maxAttempts, c.retry.maxAttempts)
-	assert.Equal(t, defaultRetry.baseDelay, c.retry.baseDelay)
+	assert.Equal(t, retry.Default.MaxAttempts, c.retry.MaxAttempts)
+	assert.Equal(t, retry.Default.BaseDelay, c.retry.BaseDelay)
 }
 
 func TestWithRetry_explicit(t *testing.T) {
 	c := New(WithRetry(7, 100*time.Millisecond, 5*time.Second))
-	assert.Equal(t, 7, c.retry.maxAttempts)
-	assert.Equal(t, 100*time.Millisecond, c.retry.baseDelay)
-	assert.Equal(t, 5*time.Second, c.retry.maxDelay)
+	assert.Equal(t, 7, c.retry.MaxAttempts)
+	assert.Equal(t, 100*time.Millisecond, c.retry.BaseDelay)
+	assert.Equal(t, 5*time.Second, c.retry.MaxDelay)
 }
 
 func TestWithRetry_inheritsZeroSubFields(t *testing.T) {
 	// Setting only attempts must inherit base/max from defaults.
 	c := New(WithRetry(5, 0, 0))
-	assert.Equal(t, 5, c.retry.maxAttempts)
-	assert.Equal(t, defaultRetry.baseDelay, c.retry.baseDelay)
-	assert.Equal(t, defaultRetry.maxDelay, c.retry.maxDelay)
+	assert.Equal(t, 5, c.retry.MaxAttempts)
+	assert.Equal(t, retry.Default.BaseDelay, c.retry.BaseDelay)
+	assert.Equal(t, retry.Default.MaxDelay, c.retry.MaxDelay)
 
 	// Without delays of its own the option keeps those of an earlier one.
 	c = New(WithRetry(7, time.Minute, time.Hour), WithRetry(3, 0, 0))
-	assert.Equal(t, 3, c.retry.maxAttempts)
-	assert.Equal(t, time.Minute, c.retry.baseDelay)
-	assert.Equal(t, time.Hour, c.retry.maxDelay)
+	assert.Equal(t, 3, c.retry.MaxAttempts)
+	assert.Equal(t, time.Minute, c.retry.BaseDelay)
+	assert.Equal(t, time.Hour, c.retry.MaxDelay)
 }
 
 // --- Do edge cases ---
@@ -146,22 +138,6 @@ type errAuth struct{}
 func (errAuth) SetAuth(_ *http.Request) error { return errors.New("auth boom") }
 
 // --- transient + retry edge ---
-
-func TestTransientStatus_Unwrap(t *testing.T) {
-	cause := errors.New("root cause")
-	e := &transientStatus{code: 503, cause: cause}
-	assert.ErrorIs(t, e, cause, "transientStatus must unwrap to cause")
-}
-
-func TestBackoff_baseZeroReturnsZero(t *testing.T) {
-	assert.Equal(t, time.Duration(0), backoff(0, time.Second, 3))
-}
-
-func TestBackoff_respectsMax(t *testing.T) {
-	// attempt=10 with base=1s would be 1024s; max caps it at 5s.
-	got := backoff(time.Second, 5*time.Second, 10)
-	assert.LessOrEqual(t, got, 5*time.Second)
-}
 
 // --- HTTPDoer custom transport ---
 

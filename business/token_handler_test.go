@@ -312,8 +312,8 @@ func TestNewTokenHandler_refuses(t *testing.T) {
 	}{
 		"nil list":     {nil, "Credentials: the list is empty"},
 		"empty list":   {[]TokenCredentials{}, "Credentials: the list is empty"},
-		"empty login":  {[]TokenCredentials{{TokenSecret: good.TokenSecret}}, "Credentials[0].Login: it is empty"},
-		"empty secret": {[]TokenCredentials{good, {Login: "PRIVATE"}}, "Credentials[1].TokenSecret: it is empty"},
+		"empty login":  {[]TokenCredentials{{TokenSecret: good.TokenSecret}}, "Credentials[0].Login: it is empty or blank"},
+		"empty secret": {[]TokenCredentials{good, {Login: "PRIVATE"}}, "Credentials[1].TokenSecret: it is empty or blank"},
 		"login not UTF-8": {
 			[]TokenCredentials{{Login: "PRIVATE\xff", TokenSecret: good.TokenSecret}},
 			"Credentials[0].Login: it is not valid UTF-8",
@@ -525,7 +525,7 @@ func TestTokenHandler_masksSecrets(t *testing.T) {
 	}
 
 	pair := TokenCredentials{Login: login, TokenSecret: secret}
-	opts := TokenHandlerOptions{Credentials: []TokenCredentials{pair, pair}, OnError: func(error) {}}
+	opts := TokenHandlerOptions{Credentials: []TokenCredentials{pair, pair}, OnError: func(error) {}, BodyTimeout: 3 * time.Second}
 	for _, v := range []any{
 		pair, &pair, []TokenCredentials{pair}, opts, &opts, run.TokenHandler, *run.TokenHandler,
 		struct{ h *TokenHandler }{run.TokenHandler},
@@ -543,7 +543,7 @@ func TestTokenHandler_masksSecrets(t *testing.T) {
 	clean("slog", log.String())
 	assert.Equal(t, "{login:*** tokenSecret:***}", fmt.Sprint(pair))
 	assert.Equal(t, "{login: tokenSecret:}", fmt.Sprint(TokenCredentials{}))
-	assert.Equal(t, "{credentials:2 onErrorSet:true}", fmt.Sprint(opts))
+	assert.Equal(t, "{credentials:2 bodyTimeout:3s onErrorSet:true}", fmt.Sprint(opts))
 
 	for _, body := range []string{
 		`PRIVATE`, `{"client_id":"PRIVATE"}`, `{"client_id":"PRIVATE","client_secret":"PRIVATE"}`,

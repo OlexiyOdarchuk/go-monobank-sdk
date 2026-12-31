@@ -1,0 +1,366 @@
+package business
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/vtopc/epoch"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+)
+
+// The types below read answers for the client's methods. Unlike the
+// exported types, they tell a field that is missing or null from a zero,
+// so that a balance or a count nobody sent is not returned as 0.
+
+// noFieldError reports a missing or blank field in a 200 response.
+// It wraps [monobank.ErrEmptyResponse] but gives its own message
+// because the response may have a body.
+type noFieldError string
+
+func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
+
+func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
+
+// inRow names a field of row i of a list, counting from 1.
+func inRow(field string, i int) string { return fmt.Sprintf("%s in row %d", field, i+1) }
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// textOrNumber is a field the spec gives the type string and, for
+// counterEdrpou, a number as the example. A number is kept as it is
+// written; null leaves the text empty.
+type textOrNumber string
+
+func (t *textOrNumber) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && (data[0] == '-' || data[0] >= '0' && data[0] <= '9') {
+		*t = textOrNumber(data)
+
+		return nil
+	}
+
+	return json.Unmarshal(data, (*string)(t))
+}
+
+// balanceValue is a balance: a JSON number, as the spec says, or a string
+// that holds one. A missing or null balance is not set.
+type balanceValue struct {
+	value float64
+	set   bool
+}
+
+var errBalanceText = errors.New("business: balance is not a number")
+
+func (b *balanceValue) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '"' {
+		var v *float64
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		if b.set = v != nil; b.set {
+			b.value = *v
+		}
+
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	// The text goes through encoding/json, not strconv, which also reads
+	// "NaN" and hexadecimal. The error does not repeat the text.
+	var v *float64
+	if err := json.Unmarshal([]byte(text), &v); err != nil || v == nil {
+		return errBalanceText
+	}
+	b.value, b.set = *v, true
+
+	return nil
+}
+
+type accountAnswer struct {
+	Account
+	Balance balanceValue `json:"balance"` // hides Account.Balance
+}
+
+// account returns the account or the name of the field it lacks.
+func (a accountAnswer) account() (out Account, missing string) {
+	switch {
+	case blank(a.IBAN):
+		return Account{}, "iban"
+	case !a.Balance.set:
+		return Account{}, "balance"
+	}
+	out = a.Account
+	out.Balance = a.Balance.value
+
+	return out, ""
+}
+
+type balancePointAnswer struct {
+	BalancePoint
+	Balance balanceValue `json:"balance"` // hides BalancePoint.Balance
+}
+
+// statementRow is a [StatementItem] that knows whether the amount came.
+type statementRow struct {
+	item      StatementItem
+	hasAmount bool
+}
+
+func (r *statementRow) UnmarshalJSON(data []byte) (err error) {
+	r.item, r.hasAmount, err = decodeStatementItem(data)
+
+	return err
+}
+
+// contactsAnswer is a [ContactsPage] that knows whether hasMore came.
+type contactsAnswer struct {
+	HasMore  *bool    `json:"hasMore"`
+	Contacts Contacts `json:"contacts"`
+}
+
+func (a *contactsAnswer) page() *ContactsPage {
+	return &ContactsPage{HasMore: a.HasMore != nil && *a.HasMore, Contacts: a.Contacts}
+}
+
+// payslipResult is the inner object of a payslip answer. missing returns
+// the path of the first field without which the answer says nothing or
+// would report a count that nobody sent.
+type payslipResult[T any] interface {
+	*T
+	missing() string
+}
+
+// readPayslipAnswer unwraps mono's `{"result": ...}` envelope used by
+// /ext/v1/payslips/* and /ext/v1/payslip-imports/* responses.
+func readPayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
+	var wrap struct {
+		Result *T `json:"result"`
+	}
+	// A Decoder, as in monobank.Client.Do.
+	var answer json.RawMessage
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&answer); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = monobank.ErrEmptyResponse
+		}
+
+		return nil, fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
+	}
+	if err := jsonfield.Unmarshal(answer, &wrap); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	if wrap.Result == nil {
+		return nil, noFieldError("result")
+	}
+	if field := P(wrap.Result).missing(); field != "" {
+		return nil, noFieldError("result." + field)
+	}
+
+	return wrap.Result, nil
+}
+
+// answerBody is the body of an answer with the expected status. The
+// client copies into it only once that status has come, so received tells an
+// error in the body from one before the answer.
+type answerBody struct {
+	bytes.Buffer
+	received bool
+}
+
+// ReadFrom is what [io.Copy] calls, also for an empty body.
+func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
+	b.received = true
+
+	return b.Buffer.ReadFrom(r)
+}
+
+// writePayslips sends a payslip write and returns the body of its answer. Any
+// error after a 200 has come is a payslipOutcomeError.
+func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
+	var body answerBody
+	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+		switch {
+		case !body.received:
+			return nil, err
+		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
+			return nil, payslipOutcomeError{err}
+		}
+	}
+
+	return body.Bytes(), nil
+}
+
+// payslipOutcomeError is the error of a payslip write that the bank
+// answered with 200 and a body that cannot be used. The endpoint takes no
+// idempotency key, so the error says not to repeat the call blindly. It
+// wraps [ErrOutcomeUnknown], whose text speaks of an earlier attempt, and
+// gives its own message.
+type payslipOutcomeError struct{ cause error }
+
+func (e payslipOutcomeError) Error() string {
+	return "business: the outcome is unknown: the bank answered 200, but the answer cannot be used; " +
+		"do not just repeat the call, read ImportStatus first: " + e.cause.Error()
+}
+
+func (e payslipOutcomeError) Unwrap() []error { return []error{ErrOutcomeUnknown, e.cause} }
+
+// countField is a count of an answer, nil when it did not come.
+type countField struct {
+	name  string
+	value *int
+}
+
+func missingCount(prefix string, counts ...countField) string {
+	for _, c := range counts {
+		if c.value == nil {
+			return prefix + c.name
+		}
+	}
+
+	return ""
+}
+
+type batchStatsAnswer struct {
+	EmployeesInBatch *int `json:"employeesInBatch"`
+	SuccessInBatch   *int `json:"successInBatch"`
+	FailedInBatch    *int `json:"failedInBatch"`
+}
+
+type overallStatsAnswer struct {
+	TotalEmployees        *int `json:"totalEmployees"`
+	TotalSuccessEmployees *int `json:"totalSuccessEmployees"`
+	TotalFailedEmployees  *int `json:"totalFailedEmployees"`
+}
+
+type uploadAnswer struct {
+	BatchPayslipResponse
+	BatchStats   *batchStatsAnswer   `json:"batchStats"`
+	OverallStats *overallStatsAnswer `json:"overallStats"`
+}
+
+func (a *uploadAnswer) missing() string {
+	switch {
+	case blank(a.Status):
+		return "status"
+	case a.BatchStats == nil:
+		return "batchStats"
+	case a.OverallStats == nil:
+		return "overallStats"
+	}
+	if field := missingCount("batchStats.", countField{"employeesInBatch", a.BatchStats.EmployeesInBatch},
+		countField{"successInBatch", a.BatchStats.SuccessInBatch},
+		countField{"failedInBatch", a.BatchStats.FailedInBatch}); field != "" {
+		return field
+	}
+
+	return missingCount("overallStats.", countField{"totalEmployees", a.OverallStats.TotalEmployees},
+		countField{"totalSuccessEmployees", a.OverallStats.TotalSuccessEmployees},
+		countField{"totalFailedEmployees", a.OverallStats.TotalFailedEmployees})
+}
+
+func (a *uploadAnswer) response() *BatchPayslipResponse {
+	out := a.BatchPayslipResponse
+	out.BatchStats = BatchStats{
+		EmployeesInBatch: *a.BatchStats.EmployeesInBatch,
+		SuccessInBatch:   *a.BatchStats.SuccessInBatch,
+		FailedInBatch:    *a.BatchStats.FailedInBatch,
+	}
+	out.OverallStats = OverallStats{
+		TotalEmployees:        *a.OverallStats.TotalEmployees,
+		TotalSuccessEmployees: *a.OverallStats.TotalSuccessEmployees,
+		TotalFailedEmployees:  *a.OverallStats.TotalFailedEmployees,
+	}
+
+	return &out
+}
+
+type importStatusAnswer struct {
+	ImportStatusResponse
+	// These hide the counts of ImportStatusResponse.
+	TotalEmployees        *int `json:"totalEmployees"`
+	TotalSuccessEmployees *int `json:"totalSuccessEmployees"`
+	TotalFailedEmployees  *int `json:"totalFailedEmployees"`
+}
+
+func (a *importStatusAnswer) missing() string {
+	if blank(string(a.Status)) {
+		return "status"
+	}
+
+	return missingCount("", countField{"totalEmployees", a.TotalEmployees},
+		countField{"totalSuccessEmployees", a.TotalSuccessEmployees},
+		countField{"totalFailedEmployees", a.TotalFailedEmployees})
+}
+
+func (a *importStatusAnswer) response() *ImportStatusResponse {
+	out := a.ImportStatusResponse
+	out.TotalEmployees = *a.TotalEmployees
+	out.TotalSuccessEmployees = *a.TotalSuccessEmployees
+	out.TotalFailedEmployees = *a.TotalFailedEmployees
+
+	return &out
+}
+
+type sendAnswer struct {
+	SendResult
+	EmployeesSent *int `json:"employeesSent"`
+}
+
+func (a *sendAnswer) missing() string {
+	if blank(a.Status) {
+		return "status"
+	}
+
+	return missingCount("", countField{"employeesSent", a.EmployeesSent})
+}
+
+// decodeStatementItem reads one operation of a statement; see
+// [StatementItem.UnmarshalJSON]. hasAmount is false for a missing or null
+// amount.
+func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err error) {
+	type raw StatementItem
+	var r struct {
+		raw
+		// Shallower than the same-named fields of raw, so encoding/json
+		// fills these. For the times and the amount null leaves a pointer
+		// nil; epoch.Seconds would fail on it.
+		Time          *epoch.Seconds `json:"time"`
+		CompletedTime *epoch.Seconds `json:"completedTime"`
+		Amount        *money.Money   `json:"amount"`
+		CurrencyCode  textOrNumber   `json:"currencyCode"`
+		CounterEdrpou textOrNumber   `json:"counterEdrpou"`
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return StatementItem{}, false, err
+	}
+	item = StatementItem(r.raw)
+	if r.Time != nil {
+		item.Time = *r.Time
+	}
+	if r.CompletedTime != nil {
+		item.CompletedTime = *r.CompletedTime
+	}
+	if r.Amount != nil {
+		item.Amount = *r.Amount
+	}
+	item.CurrencyCode, item.CounterEdrpou = string(r.CurrencyCode), string(r.CounterEdrpou)
+	if c, ok := currency.Parse(item.CurrencyCode); ok {
+		item.Amount.Code = c
+	}
+
+	return item, r.Amount != nil, nil
+}
+
+// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
+// with a success and without the id of what it made.
+var errNoIDOfWrite = fmt.Errorf(
+	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))

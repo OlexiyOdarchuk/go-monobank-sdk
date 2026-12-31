@@ -57,6 +57,7 @@ func TestWithTracer_clientTimeoutEndsSpan(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL(srv.URL),
 		monobank.WithHTTPClient(hc),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -79,6 +80,7 @@ func TestWithTracer_doerReturnsOtherRequestEndsSpan(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(doer),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -96,6 +98,7 @@ func TestWithTracer_transportErrorEndsSpan(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) { return nil, boom })),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -138,6 +141,7 @@ func TestWithTracer_concurrentTransportErrorStaysWithItsSpan(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(doer),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 
@@ -192,6 +196,7 @@ func TestWithTracer_followedRedirectEndsSpan(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL(srv.URL),
 		monobank.WithHTTPDoer(doerFunc(follow.Do)),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/old", http.NoBody)
@@ -273,6 +278,7 @@ func TestWithTracer_concurrentFailuresEndAtOnce(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(g),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	a, b, cc := g.call(&c, "/a"), g.call(&c, "/b"), g.call(&c, "/c")
@@ -299,6 +305,7 @@ func TestWithTracer_failuresWhileRequestsKeepArriving(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(g),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	a, b := g.call(&c, "/a"), g.call(&c, "/b")
@@ -334,6 +341,7 @@ func TestWithTracer_recoveredPanicThenFailures(t *testing.T) {
 
 			return g.Do(r)
 		})),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	func() {
@@ -361,6 +369,7 @@ func TestWithTracer_hungRequestNextToFailures(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(g),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	h := g.call(&c, "/h")
@@ -428,6 +437,7 @@ func TestWithTracer_twoTracersOnOneClient(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1"),
 		monobank.WithHTTPDoer(g),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr1),
 		otelmonobank.WithTracer(tr2),
 	)
