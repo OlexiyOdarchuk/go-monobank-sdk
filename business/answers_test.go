@@ -249,7 +249,7 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 		{uploadCall, `{"result":{"status":"LOADED",` + overall + `}}`, "result.batchStats"},
 		{uploadCall, `{"result":{"status":"LOADED",` + batch + `}}`, "result.overallStats"},
 		{uploadCall, `{"result":{"status":"LOADED","batchStats":null,` + overall + `}}`, "result.batchStats"},
-		{uploadCall, `{"result":{"status":"LOADED",` + batch[:len(batch)-1] + `,"employeesInBatch":null},` + overall + `}}`, "result.batchStats.employeesInBatch"},
+		{uploadCall, `{"result":{"status":"LOADED",` + batch[:len(batch)-1] + `,"employeesInBatch":null},` + overall + `}}`, ""},
 		{uploadCall, strings.Replace(`{"result":{"status":"LOADED",`+batch+`,`+overall+`}}`, `"successInBatch":1,`, "", 1), "result.batchStats.successInBatch"},
 		{uploadCall, strings.Replace(`{"result":{"status":"LOADED",`+batch+`,`+overall+`}}`, `,"failedInBatch":1`, "", 1), "result.batchStats.failedInBatch"},
 		{uploadCall, strings.Replace(`{"result":{"status":"LOADED",`+batch+`,`+overall+`}}`, `"totalEmployees":2,`, "", 1), "result.overallStats.totalEmployees"},

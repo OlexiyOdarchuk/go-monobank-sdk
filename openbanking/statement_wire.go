@@ -48,7 +48,7 @@ func (w *statementWire) lacks() error {
 		lost []rowerr.Lost
 	}{{"transactions.booked", w.Transactions.Booked.Lost}, {"transactions.pending", w.Transactions.Pending.Lost}} {
 		for _, l := range list.lost {
-			lost.add(l.Index, fmt.Sprintf("%s[%d]", list.path, l.Index), "", false, " is not an object")
+			lost.addRow(l.Index, fmt.Sprintf("%s[%d]", list.path, l.Index), l.Err)
 		}
 	}
 

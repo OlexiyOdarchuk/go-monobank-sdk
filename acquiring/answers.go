@@ -131,9 +131,8 @@ func beside(err error) object {
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusOK {
 		return nil
 	}
-	o, _ := parseAnswer(refused.Body, nil)
 
-	return o
+	return firstFields(refused.Body)
 }
 
 // withNote adds note, which says that a write may have taken effect.
@@ -176,21 +175,30 @@ func (a askedFor) name() string {
 	return a.id
 }
 
-// check returns an error if o has the ID of something else. An ID of the bank is
-// compared exactly, letter case included. One that did not come is no error here: [object.need] is for those
-// that the spec promises.
-func (a askedFor) check(o object) error {
+// check returns an error if o, the object of body, has the ID of something else,
+// or has the ID twice. An ID of the bank is compared exactly, letter case
+// included. One that did not come is no error here: [object.need] is for those
+// that the spec promises. A row with the ID twice is passed over: [readRows]
+// leaves it out.
+func (a askedFor) check(body []byte, o object) error {
+	if a.repeatedIn(body) {
+		return undecodable(lenient.RepeatedError(a.field))
+	}
+	if a.part != "" && a.repeatedIn(o.field(a.part)) {
+		return undecodable(lenient.RepeatedError(a.part + "." + a.field))
+	}
 	if a.id == "" || a.field == "" {
 		return nil
 	}
 	places := []object{o}
-	var rows []object
+	var rows []json.RawMessage
 	if raw := o.field(a.rows); a.rows != "" && raw != nil && json.Unmarshal(raw, &rows) == nil {
-		places = append(places, rows...)
+		for _, row := range rows {
+			places = append(places, firstFields(row))
+		}
 	}
-	var part object
-	if raw := o.field(a.part); a.part != "" && raw != nil && json.Unmarshal(raw, &part) == nil {
-		places = append(places, part)
+	if a.part != "" {
+		places = append(places, firstFields(o.field(a.part)))
 	}
 	for _, place := range places {
 		came := place.text(a.field)
@@ -206,6 +214,16 @@ func (a askedFor) check(o object) error {
 	}
 
 	return nil
+}
+
+// repeatedIn reports whether body, a JSON object, has the ID twice.
+func (a askedFor) repeatedIn(body []byte) bool {
+	if a.id == "" || a.field == "" || len(body) == 0 {
+		return false
+	}
+	_, twice := fieldsUpTo(body, 0)
+
+	return twice[foldedName(a.field)]
 }
 
 // object is a JSON object of an answer with its fields not decoded yet.
@@ -293,7 +311,14 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 		return noteRefusal(err, operation(asked.name()))
 	}
 	if jsonfield.Whole(a.body) {
-		return mayBeDone(asked.name(), asked.check(firstFields(a.body)))
+		o, twice := fieldsUpTo(a.body, 0)
+		for _, name := range []string{"errCode", "errorCode", "errorDescription"} {
+			if twice[foldedName(name)] {
+				return mayBeDone(asked.name(), undecodable(lenient.RepeatedError(name)))
+			}
+		}
+
+		return mayBeDone(asked.name(), asked.check(a.body, o))
 	}
 	why := a.cut
 	if why == nil {
@@ -313,16 +338,17 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 }
 
 // fetch sends a read about asked. make makes the T, which has the names of the body, of
-// the object the bank answered with.
-func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object) (*T, error)) (*T, error) {
+// the object the bank answered with. rowLists are the lists that it reads row by
+// row, see [parseAnswer].
+func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object) (*T, error), rowLists ...string) (*T, error) {
 	a, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
 	var out *T
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut, rowLists...)
 	if err == nil {
-		err = asked.check(o)
+		err = asked.check(a.body, o)
 	}
 	if err == nil {
 		out, err = make(o)
@@ -333,17 +359,24 @@ func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object
 	return out, err
 }
 
-// parseAnswer reads body as one JSON object with nothing after it. If that
+// parseAnswer reads body as one JSON object with nothing after it. T has the
+// names of its fields: one of them that is repeated is an error. The lists
+// rowLists are not looked into: the caller checks their rows one by one, so that
+// one with a repeated field does not cost the others. If the object
 // is all there, it does not matter that the connection broke off afterwards;
 // otherwise the error is cut, if there is one. The fields that could be read
 // come with an error too.
-func parseAnswer(body []byte, cut error) (object, error) {
+func parseAnswer[T any](body []byte, cut error, rowLists ...string) (object, error) {
 	var o object
 	err := jsonfield.Unmarshal(body, &o)
 	switch {
 	case err == nil && o == nil:
 		return nil, incomplete("the answer is null")
 	case err == nil:
+		if err := lenient.Repeated(body, new(T), rowLists...); err != nil {
+			return firstFields(lenient.Once(body, new(T))), undecodable(err)
+		}
+
 		return o, nil
 	case cut != nil:
 		return firstFields(body), cut
@@ -357,44 +390,65 @@ func parseAnswer(body []byte, cut error) (object, error) {
 // firstFields returns the fields of a JSON object up to the first place that
 // cannot be read, nil if there is none. If that place is in a field that is an
 // object itself, the field has what could be read of it, one level deep: the id
-// of a new key is there.
-func firstFields(body []byte) object { return fieldsUpTo(body, 1) }
+// of a new key is there. A field that came twice is left out: which value the
+// bank means is not known.
+func firstFields(body []byte) object {
+	o, _ := fieldsUpTo(body, 1)
 
-func fieldsUpTo(body []byte, deeper int) object {
+	return o
+}
+
+// foldedName is name in a form that is the same for all the spellings that
+// encoding/json reads into one field.
+func foldedName(name string) string { return strings.ToLower(strings.ToUpper(name)) }
+
+// fieldsUpTo is [firstFields] with the names that came twice, as [foldedName]
+// writes them.
+func fieldsUpTo(body []byte, deeper int) (o object, twice map[string]bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil
+		return nil, nil
 	}
-	var o object
+	seen := map[string]bool{}
+	twice = map[string]bool{}
 	for {
 		name, err := dec.Token()
 		if err != nil {
-			return o
+			return o, twice
 		}
 		key, ok := name.(string)
 		if !ok {
-			return o // the closing brace
+			return o, twice // the closing brace
 		}
+		folded := foldedName(key)
+		if seen[folded] && !twice[folded] {
+			twice[folded] = true
+			o.drop(key)
+		}
+		seen[folded] = true
 		value := bytes.TrimLeft(body[dec.InputOffset():], ": \t\r\n")
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
-			if deeper == 0 {
-				return o
+			if deeper == 0 || twice[folded] {
+				return o, twice
 			}
-			inner := fieldsUpTo(value, deeper-1)
+			inner, _ := fieldsUpTo(value, deeper-1)
 			if raw, err = json.Marshal(inner); err != nil || len(inner) == 0 {
-				return o
+				return o, twice
 			}
 			if o == nil {
 				o = object{}
 			}
 			o[key] = raw
 
-			return o
+			return o, twice
 		}
 		// A number at the very end may lack its last digits.
 		if last := raw[len(raw)-1]; last >= '0' && last <= '9' && dec.InputOffset() == int64(len(body)) {
-			return o
+			return o, twice
+		}
+		if twice[folded] {
+			continue
 		}
 		if o == nil {
 			o = object{}
@@ -639,7 +693,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 
 		return out, err
 	}
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
 		report(a, out, err)
@@ -649,7 +703,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	got, bad := decode[T](o)
 	*out = got
 	if err == nil {
-		err = asked.check(o)
+		err = asked.check(a.body, o)
 	}
 	if err == nil {
 		err = o.need(bad, needs...)
@@ -713,7 +767,7 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 		}
 
 		return model(out.Rows), lostRows(name, "", out.Lost)
-	})
+	}, name)
 
 	return out.Rows, err
 }
@@ -721,8 +775,8 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 // readRows reads the rows of the list name one by one. The rows that read
 // says are unusable are left out and named in the error, by position and by
 // the field idName: one bad row must neither pass for an empty one nor hide
-// the others.
-func readRows[T any](name, idName string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
+// the others. So is a row that has the ID of asked twice.
+func readRows[T any](name, idName string, asked askedFor, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
 	if rows == nil {
 		return nil, nil
 	}
@@ -731,6 +785,12 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 	for i, raw := range rows {
 		err := rowerr.NotObject(raw)
 		var row T
+		if err == nil {
+			err = lenient.RepeatedInRow(raw, &row)
+		}
+		if err == nil && asked.repeatedIn(raw) {
+			err = lenient.RepeatedError(asked.field)
+		}
 		if err == nil {
 			var o object
 			if err = jsonfield.Unmarshal(raw, &o); err == nil {
@@ -743,6 +803,7 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 			continue
 		}
 		field, missing := fieldOf(err)
+		field = cmp.Or(field, rowerr.FieldOf(err))
 		bad = append(bad, rowerr.Lost{Index: i, Field: field, Missing: missing, Err: err, Raw: raw})
 	}
 
@@ -759,8 +820,7 @@ func lostRows(name, idName string, lost []rowerr.Lost) error {
 		text := strings.TrimPrefix(strings.TrimPrefix(l.Err.Error(), prefix), "acquiring: ")
 
 		at := fmt.Sprintf("%s[%d]", name, l.Index)
-		var o object
-		if idName != "" && json.Unmarshal(l.Raw, &o) == nil && o.text(idName) != "" {
+		if o := firstFields(l.Raw); idName != "" && o.text(idName) != "" {
 			at += " (" + idName + " " + banktext.Line(o.text(idName)) + ")"
 		}
 
@@ -805,7 +865,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 		return nil, err
 	}
 
-	refunds, err := readRows(fieldCancelList, idName, entries, read)
+	refunds, err := readRows(fieldCancelList, idName, askedFor{}, entries, read)
 
 	return refunds, rowerr.Nested(err)
 }
@@ -950,16 +1010,16 @@ func (o object) pageNumber() pageNumber {
 
 // walkPages yields the rows of every page from the given one on, and after them
 // an error for each that cannot be read. fetch returns a page and the error of
-// its rows, or no page and what ends the walk. key returns what tells a row from every other one, "" if nothing does:
-// a row that an earlier page has given is left out by it. The walk ends with an
-// error if the bank does not follow the page number: another currentPage
-// than the one asked for, rows of a page past its own totalPages (with no
-// currentPage only if one of them is new: a bank may give its last page once
-// more), or, with no currentPage, the same page maxSamePages times in a row
-// while more are promised. So it does after maxEmptyPages in a
-// row, as the number of pages is then hardly right, and after maxStalePages in
-// a row without a new row, readable or not: the caller could not stop at a page
-// that yields nothing.
+// its rows, or no page and what ends the walk. key returns what tells a row
+// from every other one, "" if nothing does: a row that an earlier page has
+// given is left out by it. The walk ends with an error if the bank does not
+// follow the page number: another currentPage than the one asked for, rows of
+// a page past its own totalPages (with no currentPage only if one of them is
+// new: a bank may give its last page once more), or, with no currentPage, the
+// same page maxSamePages times in a row while more are promised. So it does
+// after maxEmptyPages in a row, as the number of pages is then hardly right,
+// and after maxStalePages in a row without a new row, readable or not: the
+// caller could not stop at a page that yields nothing.
 func walkPages[T comparable](
 	ctx context.Context, page int, key func(T) string, yield func(T, error) bool, fetch func(page int) (*rowsPage[T], error),
 ) {
@@ -969,6 +1029,7 @@ func walkPages[T comparable](
 		numbers            pageNumbers
 		repeats            pageRepeats[T]
 		given              = map[string]bool{}
+		keyless            = map[T]bool{} // the rows without a key
 		before             = &rowsPage[T]{}
 		lostBefore         []string
 		reported           = map[string]bool{} // the texts of the rows that cannot be read
@@ -1017,10 +1078,18 @@ func walkPages[T comparable](
 		}
 		stale++
 		for _, row := range got.rows {
-			if given[key(row)] {
+			id := key(row)
+			if given[id] {
 				continue
 			}
-			stale = 0
+			// Two without a key may be alike, so each is given, but one that
+			// equals an earlier one does not show that the walk moves on.
+			if id != "" || !keyless[row] {
+				stale = 0
+			}
+			if id == "" {
+				keyless[row] = true
+			}
 			if !yield(row, nil) {
 				return
 			}

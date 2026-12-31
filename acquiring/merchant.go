@@ -148,10 +148,10 @@ func (c *Client) Statement(ctx context.Context, from, to time.Time, code string)
 		if err != nil {
 			return nil, err
 		}
-		out.List, err = readRows(fieldList, fieldInvoiceID, rows, readStatementRow)
+		out.List, err = readRows(fieldList, fieldInvoiceID, askedFor{}, rows, readStatementRow)
 
 		return &out, err
-	})
+	}, fieldList)
 
 	return out.List, err
 }

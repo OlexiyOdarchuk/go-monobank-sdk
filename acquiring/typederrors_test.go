@@ -120,7 +120,7 @@ func TestAsAPIError_fieldTypes(t *testing.T) {
 		{"both of another type", `{"errCode":[1],"errText":[2]}`, "", ""},
 		{"later value of another type clears the code", `{"errCode":"A","errCode":[1],"errText":"bad"}`, "", "bad"},
 		{"later string replaces the code", `{"errCode":[1],"errCode":"A","errText":"bad"}`, "A", "bad"},
-		{"null after a string clears the code", `{"errCode":"A","errCode":null,"errText":"bad"}`, "", "bad"},
+		{"null after a string keeps the code", `{"errCode":"A","errCode":null,"errText":"bad"}`, "A", "bad"},
 		{"string after null sets the code", `{"errCode":null,"errCode":"A","errText":"bad"}`, "A", "bad"},
 		{"field names in another case", `{"ERRCODE":1001,"ERRTEXT":"bad"}`, "1001", "bad"},
 		{"neither field", `{"traceId":"abc"}`, "", ""},

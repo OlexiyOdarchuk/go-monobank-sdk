@@ -40,16 +40,17 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out WalletResponse
-	_, err = fetch(c, req, askedFor{field: "walletId", id: walletID, rows: "wallet", secret: true}, func(o object) (*WalletResponse, error) {
+	asked := askedFor{field: "walletId", id: walletID, rows: "wallet", secret: true}
+	_, err = fetch(c, req, asked, func(o object) (*WalletResponse, error) {
 		rows, err := o.list("wallet", true)
 		if err != nil {
 			return nil, err
 		}
 		// A card has no field that may stand in an error.
-		out.Wallet, err = readRows("wallet", "", rows, readWalletCard)
+		out.Wallet, err = readRows("wallet", "", asked, rows, readWalletCard)
 
 		return &out, err
-	})
+	}, "wallet")
 
 	return out.Wallet, err
 }

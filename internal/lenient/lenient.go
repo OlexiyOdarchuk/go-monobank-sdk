@@ -62,17 +62,17 @@ type Field struct {
 	Set bool
 }
 
-// UnmarshalJSON never fails, as that of [Text], and the last occurrence of a
-// repeated key decides.
+// UnmarshalJSON never fails, as that of [Text]. Of a repeated key, for which
+// encoding/json calls it again, the last value that is filled counts: an empty
+// one beside a code does not make a refusal a success.
 func (f *Field) UnmarshalJSON(data []byte) error {
-	*f = Field{}
 	var t Text
 	_ = t.UnmarshalJSON(data)
 	switch {
 	case strings.TrimSpace(string(t)) != "":
 		*f = Field{Text: string(t), Set: true}
-	case len(data) > 0:
-		f.Set = !emptyValue(json.NewDecoder(bytes.NewReader(data)), data, 0, true)
+	case len(data) > 0 && !emptyValue(json.NewDecoder(bytes.NewReader(data)), data, 0, true):
+		*f = Field{Set: true}
 	}
 
 	return nil

@@ -434,7 +434,7 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"orders":[{"order_id":"o"},"4149"]}`, report, "installment: incomplete response: operation 1: no total_sum; operation 2: not an object"},
 		{`{"order_id":4149}`, order, pre + `field "order_id" is not text; the operation may have been done`},
 		// Only the last value of a repeated key is looked at.
-		{`{"order_id":4149,"order_id":"i"}`, state, pre + "a field has a value of another type"},
+		{`{"order_id":4149,"order_id":"i"}`, state, pre + `field "order_id" is repeated`},
 		{`["4149"]`, order, pre + "not a JSON object; the operation may have been done"},
 		{`["4149"]`, data, pre + "not a JSON object"},
 		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},

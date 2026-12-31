@@ -55,7 +55,7 @@ func (p *Page) UnmarshalJSON(data []byte) error {
 	}
 	*p = Page{}
 	var rows []pageRow
-	if json.Unmarshal(data, &rows) != nil || slices.ContainsFunc(rows, func(r pageRow) bool { return r.missing != "" }) {
+	if lenient.Repeated(data, &p.Rows) != nil || json.Unmarshal(data, &rows) != nil || slices.ContainsFunc(rows, func(r pageRow) bool { return r.missing != "" }) {
 		return p.oneByOne(data)
 	}
 	p.Rows = make(bank.Transactions, len(rows))
@@ -75,7 +75,7 @@ func (p *Page) oneByOne(data []byte) error {
 	p.Rows = make(bank.Transactions, 0, len(rows))
 	for i, raw := range rows {
 		var good pageRow // most rows are
-		if json.Unmarshal(raw, &good) == nil && good.missing == "" {
+		if lenient.RepeatedInRow(raw, &good.tx) == nil && json.Unmarshal(raw, &good) == nil && good.missing == "" {
 			p.Rows = append(p.Rows, good.tx)
 
 			continue
@@ -105,7 +105,14 @@ func readRow(raw json.RawMessage) (tx bank.Transaction, dropped []lenient.Left, 
 	if err := rowerr.NotObject(raw); err != nil {
 		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
 	}
-	in := lenient.Into(&tx)
+	if err := lenient.RepeatedInRow(raw, &tx); err != nil {
+		lenient.Fill(raw, &tx) // for the time
+
+		return bank.Transaction{}, nil, &lostRow{
+			Lost: rowerr.Lost{Field: rowerr.FieldOf(err), Err: err}, at: tx.Time, timed: !tx.Time.IsZero(),
+		}
+	}
+	in := lenient.IntoRow(&tx)
 	if err := in.UnmarshalJSON(numericCurrency(raw)); err != nil {
 		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
 	}

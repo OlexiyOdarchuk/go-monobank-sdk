@@ -2,7 +2,6 @@ package business
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
@@ -12,6 +11,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
@@ -64,9 +64,10 @@ import (
 // the operation, or before the others of its page if its time cannot be read or
 // does not fit between theirs; near the second where two pages meet such a one
 // may be reported twice. A loop that stops there, as the one above, can start
-// again from the last operation it got and has not passed over one. When no operation of a full page has a time, an
-// error wrapping [ErrStatementOrder] ends the iterator. So does an operation
-// outside the period that was asked for: then nothing of the page is
+// again from the last operation it got and has not passed over one. When such
+// operations fill a full page, alone or with those of one second, an error
+// wrapping [ErrStatementOrder] ends the iterator after their errors. So does an
+// operation outside the period that was asked for: then nothing of the page is
 // yielded.
 //
 // A full page whose operations all share one second shows neither the
@@ -172,9 +173,9 @@ func sameID(item StatementItem) StatementItem {
 // hold does that closes. If the page has more left with that id, time and
 // reverse flag, one of them is new and it is not known which, since a hold can
 // get a receipt or a counterparty as it closes: all are yielded. Otherwise they
-// are matched by the fields that mostly stay, if they have an id. whole says that the page has every operation
-// of the second where the last one was cut; without them the count proves
-// nothing.
+// are matched by the fields that mostly stay, if they have an id. whole says
+// that the page has every operation of the second where the last one was cut;
+// without them the count proves nothing.
 func (w *statementWalk) given(page StatementItems, whole bool) []bool {
 	out := make([]bool, len(page))
 	if len(w.seen) == 0 {
@@ -233,8 +234,9 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 		var raw StatementItems
 		var lost []*monobank.RowError
 		var bad map[string][]*monobank.RowError
+		var open bool
 		if err == nil {
-			raw, lost, bad = answer.placed(reqLo, reqHi)
+			raw, lost, bad, open = answer.placed(reqLo, reqHi)
 			err = checkStatementPage(raw, reqLo, reqHi)
 		}
 		if err != nil {
@@ -276,13 +278,15 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 				continue
 			}
 			if err := w.checkNothingBefore(last); err != nil {
-				_ = yield(StatementItem{}, err)
+				if yieldLost(lost, yield) {
+					_ = yield(StatementItem{}, err)
+				}
 				return
 			}
 		}
 
-		// Those without a place, before the operations of the page: who stops at an error has not
-		// passed over one, wherever it belongs.
+		// Those without a place, before the operations of the page: who stops at
+		// an error has not passed over one, wherever it belongs.
 		if !yieldLost(lost, yield) {
 			return
 		}
@@ -309,6 +313,13 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 		}
 		if !full || last > w.hi {
 			// The page reached the end of the window.
+			return
+		}
+		if first == last && open {
+			// Whether this second holds more, or a later one is on the page
+			// already, nothing tells.
+			_ = yield(StatementItem{}, statementPageError(fmt.Sprintf(
+				"%d operations of a full page have no usable time, so the rest cannot be read", len(lost))))
 			return
 		}
 		limit = w.pageSize
@@ -351,8 +362,12 @@ const standInMark = "\xff"
 // has a place if its time can, lies in the request reqLo..reqHi and does not go
 // back between those around it. A stand-in with that time takes it, so that the
 // walk moves over it as over any other; its ID, made of the text of the row, has
-// the errors in bad.
-func (p *statementPage) placed(reqLo, reqHi int64) (page StatementItems, lost []*monobank.RowError, bad map[string][]*monobank.RowError) {
+// the errors in bad. open says that one of the rest came before the first
+// operation with a place or after the last one: one between two of a second is of
+// that second too.
+func (p *statementPage) placed(reqLo, reqHi int64) (
+	page StatementItems, lost []*monobank.RowError, bad map[string][]*monobank.RowError, open bool,
+) {
 	rowError := func(l rowerr.Lost) *monobank.RowError { return rowerr.Of(lostRows("", []rowerr.Lost{l}))[0] }
 	page = make(StatementItems, 0, p.came)
 	bad = map[string][]*monobank.RowError{}
@@ -375,7 +390,7 @@ func (p *statementPage) placed(reqLo, reqHi int64) (page StatementItems, lost []
 		var row struct {
 			Time *epoch.Seconds `json:"time"`
 		}
-		if json.Unmarshal(l.Raw, &row) != nil || row.Time == nil || row.Time.IsZero() {
+		if lenient.Fill(l.Raw, &row); row.Time == nil || row.Time.IsZero() {
 			lost = append(lost, rowError(l))
 
 			continue
@@ -399,7 +414,9 @@ func (p *statementPage) placed(reqLo, reqHi int64) (page StatementItems, lost []
 		page = append(page, StatementItem{ID: id, Time: *row.Time})
 	}
 
-	return page, lost, bad
+	open = len(lost) > 0 && (lost[0].Index == 0 || lost[len(lost)-1].Index == p.came-1)
+
+	return page, lost, bad, open
 }
 
 // checkNothingBefore is called for a page of the largest size that lies in
@@ -421,14 +438,18 @@ func (w *statementWalk) checkNothingBefore(second int64) error {
 		if err != nil {
 			return err
 		}
-		items, lost, _ := page.placed(reqLo, reqHi)
-		if len(lost) > 0 || slices.ContainsFunc(items, func(item StatementItem) bool {
+		items, lost, _, _ := page.placed(reqLo, reqHi)
+		if slices.ContainsFunc(items, func(item StatementItem) bool {
 			ts := item.Time.Unix()
 
 			return ts >= w.lo && ts < second
 		}) {
 			return statementPageError(fmt.Sprintf(
 				"a full page at %d hid the operations before it", second))
+		}
+		if len(lost) > 0 {
+			return statementPageError(fmt.Sprintf(
+				"a full page at %d may have hidden operations before it: %d without a usable time came", second, len(lost)))
 		}
 	}
 

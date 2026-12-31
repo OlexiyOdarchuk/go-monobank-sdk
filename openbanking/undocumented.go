@@ -43,6 +43,9 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 	}
 })
 
+// ReadsAs says which type has the names that it reads.
+func (*createdLink) ReadsAs() reflect.Type { return reflect.TypeFor[Href]() }
+
 // ReadsAs says which type a report gives.
 func (*lenientLink) ReadsAs() reflect.Type { return reflect.TypeFor[Href]() }
 

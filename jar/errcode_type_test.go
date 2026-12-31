@@ -128,10 +128,13 @@ func TestErrCodeNullIsNoCode(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, "jar: response has no jar fields: jar: 200", err.Error())
 
-		// The last occurrence decides here too, as in acquiring.
+		// The null beside a code does not hide it.
 		found, err = call(clientFor(t, fmt.Sprintf(`{"errCode":"TMR","errCode":null,%q:"x","amount":1,"currency":980}`, idField)))
-		require.NoError(t, err)
-		assert.True(t, found)
+		require.EqualError(t, err, "jar: rate limited: jar: 200 TMR")
+		assert.False(t, found)
+
+		_, err = call(clientFor(t, fmt.Sprintf(`{"errCode":"","errCode":null,%q:"x","amount":1,"currency":980}`, idField)))
+		require.EqualError(t, err, `jar: decode response: field "errCode" is repeated: jar: 200`)
 
 		_, err = call(clientFor(t, fmt.Sprintf(`{"errCode":null,"errCode":7014,%q:"x"}`, idField)))
 		require.EqualError(t, err, "jar: 200 7014")

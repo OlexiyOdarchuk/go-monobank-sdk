@@ -87,7 +87,6 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ccy"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
@@ -758,7 +757,7 @@ type infoAnswer struct {
 // the other fields of that struct empty.
 func decodeInfo(body []byte) (Info, error) {
 	var aux infoAnswer
-	if err := jsonfield.Unmarshal(body, &aux); err != nil {
+	if err := lenient.Unmarshal(body, &aux); err != nil {
 		return Info{}, err
 	}
 	out := Info(aux.rawInfo)
@@ -920,7 +919,7 @@ func (c *Client) byShortID(
 	// Not into a SendInfo: an error names the field by the type it is read into.
 	var answer sendAnswer
 	c.answered(seen, resp, http.MethodPost, shortIDPath, body, attempt)
-	err = jsonfield.Unmarshal(respBody, &answer)
+	err = lenient.Unmarshal(respBody, &answer)
 	seen.Decoded(&answer, respBody, err)
 	if err != nil {
 		return nil, undecoded(err, respBody)
@@ -1024,7 +1023,7 @@ func decodeAPIError(status int, body []byte) error {
 // parseAPIError fills an [APIError] from whatever fields body has. The
 // code is read by [lenient.ReadFailure], so a number keeps the text it was
 // written with, and a repeated key gives the code of its last
-// occurrence, whatever type the earlier ones had.
+// occurrence that is filled.
 func parseAPIError(status int, body []byte) *APIError {
 	var e APIError
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original

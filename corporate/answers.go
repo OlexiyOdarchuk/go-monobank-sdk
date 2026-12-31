@@ -12,6 +12,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -53,7 +54,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, mayExist(what, monobank.ErrEmptyResponse)
 	}
-	err = jsonfield.Unmarshal(answer.body.Bytes(), out)
+	err = lenient.Unmarshal(answer.body.Bytes(), out)
 	seen.Decoded(out, answer.body.Bytes(), err)
 	if err != nil {
 		return nil, mayExist(what, fmt.Errorf("decode response: %w", err))

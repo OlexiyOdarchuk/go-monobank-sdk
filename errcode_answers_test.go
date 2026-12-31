@@ -42,7 +42,7 @@ const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example"
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
 	"found":true,"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
-	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
+	"cancelList":[{"status":"success","amount":1,"ccy":980}],"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
 	"installment.ReturnOrder":           `"status":"OK"`,
@@ -60,6 +60,8 @@ var ofItsOwn = map[string]string{
 	"corporate.RenameCancel":            `"renameRequest":{"status":"canceled"}`,
 	"business.ImportStatus":             `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
 	"business.SendPayslipsToMobile":     `"result":{"status":"ok","employeesSent":1}`,
+	"jar.ByLongID":                      `"currency":980,"jarId":"a1"`,
+	"jar.ByShortID":                     `"currency":980,"extJarId":"a1"`,
 	"openbanking.Consent":               `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
 	"business.UploadPayslips":           `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
 }
@@ -92,37 +94,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 	// The clock starts in 2000, and the walk asks for statements of 2026.
 	time.Sleep(time.Until(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)))
 	bank := &replies{}
-	writes := writeCalls(t, bank)
-	delete(writes, "openbanking.RequestTestCertificate")
-	reads := clientCalls(t, bank, func(full string) bool {
-		why := writesSentOnce[full] + writesRepeatable[full]
-
-		return full != "openbanking.RequestTestCertificate" && (why == "" || strings.Contains(why, "a read"))
-	})
-	hc := &http.Client{Transport: bank}
-	parts, err := installment.New("store", "secret", installment.WithBaseURL("https://bank.example"), installment.WithHTTPClient(hc))
-	require.NoError(t, err)
-	jars, err := jar.New(jar.WithHTTPClient(hc))
-	require.NoError(t, err)
-	ctx := t.Context()
-	order := &installment.OrderDataRequest{OrderID: "o"}
-	for name, call := range map[string]func() error{
-		"installment.GuaranteeLetterPDF":    func() error { return fails(parts.GuaranteeLetterPDF(ctx, order)) },
-		"installment.GuaranteeLetterData":   func() error { return fails(parts.GuaranteeLetterData(ctx, order)) },
-		"installment.GuaranteeLetterDataV2": func() error { return fails(parts.GuaranteeLetterDataV2(ctx, order)) },
-		"installment.OrderState":            func() error { return fails(parts.OrderState(ctx, "o")) },
-		"installment.OrderInfo":             func() error { return fails(parts.OrderInfo(ctx, "o")) },
-		"installment.OrderData":             func() error { return fails(parts.OrderData(ctx, "o")) },
-		"installment.CheckPaid":             func() error { return fails(parts.CheckPaid(ctx, "o")) },
-		"installment.DailyReport":           func() error { return fails(parts.DailyReport(ctx, "2026-01-02")) },
-		"installment.ValidateClientLegacy":  func() error { return fails(parts.ValidateClientLegacy(ctx, "+380501234561")) },
-		"installment.ValidateClient":        func() error { return fails(parts.ValidateClient(ctx, "+380501234561")) },
-		"jar.ByLongID":                      func() error { return fails(jars.ByLongID(ctx, "a1")) },
-		"jar.ByShortID":                     func() error { return fails(jars.ByShortID(ctx, "a1")) },
-	} {
-		reads[name] = writeCall{call: call, expected: []int{http.StatusOK}}
-	}
-	require.Greater(t, len(reads), 60)
+	writes, reads := allCalls(t, bank)
 
 	var checkField func(name string, w writeCall, status, wantNotes int, field, good string)
 	check := func(name string, w writeCall, write bool) {
@@ -137,12 +109,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 		if status == http.StatusNoContent {
 			return // it has no body
 		}
-		good := completeAnswer
-		if own, ok := ofItsOwn[name]; ok {
-			// A field that is read must not come twice.
-			key, _, _ := strings.Cut(own, ":")
-			good = regexp.MustCompile(key+`:"[^"]*",`).ReplaceAllString(good, "") + "," + own
-		}
+		good := goodAnswer(name)
 		for _, field := range errorFields {
 			checkField(name, w, status, wantNotes, field, good)
 		}
@@ -215,6 +182,31 @@ func checkErrCodeInSuccess(t *testing.T) {
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
 				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
 			}
+			// Repeated, it is a refusal if any of the values is filled, and the last
+			// filled one is the code (decision of 2026-12-31).
+			for _, tc := range []struct{ first, second, code string }{
+				{`"Q7"`, `""`, "Q7"}, {`""`, `"Q7"`, "Q7"}, {`"Q7"`, `null`, "Q7"}, {`null`, `"Q7"`, "Q7"},
+				{`"Q6"`, `"Q7"`, "Q7"}, {`""`, `""`, ""}, {`""`, `null`, ""},
+			} {
+				body := `{"errCode":` + tc.first + `,` + good + `,"errCode":` + tc.second + "}"
+				if notAnObject[name] {
+					if tc.code == "" {
+						continue
+					}
+					body = `{"errCode":` + tc.first + `,"other":1,"errCode":` + tc.second + "}"
+				}
+				err, code := ask(body)
+				require.Error(t, err, "%s: %s", name, body)
+				assert.Equal(t, wantNotes, saidOf(name, err), "%s, %s: %v", name, body, err)
+				if tc.code == "" || data {
+					assert.Empty(t, code, "%s: %s", name, body)
+					require.ErrorContains(t, err, `field "`+field+`" is repeated`, "%s: %s", name, body)
+
+					continue
+				}
+				assert.Equal(t, tc.code, code, "%s, %s: %v", name, body, err)
+				assert.NotContains(t, err.Error(), "is repeated", name)
+			}
 			for _, value := range []string{`null`, `""`, `" "`, `false`, `[]`, `{}`, `[null,{"a":[false," "]}]`} {
 				if !notAnObject[name] {
 					err, _ = ask(`{"errCode":` + value + `,` + good + "}")
@@ -243,6 +235,56 @@ func checkErrCodeInSuccess(t *testing.T) {
 		// Auth is a short form of AuthWithOptions; the receipt is sent by e-mail.
 		check(name, w, name == "corporate.Auth" || name == "acquiring.Receipt")
 	}
+}
+
+// allCalls has a call of every method that reads an answer, against bank.
+func allCalls(t *testing.T, bank *replies) (writes, reads map[string]writeCall) {
+	t.Helper()
+	writes = writeCalls(t, bank)
+	delete(writes, "openbanking.RequestTestCertificate")
+	reads = clientCalls(t, bank, func(full string) bool {
+		why := writesSentOnce[full] + writesRepeatable[full]
+
+		return full != "openbanking.RequestTestCertificate" && (why == "" || strings.Contains(why, "a read"))
+	})
+	hc := &http.Client{Transport: bank}
+	parts, err := installment.New("store", "secret", installment.WithBaseURL("https://bank.example"), installment.WithHTTPClient(hc))
+	require.NoError(t, err)
+	jars, err := jar.New(jar.WithHTTPClient(hc))
+	require.NoError(t, err)
+	ctx := t.Context()
+	order := &installment.OrderDataRequest{OrderID: "o"}
+	for name, call := range map[string]func() error{
+		"installment.GuaranteeLetterPDF":    func() error { return fails(parts.GuaranteeLetterPDF(ctx, order)) },
+		"installment.GuaranteeLetterData":   func() error { return fails(parts.GuaranteeLetterData(ctx, order)) },
+		"installment.GuaranteeLetterDataV2": func() error { return fails(parts.GuaranteeLetterDataV2(ctx, order)) },
+		"installment.OrderState":            func() error { return fails(parts.OrderState(ctx, "o")) },
+		"installment.OrderInfo":             func() error { return fails(parts.OrderInfo(ctx, "o")) },
+		"installment.OrderData":             func() error { return fails(parts.OrderData(ctx, "o")) },
+		"installment.CheckPaid":             func() error { return fails(parts.CheckPaid(ctx, "o")) },
+		"installment.DailyReport":           func() error { return fails(parts.DailyReport(ctx, "2026-01-02")) },
+		"installment.ValidateClientLegacy":  func() error { return fails(parts.ValidateClientLegacy(ctx, "+380501234561")) },
+		"installment.ValidateClient":        func() error { return fails(parts.ValidateClient(ctx, "+380501234561")) },
+		"jar.ByLongID":                      func() error { return fails(jars.ByLongID(ctx, "a1")) },
+		"jar.ByShortID":                     func() error { return fails(jars.ByShortID(ctx, "a1")) },
+	} {
+		reads[name] = writeCall{call: call, expected: []int{http.StatusOK}}
+	}
+	require.Greater(t, len(reads), 60)
+
+	return writes, reads
+}
+
+// goodAnswer is an answer that the method name takes.
+func goodAnswer(name string) string {
+	own, ok := ofItsOwn[name]
+	if !ok {
+		return completeAnswer
+	}
+	// A field that is read must not come twice.
+	key, _, _ := strings.Cut(own, ":")
+
+	return regexp.MustCompile(key+`:("[^"]*"|\{[^}]*\}|\[[^\]]*\]),`).ReplaceAllString(completeAnswer, "") + "," + own
 }
 
 // saidOf counts how often err, of the method name, says that the bank may have
@@ -422,6 +464,20 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			id, _ = ask(none, false)
 			assert.Equal(t, "", strings.TrimSpace(id), "%s: %s", name, none)
 		}
+		// A field that comes twice is an error too, and the id is kept if it is
+		// not that one (the rule of 2026-12-31 in #677).
+		id, err = ask(`{"errCode":null,`+with("made-1")+`,"ERRCODE":null}`, false)
+		assert.Equal(t, "made-1", id, name)
+		require.ErrorContains(t, err, "is repeated", name)
+		if name != "acquiring.CreateInvoice" && name != "acquiring.SubscriptionCreate" { // theirs is no secret
+			assert.NotContains(t, err.Error(), "made-1", name)
+		}
+		id, err = ask(`{`+with("made-1")+`,`+with("made-2")+`}`, false)
+		assert.Equal(t, "", id, name)
+		require.ErrorContains(t, err, "is repeated", name)
+		id, _ = ask(`{"errCode":"Q7",`+with("made-1")+`,`+with("made-2")+`}`, false)
+		assert.Equal(t, "", id, name)
+
 		status = http.StatusAccepted // no method expects it
 		for _, body := range []string{`{` + with("made-1") + `}`, `{"errCode":"Q7",` + with("made-1") + `}`} {
 			id, _ = ask(body, false)

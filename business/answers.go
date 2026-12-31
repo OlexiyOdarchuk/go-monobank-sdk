@@ -299,7 +299,7 @@ func readPayslipAnswer[T any, P payslipResult[T]](seen *undocopt.Answer, body []
 
 		return nil, fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
 	}
-	err := jsonfield.Unmarshal(answer, &wrap)
+	err := lenient.Unmarshal(answer, &wrap)
 	seen.Decoded(&wrap, answer, err)
 	if err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)

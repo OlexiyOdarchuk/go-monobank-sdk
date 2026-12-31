@@ -165,7 +165,8 @@ callback did not arrive or failed.
 
 In an acquiring event, compare `invoiceId` with the one your `CreateInvoice` returned,
 and check that the amount and currency are the ones of that invoice. An equal `reference`
-is not enough.
+is not enough. For an invoice in EUR or USD they may not be: see the note at
+[`acquiring.WebhookHandlerOptions.OnEvent`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#WebhookHandlerOptions.OnEvent).
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
 and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 100,000 keys

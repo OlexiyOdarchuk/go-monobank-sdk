@@ -1318,7 +1318,11 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			return &answerError{doing: doing, cause: errDataAfterJSON}
 		}
 		drain()
-		err := jsonfield.Unmarshal(value, v)
+		read := jsonfield.Unmarshal
+		if p.errcode != 0 { // a call of the SDK, not of the application
+			read = lenient.Unmarshal
+		}
+		err := read(value, v)
 		p.decoded(v, value, err)
 		if err != nil {
 			return &answerError{doing: doing, cause: errcode.In(value, err)}
