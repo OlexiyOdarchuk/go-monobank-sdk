@@ -222,17 +222,8 @@ func (e APIError) MarshalJSON() ([]byte, error) {
 		RetryAfter          time.Duration
 	}{
 		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes,
-		firstLine(e.ErrorDescription), firstLine(e.ErrorCode), e.RetryAfter,
+		banktext.Short(e.ErrorDescription), banktext.Short(e.ErrorCode), e.RetryAfter,
 	})
-}
-
-// firstLine cuts s as [APIError.Error] does. encoding/json escapes it.
-func firstLine(s string) string {
-	if cut := banktext.First(s, maxErrorCodeCharacters); len(cut) < len(s) {
-		return cut + "…"
-	}
-
-	return s
 }
 
 // IsEdgeBlock reports whether e is a 403 with a page instead of an answer of

@@ -638,7 +638,8 @@
   `decode response of GET https://api.monobank.ua/personal/client-info (HTTP 200): field …`.
   Ваш тип, у який вбудовано `*monobank.APIError`, тепер отримує і його `Format`, `LogValue` та
   `MarshalJSON`, тобто друкується як сама `APIError`: дайте йому власні методи або тримайте помилку в
-  полі з імʼям і повертайте її з `Unwrap`. `monobank.APIError{…}` без назв полів перестане
+  полі з імʼям і повертайте її з `Unwrap`. Те саме з `installment.APIError` і `jar.APIError`: `fmt`,
+  `slog` і `encoding/json` показують те, що й їхній текст (#630). `monobank.APIError{…}` без назв полів перестане
   компілюватися через нове поле `TraceID`.
 
 - `Accept: application/json` надсилається завжди, `Content-Type` — лише з тілом (#600).
