@@ -614,10 +614,12 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 			require.Len(t, rows, 2, "the readable rows come with the error")
 			assert.Equal(t, "ok", rows[0].InvoiceID)
 			assert.Equal(t, "ok", rows[1].InvoiceID)
-			assert.NotContains(t, err.Error(), "invoiceId i", "nothing of the answer is quoted")
-			row, ok := errors.AsType[*monobank.RowError](err)
+			if strings.Contains(row, `"i"`) {
+				assert.Contains(t, err.Error(), "list[1] (invoiceId i): ")
+			}
+			lost, ok := errors.AsType[*monobank.RowError](err)
 			require.True(t, ok)
-			assert.Equal(t, 1, row.Index, "the row of the statement, not one of its refunds")
+			assert.Equal(t, 1, lost.Index, "the row of the statement, not one of its refunds")
 		})
 	}
 
@@ -1038,5 +1040,35 @@ func TestPOSTransactionCancel_besideAnErrCode(t *testing.T) {
 		out, err := answering(body).POSTransactionCancelWithResponse(t.Context(), &acquiring.POSTransactionCancelRequest{RRN: "r", Amount: 100})
 		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
 		assert.Equal(t, want, out, body)
+	}
+}
+
+// The ID by which the merchant finds the payment is in the error, escaped; a
+// card has none that may be.
+func TestLostRows_nameTheID(t *testing.T) {
+	from := time.Unix(statementFrom, 0)
+	statement := func(c *acquiring.Client) error { _, err := c.Statement(t.Context(), from, time.Time{}, ""); return err }
+	const list, refund = "acquiring: rows that cannot be used: list[0]", `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"cancelList":[`
+	for name, tc := range map[string]struct {
+		body, want string
+		call       func(*acquiring.Client) error
+	}{
+		"invoice": {`{"list":[{"invoiceId":"i\nx"}]}`, list + ` (invoiceId i\nx): the answer has no status`, statement},
+		"no id":   {`{"list":[{"invoiceId":["MARK"]}]}`, list + `: `, statement},
+		"rrn":     {`{"list":[` + refund + `{"rrn":"r1","ccy":980}]}]}`, list + ` (invoiceId i): cancelList[0] (rrn r1): the answer has no amount`, statement},
+		"extRef":  {refund + `{"extRef":"e1"}]}`, `cancelList[0] (extRef e1): the answer has no status`, func(c *acquiring.Client) error { _, err := c.InvoiceStatus(t.Context(), "i"); return err }},
+		"card":    {`{"wallet":[{"cardToken":"MARK"}]}`, `wallet[0]: the answer has no maskedPan`, func(c *acquiring.Client) error { _, err := c.Wallet(t.Context(), ""); return err }},
+		"subscription": {`{"list":[{"subscriptionId":"s1"}]}`, list + ` (subscriptionId s1): the answer has no status`, func(c *acquiring.Client) error {
+			_, err := c.SubscriptionList(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from})
+			return err
+		}},
+		"charge": {`{"payments":[{"subscriptionId":"s1"}]}`, `payments[0] (subscriptionId s1): the answer has no status`, func(c *acquiring.Client) error {
+			_, err := c.SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s1", DateFrom: from})
+			return err
+		}},
+	} {
+		err := tc.call(answering(tc.body))
+		require.ErrorContains(t, err, tc.want, name)
+		assert.NotContains(t, err.Error(), "MARK", name)
 	}
 }

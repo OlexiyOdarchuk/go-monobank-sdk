@@ -664,8 +664,8 @@
     далі;
   - усі списки `acquiring` і записи виписки `openbanking.Transactions` — так само; `null` у списку теж
     є таким рядком. `openbanking.TransactionsAll` іде далі;
-  - помилка рядка в `acquiring` більше не містить `invoiceId`, `subscriptionId` чи `rrn`, лише номер і поле.
-    Не передавайте в `acquiring.ReconcileStatement` виписку, яка прийшла з помилкою.
+  - помилка рядка в `acquiring`, як і раніше, називає `invoiceId`, `subscriptionId`, `extRef` чи `rrn`, якщо
+    він прочитався. Не передавайте в `acquiring.ReconcileStatement` виписку, яка прийшла з помилкою.
 - **Увага: `acquiring.SubscriptionListAll` і `SubscriptionPaymentsAll` не гублять сторінок, коли у
   відповіді немає `currentPage` (#677).** Якщо `totalPages` менший за номер сторінки, яку просили, а на ній
   є рядок, якого ще не було, обхід закінчується помилкою (`monobank.ErrEmptyResponse`): далі можуть бути ще

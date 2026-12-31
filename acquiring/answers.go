@@ -712,16 +712,17 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 			}
 		}
 
-		return model(out.Rows), lostRows(name, out.Lost)
+		return model(out.Rows), lostRows(name, "", out.Lost)
 	})
 
 	return out.Rows, err
 }
 
 // readRows reads the rows of the list name one by one. The rows that read
-// says are unusable are left out and named in the error, by position: one bad
-// row must neither pass for an empty one nor hide the others.
-func readRows[T any](name string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
+// says are unusable are left out and named in the error, by position and by
+// the field idName: one bad row must neither pass for an empty one nor hide
+// the others.
+func readRows[T any](name, idName string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
 	if rows == nil {
 		return nil, nil
 	}
@@ -742,21 +743,28 @@ func readRows[T any](name string, rows []json.RawMessage, read func(object) (T, 
 			continue
 		}
 		field, missing := fieldOf(err)
-		bad = append(bad, rowerr.Lost{Index: i, Field: field, Missing: missing, Err: err})
+		bad = append(bad, rowerr.Lost{Index: i, Field: field, Missing: missing, Err: err, Raw: raw})
 	}
 
-	return out, lostRows(name, bad)
+	return out, lostRows(name, idName, bad)
 }
 
 // lostRows is the error for the rows of the list name that were left out, nil
-// if there are none.
-func lostRows(name string, lost []rowerr.Lost) error {
+// if there are none. idName is the field with the ID of a payment, by which the
+// merchant finds the row, "" for a list without one.
+func lostRows(name, idName string, lost []rowerr.Lost) error {
 	const prefix = "acquiring: rows that cannot be used: "
 
 	return rowerr.New(name, lost, prefix, func(l rowerr.Lost) error {
 		text := strings.TrimPrefix(strings.TrimPrefix(l.Err.Error(), prefix), "acquiring: ")
 
-		return (&answerError{text: fmt.Sprintf("%s%s[%d]: %s", prefix, name, l.Index, text), causes: []error{l.Err}}).at(l.Field, l.Missing)
+		at := fmt.Sprintf("%s[%d]", name, l.Index)
+		var o object
+		if idName != "" && json.Unmarshal(l.Raw, &o) == nil && o.text(idName) != "" {
+			at += " (" + idName + " " + banktext.Line(o.text(idName)) + ")"
+		}
+
+		return (&answerError{text: prefix + at + ": " + text, causes: []error{l.Err}}).at(l.Field, l.Missing)
 	})
 }
 
@@ -764,7 +772,7 @@ func lostRows(name string, lost []rowerr.Lost) error {
 // finalAmount that cannot be used gives an error next to the state: without
 // the entry a refund would go unseen, and 0 is not what was captured.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
-	refunds, refundsErr := readRefunds(o, readCancelOp)
+	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
 	o.drop(fieldCancelList)
 	out, bad := decode[InvoiceStatusResponse](o)
 	out.CancelList = refunds
@@ -786,7 +794,7 @@ func both(a, b error) error {
 
 // readRefunds reads the cancelList of an invoice or of a statement row; an
 // invoice without refunds has none.
-func readRefunds[T any](o object, read func(object) (T, error)) ([]T, error) {
+func readRefunds[T any](o object, idName string, read func(object) (T, error)) ([]T, error) {
 	if o.field(fieldCancelList) == nil {
 		return nil, nil
 	}
@@ -795,7 +803,7 @@ func readRefunds[T any](o object, read func(object) (T, error)) ([]T, error) {
 		return nil, err
 	}
 
-	return readRows(fieldCancelList, entries, read)
+	return readRows(fieldCancelList, idName, entries, read)
 }
 
 // readCancelOp needs the status. The spec does not require the amount and
@@ -815,7 +823,7 @@ func readCancelOp(o object) (CancelOp, error) {
 
 // readStatementRow needs the money of the row and of each of its refunds.
 func readStatementRow(o object) (StatementInvoice, error) {
-	refunds, err := readRefunds(o, readStatementRefund)
+	refunds, err := readRefunds(o, "rrn", readStatementRefund)
 	if err != nil {
 		return StatementInvoice{}, err
 	}

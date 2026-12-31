@@ -166,19 +166,19 @@ func TestLists_unreadableRows(t *testing.T) {
 				out, err := biz.SearchSalaryRegistryRecipients(ctx, &business.SearchSalaryRegistryRecipientRequest{RegistryReference: "r", INN: "3096889974"})
 				return len(out.Recipients), err
 			}},
-		"acquiring.Statement": {`{"list":[`, `{"invoiceId":"%","status":"success","amount":1,"ccy":980}`, `{"invoiceId":"` + value + `","status":"success","amount":"x","ccy":980}`, "]}", nil,
+		"acquiring.Statement": {`{"list":[`, `{"invoiceId":"%","status":"success","amount":1,"ccy":980}`, `{"invoiceId":"%","status":"success","amount":"` + value + `","ccy":980}`, "]}", nil,
 			func(ctx context.Context) (int, error) {
 				out, err := acq.Statement(ctx, from, to, "")
 				return len(out), err
 			}},
 		"acquiring.Wallet": {`{"wallet":[`, `{"cardToken":"%","maskedPan":"4*1"}`, `{"cardToken":"` + value + `"}`, "]}", nil,
 			func(ctx context.Context) (int, error) { out, err := acq.Wallet(ctx, ""); return len(out), err }},
-		"acquiring.SubscriptionList": {`{"list":[`, subscription, `{"subscriptionId":"` + value + `","amount":1}`, "]" + pagination, nil,
+		"acquiring.SubscriptionList": {`{"list":[`, subscription, `{"subscriptionId":"%","status":"active","amount":"` + value + `"}`, "]" + pagination, nil,
 			func(ctx context.Context) (int, error) {
 				out, err := acq.SubscriptionList(ctx, subscriptions)
 				return len(out.List), err
 			}},
-		"acquiring.SubscriptionListAll": {`{"list":[`, subscription, `{"subscriptionId":"` + value + `","amount":1}`, "]" + pagination, nil,
+		"acquiring.SubscriptionListAll": {`{"list":[`, subscription, `{"subscriptionId":"%","status":"active","amount":"` + value + `"}`, "]" + pagination, nil,
 			func(ctx context.Context) (int, error) {
 				return walkedRows(t, acq.SubscriptionListAll(ctx, subscriptions))
 			}},

@@ -10,7 +10,6 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -61,12 +60,6 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	// null leaves out nil, [] does not. Here and not in Rates: that type
-	// also decodes what callers store.
-	if out.rows == nil {
-		return nil, nofield.Error("bank: the rates are null, not a list")
-	}
-
 	return out.rows, seen.Rows(out.lostRows())
 }
 

@@ -45,7 +45,8 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 		if err != nil {
 			return nil, err
 		}
-		out.Wallet, err = readRows("wallet", rows, readWalletCard)
+		// A card has no field that may stand in an error.
+		out.Wallet, err = readRows("wallet", "", rows, readWalletCard)
 
 		return &out, err
 	})
