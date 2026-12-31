@@ -350,7 +350,7 @@ type Client struct {
 	// undocumented behaviour.
 	baseURLSet bool
 	retry      retry.Policy
-	limiter RateLimiter
+	limiter    RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
 	// statementPacingSet distinguishes an explicit 0 (disabled) from
