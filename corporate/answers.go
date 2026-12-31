@@ -2,29 +2,32 @@ package corporate
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // requireField returns an error when a field that the spec requires is
-// missing from the 200 that the call with ctx kept, or blank.
-func requireField(ctx context.Context, field, value string) error {
+// missing from a 200 or blank. field may have positions in a list.
+func requireField(seen *undocopt.Answer, field, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return errcode.Named(ctx, nofield.Error("corporate: the response has no "+field))
+		return seen.Missing(listIndex.ReplaceAllString(field, "[]"),
+			nofield.Error("corporate: the response has no "+field))
 	}
 
 	return nil
 }
+
+var listIndex = regexp.MustCompile(`\[\d+\]`)
 
 // mayExist wraps the reason why the answer to a create request, accepted
 // with 200, does not give what was asked for.
@@ -32,25 +35,30 @@ func mayExist(what string, err error) error {
 	return fmt.Errorf("corporate: %s may have been created: %w", what, err)
 }
 
-// create sends req, which makes what, and decodes the answer into out.
-func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out any) error {
+// create sends req, which makes what, and decodes the answer into out. seen
+// is the answer it gets.
+func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out any) (seen *undocopt.Answer, err error) {
+	ctx, seen := undocopt.Watch(req.Context())
+	*req = *req.WithContext(ctx)
 	var answer createAnswer
 	if err := c.do(req, a, &answer, http.StatusOK); err != nil {
 		switch {
 		case !answer.received:
-			return err
+			return nil, err
 		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
-			return mayExist(what, err)
+			return nil, mayExist(what, err)
 		}
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
-		return mayExist(what, monobank.ErrEmptyResponse)
+		return nil, mayExist(what, monobank.ErrEmptyResponse)
 	}
-	if err := jsonfield.Unmarshal(answer.body.Bytes(), out); err != nil {
-		return mayExist(what, errcode.In(answer.body.Bytes(), fmt.Errorf("decode response: %w", err)))
+	err = jsonfield.Unmarshal(answer.body.Bytes(), out)
+	seen.Decoded(out, answer.body.Bytes(), err)
+	if err != nil {
+		return nil, mayExist(what, seen.Named(fmt.Errorf("decode response: %w", err)))
 	}
 
-	return nil
+	return seen, nil
 }
 
 // createAnswer receives the body of a create response. received is set once

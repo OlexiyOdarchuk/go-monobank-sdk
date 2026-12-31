@@ -39,11 +39,11 @@ func TestAddressIsSentAsWrittenOrRefused(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var sent []any
+			sent := make(chan any, 8) // the server sends on its own goroutine
 			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-				sent = append(sent, body[m.field])
+				sent <- body[m.field]
 				_, _ = w.Write([]byte(`{"paymentId":"1"}`))
 			})
 			for _, tc := range webhookurltest.Refused {
@@ -55,9 +55,9 @@ func TestAddressIsSentAsWrittenOrRefused(t *testing.T) {
 			assert.Empty(t, sent)
 
 			for _, tc := range slices.Concat(webhookurltest.Allowed, webhookurltest.AllowedNonASCII) {
-				sent = nil
 				require.NoError(t, m.call(c, tc.URL), tc.Name)
-				assert.Equal(t, []any{tc.URL}, sent, tc.Name)
+				require.Len(t, sent, 1, tc.Name)
+				assert.Equal(t, tc.URL, <-sent, tc.Name)
 			}
 		})
 	}

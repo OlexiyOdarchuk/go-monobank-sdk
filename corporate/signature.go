@@ -13,6 +13,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // SignatureRequestTTL is how long a monoKEP request stays valid on
@@ -275,13 +276,14 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 	}
 	const what = "the monoKEP request"
 	var out SignatureCreateResponse
-	if err := c.create(req, c.authMaker.New(""), what, &out); err != nil {
+	seen, err := c.create(req, c.authMaker.New(""), what, &out)
+	if err != nil {
 		return nil, err
 	}
-	if err := requireField(req.Context(), "requestId", out.RequestID); err != nil {
+	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return nil, mayExist(what, err)
 	}
-	if err := requireField(req.Context(), "deeplink", out.Deeplink); err != nil {
+	if err := requireField(seen, "deeplink", out.Deeplink); err != nil {
 		return &out, mayExist(what, err)
 	}
 	return &out, nil
@@ -308,6 +310,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		Path:     "/personal/signature/status",
 		RawQuery: url.Values{"requestId": {requestID}}.Encode(),
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.RequestURI(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -317,11 +320,11 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		return nil, err
 	}
 	out := wire.response()
-	if err := requireField(req.Context(), "requestId", out.RequestID); err != nil {
+	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return &out, err
 	}
 	for i := range out.Documents {
-		if err := requireField(req.Context(), fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
+		if err := requireField(seen, fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
 			return &out, err
 		}
 	}

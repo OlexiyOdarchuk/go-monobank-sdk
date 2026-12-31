@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrNoMonoIDData is returned by [Client.MonoID] when the bank answered 200
@@ -107,13 +107,13 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
 	var wire monoIDWire
-	ctx = errcode.Watch(ctx)
+	ctx, seen := undocopt.Watch(ctx)
 	if err := c.clientInfo(ctx, requestID, &wire); err != nil {
 		return nil, err
 	}
 	out := wire.info()
 	if out.empty() {
-		return nil, errcode.Named(ctx, ErrNoMonoIDData)
+		return nil, seen.Named(ErrNoMonoIDData)
 	}
 	return &out, nil
 }

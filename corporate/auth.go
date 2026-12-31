@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrInsecureCallback is returned by [Client.Auth] when the
@@ -200,13 +201,14 @@ func (c *Client) AuthWithOptions(
 
 	const what = "the access request"
 	var out TokenRequest
-	if err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out); err != nil {
+	seen, err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out)
+	if err != nil {
 		return nil, err
 	}
-	if err := requireField(req.Context(), "tokenRequestId", out.RequestID); err != nil {
+	if err := requireField(seen, "tokenRequestId", out.RequestID); err != nil {
 		return nil, mayExist(what, err)
 	}
-	if err := requireField(req.Context(), "acceptUrl", out.AcceptURL); err != nil {
+	if err := requireField(seen, "acceptUrl", out.AcceptURL); err != nil {
 		return nil, mayExist(what, err)
 	}
 	return &out, nil
@@ -339,6 +341,7 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -351,6 +354,9 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 		return nil, err
 	}
 	out, err := readAccessStatus(body)
+	if !errors.Is(err, monobank.ErrEmptyResponse) {
+		seen.Decoded(&out, body, err)
+	}
 	if err != nil {
 		return &out, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
 	}

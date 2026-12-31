@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrBatchSize is returned by [Client.SubmitSalaryRegistryBatch] when
@@ -110,6 +112,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {
@@ -118,11 +121,11 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryCreated
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noIDOfWrite(req)
+		return nil, noIDOfWrite(seen)
 	}
 
 	return &out, nil
@@ -142,7 +145,7 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out []SalaryRegistryType
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -170,17 +173,18 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 	if err := checkUUID("id", id); err != nil {
 		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/"+url.PathEscape(id)+"/status", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out SalaryRegistryStatus
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.Status)) == "" {
-		return nil, noField(req, "status")
+		return nil, seen.Missing("status", noFieldError("status"))
 	}
 
 	return &out, nil
@@ -255,6 +259,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries", bytes.NewReader(body))
 	if err != nil {
@@ -263,11 +268,11 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryBatchAccepted
-	if err := c.do(req, &out, http.StatusOK); err != nil {
+	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noIDOfWrite(req)
+		return nil, noIDOfWrite(seen)
 	}
 
 	return &out, nil

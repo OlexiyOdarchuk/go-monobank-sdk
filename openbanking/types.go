@@ -487,11 +487,7 @@ type CardTransactionDetails struct {
 // UnmarshalJSON implements json.Unmarshaler. The fields are read leniently:
 // see [Transaction.UnmarshalJSON].
 func (d *CardTransactionDetails) UnmarshalJSON(data []byte) error {
-	r := struct {
-		TransactionDateTime  lenientTime  `json:"transactionDateTime"`
-		TradeName            lenient.Text `json:"tradeName"`
-		MerchantCategoryCode lenient.Text `json:"merchantCategoryCode"`
-	}{lenientTime(d.TransactionDateTime), lenient.Text(d.TradeName), lenient.Text(d.MerchantCategoryCode)}
+	r := cardTransactionWire{lenientTime(d.TransactionDateTime), lenient.Text(d.TradeName), lenient.Text(d.MerchantCategoryCode)}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
@@ -502,6 +498,13 @@ func (d *CardTransactionDetails) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+// cardTransactionWire is the JSON of [CardTransactionDetails].
+type cardTransactionWire struct {
+	TransactionDateTime  lenientTime  `json:"transactionDateTime"`
+	TradeName            lenient.Text `json:"tradeName"`
+	MerchantCategoryCode lenient.Text `json:"merchantCategoryCode"`
 }
 
 // Transaction is one statement entry.

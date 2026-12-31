@@ -16,7 +16,14 @@
 //
 // The webhook handlers of webhook, acquiring, corporate
 // (BankRequestHandler), installment and business make reports, and only of a
-// delivery whose signature they verified. No client makes them yet.
+// delivery whose signature they verified. Of the clients, those of bank,
+// personal, corporate, business and openbanking make them of the answer to
+// the last attempt of a call, after the call's hooks. The clients of
+// acquiring, installment and jar do not yet. A report changes neither the
+// result of the call nor its error.
+//
+// An answer without a field that the call needs gives the warn only: a report
+// has no form for it, so it is not sent and [Config].OnReport does not get it.
 package undocumented
 
 import (
@@ -72,7 +79,9 @@ type Config struct {
 	// commit, a pre-release or a replaced module), of a client whose base
 	// URL or HTTP client was changed, of a webhook receiver whose keys do
 	// not come from the SDK's own client, or with a part the server does
-	// not know, such as an endpoint that is not in its list.
+	// not know, such as an endpoint that is not in its list. Production Open
+	// Banking needs a client certificate, so its HTTP client is always a
+	// changed one and its reports are never sent; the warn and OnReport work.
 	//
 	// The webhooks of business and installment are signed with a secret, so
 	// an event that the application signs itself, with a secret of its own,
@@ -80,7 +89,8 @@ type Config struct {
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the
-	// report is not sent. It is called once per report and process, in a
+	// report is not sent. The warn about a field that did not come is not a
+	// report. OnReport is called once per report and process, in a
 	// background goroutine and under the same limits: while it runs it holds
 	// one of the two places, and reports are dropped while both are busy, so
 	// keep it quick. If it panics, the SDK logs the panic's type at Warn and
@@ -110,7 +120,8 @@ const (
 	// UnexpectedStatus is a status, or an error body, the spec does not
 	// list.
 	UnexpectedStatus Kind = "unexpected-status"
-	// NewField is a field the SDK's model does not have.
+	// NewField is a field the SDK's model does not have. No report has this
+	// kind yet.
 	NewField Kind = "new-field"
 )
 

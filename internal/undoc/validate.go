@@ -33,6 +33,12 @@ func NewVocab(where WhereSet, r *Registry, models ...reflect.Type) Vocab {
 	return Vocab{where: where, names: r.NamesOf(models...)}
 }
 
+// HasWhere reports whether where is in the vocabulary.
+func (v Vocab) HasWhere(where string) bool { return v.where.has(where) }
+
+// HasName reports whether name is in the vocabulary, in any case.
+func (v Vocab) HasName(name string) bool { return v.names.Has(name) }
+
 // Validate checks a payload against the vocabulary the report server
 // accepts, field by field, and refuses anything else: an unknown or
 // missing field, a string outside the fixed lists, a where outside

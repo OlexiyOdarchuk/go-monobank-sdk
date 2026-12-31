@@ -7,6 +7,7 @@ package lenient
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,6 +16,9 @@ import (
 // of the APIs document a string for their code, or no such field at all,
 // and one of another type is not worth refusing the whole body for.
 type Text string
+
+// ReadsAs says which type a report of undocumented behaviour gives.
+func (*Text) ReadsAs() reflect.Type { return reflect.TypeFor[string]() }
 
 // UnmarshalJSON keeps a string as it is and a number as the text it was
 // written with. null, an object, an array and a boolean are no text, so
