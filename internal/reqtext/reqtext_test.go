@@ -26,6 +26,16 @@ type embedded struct{ Note string }
 
 type textKey string
 
+// codedKey is a key that encoding/json writes as it is, since it is a string.
+type codedKey string
+
+func (codedKey) MarshalText() ([]byte, error) { return []byte("a"), nil }
+
+// digit is a byte with an encoder: a list of them is no base64.
+type digit byte
+
+func (d digit) MarshalText() ([]byte, error) { return []byte{byte(d)}, nil }
+
 // own has an encoder of its own.
 type own []byte
 
@@ -61,6 +71,8 @@ type order struct {
 	Pair    [2]string         `json:"pair"`
 	Meta    map[string]string `json:"meta,omitempty"`
 	ByKey   map[textKey]line  `json:"byKey,omitempty"`
+	Coded   map[codedKey]int  `json:"coded,omitempty"`
+	Digits  []digit           `json:"digits,omitempty"`
 	Any     any               `json:"any,omitempty"`
 	Raw     json.RawMessage   `json:"raw,omitempty"`
 	Own     own               `json:"own,omitempty"`
@@ -88,6 +100,8 @@ func TestMarshal_refuses(t *testing.T) {
 		"meta (a key)":         func(o *order) { o.Meta = map[string]string{bad: "a"} },
 		"byKey (a key)":        func(o *order) { o.ByKey = map[textKey]line{bad: {}} },
 		"byKey (a value).name": func(o *order) { o.ByKey = map[textKey]line{"a": {bad}} },
+		"coded (a key)":        func(o *order) { o.Coded = map[codedKey]int{bad: 1} },
+		"digits[1]":            func(o *order) { o.Digits = []digit{'a', 0xca} },
 		"any":                  func(o *order) { o.Any = bad },
 		"any[0]":               func(o *order) { o.Any = []any{bad} },
 		"any.Name (a value)":   func(o *order) { o.Any = struct{ Name map[string]string }{map[string]string{"a": bad}} },

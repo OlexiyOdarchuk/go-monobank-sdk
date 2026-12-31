@@ -106,7 +106,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/create", bytes.NewReader(body))
@@ -600,7 +600,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/payment-direct", bytes.NewReader(body))

@@ -1,6 +1,7 @@
 package undoc_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,6 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
@@ -222,23 +222,39 @@ var notReached = regexp.MustCompile(`exactly one of|another type|given together|
 // are.
 var inHeaders = map[string]bool{
 	"business.Client.PreparePayment: argument 1":                              true,
-	"corporate.Client.CheckAuth: argument 1":                                  true,
-	"corporate.Client.CheckAuthStatus: argument 1":                            true,
-	"corporate.Client.ClientInfo: argument 1":                                 true,
-	"corporate.Client.MonoID: argument 1":                                     true,
-	"corporate.Client.Transactions: argument 1":                               true,
-	"corporate.Client.TransactionsRange: argument 1":                          true,
-	"corporate.Client.TransactionsRangeIter: argument 1":                      true,
 	"openbanking.Client.Accounts: argument 1.AccountOptions.ConsentID":        true,
 	"openbanking.Client.Balances: argument 2.ConsentID":                       true,
 	"openbanking.Client.Transactions: argument 2.AccountOptions.ConsentID":    true,
 	"openbanking.Client.TransactionsAll: argument 2.AccountOptions.ConsentID": true,
 }
 
-// badRequest are the errors that a package has for any bad request.
-var badRequest = map[undoc.Client]error{
-	undoc.ClientAcquiring: acquiring.ErrInvalidRequest, undoc.ClientBusiness: business.ErrInvalidRequest,
-	undoc.ClientOpenBanking: openbanking.ErrInvalidRequest,
+// badRequest are the errors for a bad request: of one argument, else of the
+// method, else of the client. installment and jar have none for every text.
+var badRequest = map[string]error{
+	"acquiring":   acquiring.ErrInvalidRequest,
+	"business":    business.ErrInvalidRequest,
+	"openbanking": openbanking.ErrInvalidRequest,
+	"corporate":   corporate.ErrEmptyID,
+	"personal":    personal.ErrEmptyID,
+
+	"business.Client.SaveWebhook":          business.ErrInvalidWebhook,
+	"corporate.Client.Rename":              corporate.ErrInvalidCompanyName,
+	"corporate.Client.UpdateCompany":       corporate.ErrInvalidCompanyUpdate,
+	"corporate.Client.Register":            corporate.ErrInvalidRegistration,
+	"corporate.Client.SignatureCreate":     corporate.ErrInvalidSignatureRequest,
+	"corporate.Client.Grants":              corporate.ErrInvalidGrantCursor,
+	"corporate.Client.SetWebHook":          corporate.ErrInvalidWebHook,
+	"personal.Client.SetWebHook":           personal.ErrInvalidWebHook,
+	"personal.Client.SetWebHookWithFilter": personal.ErrInvalidWebHook,
+
+	"personal.Client.CreatePayment: argument 1.ExternalID":    personal.ErrInvalidExternalID,
+	"personal.Client.CreatePayment: argument 1.Purpose":       personal.ErrInvalidPurpose,
+	"personal.Client.CreatePayment: argument 1.Receiver.Name": personal.ErrInvalidReceiver,
+	"personal.Client.CreatePayment: argument 1.CallbackURL":   personal.ErrInvalidCallback,
+}
+
+func badRequestOf(client, method, where string) error {
+	return cmp.Or(badRequest[where], badRequest[method], badRequest[client])
 }
 
 // TestEveryMethod_TextNotUTF8 puts text in windows-1251 into each text of each
@@ -249,7 +265,7 @@ func TestEveryMethod_TextNotUTF8(t *testing.T) {
 	texts := 0
 	synctest.Test(t, func(t *testing.T) {
 		sent := 0
-		for client, c := range everyClient(t, doFunc(func(*http.Request) (*http.Response, error) {
+		for _, c := range everyClient(t, doFunc(func(*http.Request) (*http.Response, error) {
 			sent++
 
 			return nil, errors.New("sent")
@@ -297,8 +313,10 @@ func TestEveryMethod_TextNotUTF8(t *testing.T) {
 						case strings.Contains(text, " is not valid UTF-8"):
 							reached[where] = ""
 							assert.NotContains(t, text, "may have", where)
-							if name != "business.Client.SaveWebhook" && badRequest[client] != nil {
-								assert.ErrorIs(t, err, badRequest[client], where)
+							pkg, _, _ := strings.Cut(name, ".")
+							assert.True(t, strings.HasPrefix(text, pkg+": "), "%s: %s", where, text)
+							if want := badRequestOf(pkg, name, where); want != nil {
+								assert.ErrorIs(t, err, want, where)
 							}
 						case !notReached.MatchString(text) && ownRule.MatchString(text):
 							reached[where] = ""

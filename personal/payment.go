@@ -32,16 +32,18 @@ import (
 var ErrInvalidPaymentAmount = errors.New("personal: payment requires at least 100 kopiykas in UAH")
 
 // ErrInvalidExternalID is returned by [Client.CreatePayment] when
-// ExternalID is longer than 50 characters. No request was sent.
+// ExternalID is longer than 50 characters or not UTF-8. No request was sent.
 var ErrInvalidExternalID = errors.New("personal: externalId is longer than 50 characters")
 
 // ErrInvalidReceiver is returned by [Client.CreatePayment] when Receiver
-// does not have the form the spec gives; [PaymentReceiver] lists the rules.
+// does not have the form the spec gives, or has text that is not UTF-8;
+// [PaymentReceiver] lists the rules.
 // No request was sent. The error text names the field, not its value.
 var ErrInvalidReceiver = errors.New("personal: invalid payment receiver")
 
 // ErrInvalidPurpose is returned by [Client.CreatePayment] when Purpose is
-// blank or has fewer than 3 or more than 420 characters. No request was sent.
+// blank, has fewer than 3 or more than 420 characters or is not UTF-8. No
+// request was sent.
 var ErrInvalidPurpose = errors.New("personal: purpose must have 3 to 420 characters and not be blank")
 
 // ErrInvalidCallback is returned by [Client.CreatePayment] when a
@@ -63,7 +65,8 @@ var ErrInsecureCallback = errors.New("personal: payment callback address must be
 // [Client.TransactionsRange] and [Client.TransactionsRangeIter]; the text of
 // that error ends with ": accountID". [Client.CreatePayment] also returns it
 // for a nonempty Account containing only whitespace; an empty Account lets
-// the bank choose a card. No request was sent.
+// the bank choose a card. So it is for any of these ids that is not UTF-8,
+// but for ExternalID see [ErrInvalidExternalID]. No request was sent.
 var ErrEmptyID = errors.New("personal: empty identifier")
 
 // Limits of the create request, from the spec.
@@ -439,6 +442,19 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	if err := webhookurl.Check(p.CallbackURL, ErrInvalidCallback, ErrInsecureCallback); err != nil {
 		return nil, err
 	}
+	for _, f := range []struct {
+		name, text string
+		is         error
+	}{
+		{"externalId", p.ExternalID, ErrInvalidExternalID},
+		{"purpose", p.Purpose, ErrInvalidPurpose},
+		{"receiver.name", p.Receiver.Name, ErrInvalidReceiver},
+		{"account", p.Account, ErrEmptyID},
+	} {
+		if err := reqtext.String(f.text, f.name, "personal", f.is); err != nil {
+			return nil, err
+		}
+	}
 
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -584,8 +600,8 @@ func (a *paymentAnswer) Write(p []byte) (int, error) {
 // payment. The [PaymentStatus] beside the error holds what could be read.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1status/post
 func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error) {
-	if strings.TrimSpace(paymentID) == "" {
-		return nil, errEmptyPaymentID
+	if err := checkPaymentID(paymentID); err != nil {
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -617,8 +633,8 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // result comes with the error: the payment may be cancelled.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
-	if strings.TrimSpace(paymentID) == "" {
-		return nil, errEmptyPaymentID
+	if err := checkPaymentID(paymentID); err != nil {
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -654,6 +670,14 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 
 // errEmptyPaymentID is ErrEmptyID with the name of the argument.
 var errEmptyPaymentID = fmt.Errorf("%w: paymentID", ErrEmptyID)
+
+func checkPaymentID(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errEmptyPaymentID
+	}
+
+	return reqtext.String(id, "paymentID", "personal", ErrEmptyID)
+}
 
 type paymentIDRequest struct {
 	PaymentID string `json:"paymentId"`

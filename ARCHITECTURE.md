@@ -187,7 +187,8 @@ windows-1251 would reach the bank changed, and two references could become equal
 body is therefore encoded by `reqtext.Marshal`, which refuses such text at any depth and names the
 field, never the value. Valid text costs a search of the encoded bytes; the walk through the value
 starts only when there is a U+FFFD, and lets through one that the caller wrote. The path and the
-query are checked in each package's `do`. A test calls every method with bad text in every field,
+query are checked in the `do` of `business` and `openbanking` and the `send` of `acquiring`;
+`corporate`, `personal` and `jar` check each id, since the error has to match that of the id. A test calls every method with bad text in every field,
 and another one looks for an encoder that is not `reqtext`. Text in a header is not checked: it is
 sent byte for byte.
 

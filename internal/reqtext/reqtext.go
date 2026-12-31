@@ -40,6 +40,11 @@ func refuse(field, pkg string, is error) error {
 // checked as bytes: a U+FFFD that it put there itself is sent. A []byte is sent
 // as base64 and may hold anything. In an interface the value it holds is
 // checked.
+//
+// Beside a U+FFFD of the caller's own, a field that encoding/json leaves out is
+// checked too, so its bad text is an error although it would not be sent: one
+// shadowed by another field, one left out by omitzero, and an embedded value of
+// an unexported type that is not a struct. No request of the SDK has these.
 func Marshal(in any, pkg string, is error) ([]byte, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -116,8 +121,8 @@ func find(v reflect.Value) (field string, bad bool) {
 	case reflect.Pointer, reflect.Interface:
 		return find(v.Elem())
 	case reflect.Slice, reflect.Array:
-		if v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
-			return "", false // base64
+		if v.Kind() == reflect.Slice && isBase64(v.Type().Elem()) {
+			return "", false
 		}
 		for i := range v.Len() {
 			if inner, bad := find(v.Index(i)); bad {
@@ -131,6 +136,15 @@ func find(v reflect.Value) (field string, bad bool) {
 	}
 
 	return "", false
+}
+
+// isBase64 reports whether a slice of elem is written as base64: bytes without
+// an encoder of their own.
+func isBase64(elem reflect.Type) bool {
+	p := reflect.PointerTo(elem)
+
+	return elem.Kind() == reflect.Uint8 && !p.Implements(reflect.TypeFor[json.Marshaler]()) &&
+		!p.Implements(reflect.TypeFor[encoding.TextMarshaler]())
 }
 
 func findInStruct(v reflect.Value) (field string, bad bool) {
@@ -161,7 +175,11 @@ func findInStruct(v reflect.Value) (field string, bad bool) {
 // findInMap does not name the key: it can be the caller's data.
 func findInMap(v reflect.Value) (field string, bad bool) {
 	for it := v.MapRange(); it.Next(); {
-		if _, bad := find(it.Key()); bad {
+		key := it.Key()
+		if key.Kind() == reflect.String { // written as it is, whatever encoder it has
+			key = reflect.ValueOf(key.String())
+		}
+		if _, bad := find(key); bad {
 			return " (a key)", true
 		}
 		if inner, bad := find(it.Value()); bad {
