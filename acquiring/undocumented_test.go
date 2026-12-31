@@ -310,6 +310,18 @@ func TestUndocumented_ErrCodeAsData(t *testing.T) {
 
 // An answer about another object, but with every field as in the docs, shows no
 // undocumented behaviour.
+func TestUndocumented_absentListBesideACountOfZeroIsNotReported(t *testing.T) {
+	warns, reports, err := seen(t, `{"pagination":{"totalItems":0,"itemsPerPage":20,"currentPage":1,"totalPages":0}}`,
+		func(ctx context.Context, c *Client) error {
+			_, err := c.SubscriptionList(ctx, SubscriptionListOptions{DateFrom: time.Unix(1767225600, 0)})
+
+			return err
+		})
+	require.NoError(t, err)
+	assert.Empty(t, warns)
+	assert.Empty(t, reports)
+}
+
 func TestUndocumented_anotherIDIsNotReported(t *testing.T) {
 	warns, reports, err := seen(t, `{"invoiceId":"b","status":"success","amount":1,"ccy":980}`, invoiceStatus)
 	require.ErrorContains(t, err, "invoiceId")

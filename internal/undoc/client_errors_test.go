@@ -74,7 +74,7 @@ func spoiled(r *rand.Rand, v any) any {
 // namedOnPurpose matches the ids that the errors of acquiring name, so that the
 // operation or the row can be found or the id of another object be told from the
 // one asked for, and the last status of a poll.
-var namedOnPurpose = regexp.MustCompile(`the answer has \w+ [-.\w]+, but \w+ was asked for|the operation \([^)]*\)|\] \(\w+ [^)]*\)|last status "[^"]*"`)
+var namedOnPurpose = regexp.MustCompile(`the answer has (?:invoiceId|subscriptionId|qrId|keyId|externalPaymentId|cancelRef|id) [-.\w]+, but \w+ was asked for|the operation \([^)]*\)|\] \(\w+ [^)]*\)|last status "[^"]*"`)
 
 // ofLaravel matches the methods of the clients that laravelmonobank has. It
 // answers 502 for an error that unusable knows.

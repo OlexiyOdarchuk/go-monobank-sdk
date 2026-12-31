@@ -171,9 +171,10 @@ func (c *Client) posTransactionCancel(
 		lang = DefaultPOSLanguage
 	}
 	req.Header.Set("Accept-Language", lang)
-	asked := askedFor{field: "rrn", id: in.RRN}
 	if !readBody {
-		return nil, c.sendWrite(req, asked)
+		// The spec has no RRN in the answer, so there is none to compare: it could
+		// be the refund's own.
+		return nil, c.sendWrite(req, askedFor{id: in.RRN})
 	}
 	a, err := c.send(req)
 	if err != nil {
@@ -200,9 +201,6 @@ func (c *Client) posTransactionCancel(
 	}
 	o.asText("tranId")
 	out, bad := decode[POSTransactionCancelResponse](o)
-	if err == nil {
-		err = asked.check(o)
-	}
 	if err == nil {
 		err = o.need(bad, fieldStatus)
 	}

@@ -455,6 +455,9 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // receiver with a cash register connected, in creation order, possibly
 // from different providers; [FiscalCheck.SplitReceiverID] names the
 // receiver of each check.
+//
+// The docs do not say what comes for an invoice without checks. An answer
+// without the list is an error, and null or [] is an empty list.
 // https://monobank.ua/api-docs/acquiring/extras/prro/get--api--merchant--invoice--fiscal-checks
 //
 // A slog JSON handler writes this slice as wire JSON. To keep the
@@ -476,7 +479,7 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, askedFor{field: fieldInvoiceID, id: invoiceID, inside: "checks"}, "checks", true, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
+	return readList(c, req, askedFor{field: fieldInvoiceID, id: invoiceID, rows: "checks"}, "checks", true, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
 }
 
 // leavesOpen reports whether err of a request leaves open what the bank did.

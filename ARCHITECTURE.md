@@ -533,7 +533,7 @@ one.
   `monobank.ErrEmptyResponse`. So does an answer about another object than the one asked for,
   wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs, which compares
   an `externalPaymentId` without letter case), and one without its list, except for the list of
-  terminals, which the spec lets be absent. The error of a write says that the operation may have been
+  terminals, which the spec lets be absent, and one beside a `totalItems` of 0. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
   is an `APIError` from the root client, but for the `errCode` of the four answers that have it as

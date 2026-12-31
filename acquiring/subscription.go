@@ -503,7 +503,7 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	}
 
 	var place pageNumber
-	asked := askedFor{field: fieldSubscriptionID, id: opts.SubscriptionID, inside: "payments"}
+	asked := askedFor{field: fieldSubscriptionID, id: opts.SubscriptionID, rows: "payments"}
 	out, err := fetch(c, req, asked, func(o object) (*SubscriptionPaymentsResponse, error) {
 		rows, err := o.list("payments", true)
 		if err != nil {

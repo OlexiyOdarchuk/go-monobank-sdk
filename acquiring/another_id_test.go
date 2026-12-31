@@ -96,7 +96,7 @@ func asks() map[string]asksFor {
 		"SubscriptionPayments": {id: "subscriptionId", good: `"payments":[]`, rows: []string{"payments"}, call: func(ctx context.Context, c *acquiring.Client, id string) error {
 			return nothingOr(c.SubscriptionPayments(ctx, acquiring.SubscriptionPaymentsOptions{SubscriptionID: id, DateFrom: from}))
 		}},
-		"MonoPayKeyDelete": {id: "keyId", good: none, rows: []string{"result"}, write: true, call: func(ctx context.Context, c *acquiring.Client, id string) error {
+		"MonoPayKeyDelete": {id: "keyId", good: none, write: true, call: func(ctx context.Context, c *acquiring.Client, id string) error {
 			return c.MonoPayKeyDelete(ctx, id)
 		}},
 		"SplitReceiverByID": {id: "id", promised: true, good: `"status":"active"`, call: func(ctx context.Context, c *acquiring.Client, id string) error {
@@ -105,12 +105,6 @@ func asks() map[string]asksFor {
 		"T2PPaymentStatus": {id: "externalPaymentId", good: `"status":"success"`, call: func(ctx context.Context, c *acquiring.Client, id string) error {
 			return nothingOr(c.T2PPaymentStatus(ctx, id))
 		}},
-		"POSTransactionCancel": {id: "rrn", good: none, write: true, call: func(ctx context.Context, c *acquiring.Client, id string) error {
-			return c.POSTransactionCancel(ctx, &acquiring.POSTransactionCancelRequest{RRN: id, Amount: 1})
-		}},
-		"POSTransactionCancelWithResponse": {id: "rrn", good: `"status":"ok"`, write: true, call: func(ctx context.Context, c *acquiring.Client, id string) error {
-			return errOf(c.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: id, Amount: 1}))
-		}},
 		"POSTransactionCancelStatus": {id: "cancelRef", good: `"status":"new"`, call: func(ctx context.Context, c *acquiring.Client, id string) error {
 			return nothingOr(c.POSTransactionCancelStatus(ctx, id))
 		}},
@@ -118,6 +112,8 @@ func asks() map[string]asksFor {
 		// These make something new: the id in the answer is the first one seen of it.
 		"CreateInvoice": {}, "PaymentDirect": {}, "SyncPayment": {}, "WalletPayment": {},
 		"SubscriptionCreate": {}, "MonoPayKeyImport": {},
+		// The spec has no RRN in the answer: one there could be the refund's own.
+		"POSTransactionCancel": {}, "POSTransactionCancelWithResponse": {},
 		// These name nothing: they are about the merchant or about all there is.
 		"MerchantDetails": {}, "Employees": {}, "PubKey": {}, "Submerchants": {}, "Statement": {}, "QRList": {},
 		"SubscriptionList": {}, "MonoPayKeyList": {}, "SplitReceivers": {}, "Terminals": {},
@@ -205,6 +201,62 @@ func TestMonoPayKeyDelete_anotherKeyInResult(t *testing.T) {
 	err := answering(`{"result":{"keyId":"k-2"}}`).MonoPayKeyDelete(t.Context(), "k-1")
 	require.ErrorContains(t, err, "k-2")
 	assert.ErrorContains(t, err, mayHaveBeenDone)
+	// A list may be the keys that are left.
+	require.NoError(t, answering(`{"result":[{"keyId":"k-2"}]}`).MonoPayKeyDelete(t.Context(), "k-1"))
+}
+
+func TestPOSTransactionCancel_theRRNOfTheAnswerIsNotCompared(t *testing.T) {
+	in := &acquiring.POSTransactionCancelRequest{RRN: "rrn-1", Amount: 1}
+	c := answering(`{"rrn":"rrn-2","status":"ok"}`)
+	require.NoError(t, c.POSTransactionCancel(t.Context(), in))
+	out, err := c.POSTransactionCancelWithResponse(t.Context(), in)
+	require.NoError(t, err)
+	assert.EqualValues(t, "ok", out.Status)
+	// Nothing at all is compared, not even under a name that is empty.
+	require.NoError(t, answering(`{"":"rrn-2"}`).POSTransactionCancel(t.Context(), in))
+	// An answer that cannot be used still names the refund.
+	assert.ErrorContains(t, answering(`<html>`).POSTransactionCancel(t.Context(), in), "(rrn-1) "+mayHaveBeenDone)
+}
+
+// A count of 0 says that there is nothing, so the list is not needed to say it.
+func TestLists_absentBesideACountOfZero(t *testing.T) {
+	from := time.Unix(statementFrom, 0)
+	for name, call := range map[string]func(*acquiring.Client) (int, error){
+		"list": func(c *acquiring.Client) (int, error) {
+			out, err := c.SubscriptionList(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from})
+			if err != nil {
+				return 0, err
+			}
+
+			return len(out.List), nil
+		},
+		"payments": func(c *acquiring.Client) (int, error) {
+			out, err := c.SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: from})
+			if err != nil {
+				return 0, err
+			}
+
+			return len(out.Payments), nil
+		},
+	} {
+		n, err := call(answering(`{"pagination":{"totalItems":0,"itemsPerPage":20,"currentPage":1,"totalPages":0}}`))
+		require.NoError(t, err, name)
+		assert.Zero(t, n, name)
+		for _, pagination := range []string{
+			`{"totalItems":1}`, `{"totalItems":-1}`, `{"totalItems":null}`, `{"totalItems":"0"}`, `{"totalPages":0}`, `{}`, `null`, `[]`, `0`,
+		} {
+			_, err := call(answering(`{"pagination":` + pagination + `}`))
+			require.ErrorIs(t, err, monobank.ErrEmptyResponse, name+pagination)
+			assert.ErrorContains(t, err, "the answer has no "+name, pagination)
+		}
+	}
+	rows := 0
+	for _, err := range answering(`{"pagination":{"totalItems":0,"itemsPerPage":20,"currentPage":1,"totalPages":0}}`).
+		SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from}) {
+		require.NoError(t, err)
+		rows++
+	}
+	assert.Zero(t, rows)
 }
 
 // The code tells why the payment of the other invoice failed, not why this call did.

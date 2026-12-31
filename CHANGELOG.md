@@ -683,7 +683,7 @@
 - **Увага: `acquiring.Client.Statement` без `list` у відповіді повертає помилку, а не порожню виписку
   (#681).** Так само `SubscriptionList`, `QRList`, `Submerchants`, `Employees`, `SplitReceivers`,
   `FiscalChecks` і `MonoPayKeyList`. `null` — порожній список. `Terminals` може не мати списку, як
-  каже документація.
+  каже документація; так само відповідь, де `pagination.totalItems` дорівнює 0.
 - **Увага: `acquiring.ReconcileStatement`: рядок `hold` чи `processing` поруч із локальним записом без
   статусу — розбіжність `status` (#681).**
 - **Увага: `acquiring` перевіряє дані картки до надсилання (#681).** `PaymentDirect` і `SyncPayment`

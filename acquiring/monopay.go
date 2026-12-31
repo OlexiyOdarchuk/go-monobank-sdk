@@ -118,7 +118,8 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, askedFor{field: "keyId", id: keyID, inside: "result"})
+	// A list in result is not looked at: it may be the keys that are left.
+	return c.sendWrite(req, askedFor{field: "keyId", id: keyID, part: "result"})
 }
 
 // MonoPayKeyList returns every imported merchant key.

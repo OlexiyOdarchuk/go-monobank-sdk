@@ -40,7 +40,7 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out WalletResponse
-	_, err = fetch(c, req, askedFor{field: "walletId", id: walletID, inside: "wallet", secret: true}, func(o object) (*WalletResponse, error) {
+	_, err = fetch(c, req, askedFor{field: "walletId", id: walletID, rows: "wallet", secret: true}, func(o object) (*WalletResponse, error) {
 		rows, err := o.list("wallet", true)
 		if err != nil {
 			return nil, err

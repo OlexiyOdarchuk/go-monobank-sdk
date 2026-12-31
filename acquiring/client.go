@@ -121,7 +121,7 @@
 //     promise it.
 //   - A list needs its field: without it the answer does not say that there is
 //     nothing. null is an empty list. Only [Client.Terminals] may lack it, as
-//     the docs say.
+//     the docs say, and an answer whose pagination has a totalItems of 0.
 //   - A write needs the ID and the status it returns, or the ID and the
 //     PageURL. Its error says that the operation may have been done, names
 //     its ID if it is known, and comes with what could be read of the

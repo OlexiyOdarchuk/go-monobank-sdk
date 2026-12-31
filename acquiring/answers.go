@@ -150,9 +150,10 @@ var errAnotherObject = errors.New("acquiring: the answer is about another object
 // askedFor is the ID that a call names in its request, to compare with the same
 // ID in the answer. The zero value is for a call that names none.
 type askedFor struct {
+	// field is its name in the answer, "" if there is none to compare.
 	field, id string
-	// inside is the list of the answer, or the object, that may have the ID too.
-	inside string
+	// rows is the list and part the object of the answer that may have the ID too.
+	rows, part string
 	// secret: the ID may not stand in the text of an error, as it charges a card
 	// or names a customer.
 	secret bool
@@ -171,18 +172,17 @@ func (a askedFor) name() string {
 // included. One that did not come is no error here: [object.need] is for those
 // that the spec promises.
 func (a askedFor) check(o object) error {
-	if a.id == "" {
+	if a.id == "" || a.field == "" {
 		return nil
 	}
 	places := []object{o}
-	if raw := o.field(a.inside); a.inside != "" && raw != nil {
-		var rows []object
-		var one object
-		if json.Unmarshal(raw, &rows) == nil {
-			places = append(places, rows...)
-		} else if json.Unmarshal(raw, &one) == nil {
-			places = append(places, one)
-		}
+	var rows []object
+	if raw := o.field(a.rows); a.rows != "" && raw != nil && json.Unmarshal(raw, &rows) == nil {
+		places = append(places, rows...)
+	}
+	var part object
+	if raw := o.field(a.part); a.part != "" && raw != nil && json.Unmarshal(raw, &part) == nil {
+		places = append(places, part)
 	}
 	for _, place := range places {
 		came := place.text(a.field)
@@ -680,7 +680,7 @@ func readObject[T any](c *Client, req *http.Request, out *T, asked askedFor, nee
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
-		if required && !o.has(name) {
+		if required && !o.has(name) && !o.countsNone() {
 			return nil, o.lacks(name)
 		}
 
@@ -899,6 +899,15 @@ func (n pageNumber) total() int {
 	}
 
 	return max(*n.Total, 0)
+}
+
+// countsNone reports whether the answer says itself that its list is empty.
+func (o object) countsNone() bool {
+	var n struct {
+		Items *int `json:"totalItems"`
+	}
+
+	return json.Unmarshal(o.field("pagination"), &n) == nil && n.Items != nil && *n.Items == 0
 }
 
 func (o object) pageNumber() pageNumber {
