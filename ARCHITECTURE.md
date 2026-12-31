@@ -1720,8 +1720,9 @@ sent nor given to `OnReport`. A body that broke off or was not read to its end i
 answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
 An error status whose body has one of the codes of `relay/1` as its `errCode` (`internal/relaycode`; a
 test in `webhook/relay` compares the list with the code and its documentation) is passed over when the
-application set the base URL of the client: it comes from a relay, which documents it (decision of
-2026-12-31).
+application set the base URL of a `personal` client: it comes from a relay, which documents it (decision
+of 2026-12-31). A relay serves no other API, so the other clients report such a code, and a repeated
+`errCode` is not a relay's either.
 Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be
 used, the package passes it over itself. No report changes the result of a call, its error, its
 retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in

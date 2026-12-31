@@ -4,8 +4,10 @@
 package relaycode
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // All are the values of errCode in the package documentation of webhook/relay,
@@ -31,11 +33,26 @@ var All = []string{
 }
 
 // Error reports whether body is an error of a relay: a JSON object whose
-// errCode is one of [All].
+// one errCode is one of [All]. A relay never sends that field twice.
 func Error(body []byte) bool {
-	var fields map[string]json.RawMessage // the exact names
-	var code string
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') || !json.Valid(body) {
+		return false
+	}
+	known, codes := false, 0
+	for dec.More() {
+		key, _ := dec.Token() // the body is valid
+		name, _ := key.(string)
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return false
+		}
+		if strings.EqualFold(name, "errCode") {
+			codes++
+			var code string
+			known = name == "errCode" && json.Unmarshal(value, &code) == nil && slices.Contains(All, code)
+		}
+	}
 
-	return json.Unmarshal(body, &fields) == nil && json.Unmarshal(fields["errCode"], &code) == nil &&
-		slices.Contains(All, code)
+	return known && codes == 1
 }

@@ -11,8 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relaycode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
@@ -76,6 +81,10 @@ func TestClientCalls_RelayErrors(t *testing.T) {
 		"null":                 {`{"errCode":null}`, 1},
 		"empty":                {`{"errCode":""}`, 1},
 		"no code":              {`{"errText":"NOT_FOUND"}`, 1},
+		"repeated, last":       {`{"errCode":"X","errCode":"NOT_FOUND"}`, 1},
+		"repeated, first":      {`{"errCode":"NOT_FOUND","errCode":"X"}`, 1},
+		"repeated, the same":   {`{"errCode":"NOT_FOUND","errCode":"NOT_FOUND"}`, 1},
+		"repeated, other case": {`{"errCode":"NOT_FOUND","ERRCODE":""}`, 1},
 		"a list of errors":     {`[{"errCode":"NOT_FOUND"}]`, 1},
 		"text":                 {`"NOT_FOUND"`, 1},
 		"cut, as from the API": {`{"errCode":"NOT_FOUND","errText":"wh`, 0}, // no JSON is never reported
@@ -85,5 +94,41 @@ func TestClientCalls_RelayErrors(t *testing.T) {
 			assert.Equal(t, tt.want, warns, "%s, %d options", name, len(opts))
 			assert.Equal(t, tt.want, reports, "%s, %d options", name, len(opts))
 		}
+	}
+}
+
+// A relay serves the personal API. The code of any other client is the bank's,
+// also when the base URL is that of a sandbox.
+func TestClientCalls_RelayErrorsOfOtherClients(t *testing.T) {
+	const base = "https://bank.example"
+	h := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 422, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"errCode":"NOT_FOUND","errText":"why"}`)), Request: r,
+		}, nil
+	})}
+	o := []monobank.Option{monobank.WithBaseURL(base), monobank.WithHTTPClient(h), monobank.WithLogger(slog.New(slog.DiscardHandler))}
+	corp, err := corporate.New(corpAuth{}, o...)
+	require.NoError(t, err)
+	inst, err := installment.New("s", "s", installment.WithBaseURL(installment.BaseURLSandbox), installment.WithHTTPClient(h))
+	require.NoError(t, err)
+	for name, tt := range map[string]struct {
+		want int
+		call func() error
+	}{
+		"personal":  {0, func() error { return errOf(personal.New("t", o...).ClientInfo(t.Context())) }},
+		"corporate": {1, func() error { return errOf(corp.GetSettings(t.Context())) }},
+		"acquiring": {1, func() error { return errOf(acquiring.New("t", o...).InvoiceStatus(t.Context(), "a")) }},
+		"business":  {1, func() error { return errOf(business.New("t", o...).Accounts(t.Context())) }},
+		"openbanking, sandbox": {1, func() error {
+			return errOf(openbanking.NewSandbox(monobank.WithHTTPClient(h)).Consent(t.Context(), "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"))
+		}},
+		"installment, sandbox": {1, func() error { return errOf(inst.OrderState(t.Context(), "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reports := capture(t)
+			require.Error(t, tt.call())
+			assert.Len(t, *reports, tt.want)
+		})
 	}
 }
