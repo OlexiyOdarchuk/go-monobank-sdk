@@ -708,7 +708,7 @@ func maybeCancelled(err error) error {
 	return fmt.Errorf("personal: the payment may be cancelled, read its status instead of repeating the cancel: %w", err)
 }
 
-var errAnotherPayment = errors.New("personal: the response is about another payment")
+var errAnotherPayment = jsonfield.Unusable(errors.New("personal: the response is about another payment"))
 
 // ofAnotherPayment reports whether the answer names another payment than id.
 func ofAnotherPayment(p *PaymentStatus, id string) bool {

@@ -38,12 +38,16 @@ var ErrInsecureWebHook = errors.New("corporate: webhook address must be https fo
 // configured URL (nil when none is set).
 type Settings struct {
 	// ID is the id of the company's key, the value of X-Key-Id.
-	ID         string  `json:"id,omitempty"`
-	Pubkey     string  `json:"pubkey"`
-	Name       string  `json:"name"`
-	Permission string  `json:"permission"`
-	Logo       string  `json:"logo"`
-	Webhook    *string `json:"webhook"`
+	ID         string `json:"id,omitempty"`
+	Pubkey     string `json:"pubkey"`
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+	// HasPermission reports that the answer had permission, so that a missing or
+	// null one is not taken for a company without permissions. [Client.GetSettings]
+	// sets it, and it is not part of the JSON.
+	HasPermission bool    `json:"-"`
+	Logo          string  `json:"logo"`
+	Webhook       *string `json:"webhook"`
 
 	// Status is absent for a key with no associated application.
 	Status        RegistrationState `json:"status,omitempty"`
@@ -76,6 +80,16 @@ func (s Settings) Format(f fmt.State, verb rune) {
 	redact.Format(f, verb, s.LogValue())
 }
 
+// settingsAnswer is the answer of [Client.GetSettings]. It logs as [Settings].
+type settingsAnswer struct {
+	Settings
+	Permission *string `json:"permission"` // hides Settings.Permission
+}
+
+func (a settingsAnswer) LogValue() slog.Value { return a.Settings.LogValue() }
+
+func (a settingsAnswer) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // GetSettings returns the profile of the company registered with the
 // bank. Useful for diagnostics (which permissions are approved, whether
 // the webhook is configured, and how the latest request to change the
@@ -94,9 +108,13 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Settings
-	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out, "id"), http.StatusOK); err != nil {
+	var answer settingsAnswer
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&answer, "id"), http.StatusOK); err != nil {
 		return nil, err
+	}
+	out := answer.Settings
+	if answer.Permission != nil {
+		out.Permission, out.HasPermission = *answer.Permission, true
 	}
 	if err := requireField(seen, "id", out.ID); err != nil {
 		return nil, err

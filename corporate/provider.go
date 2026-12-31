@@ -196,6 +196,9 @@ func requireRename(seen *undocopt.Answer, out *ProviderInfo, may string) error {
 		return nil
 	}
 
-	return fmt.Errorf("%w; %s, look at RenameRequest of GetSettings",
-		seen.Missing("renameRequest", nofield.Error("corporate: the response has no renameRequest")), may)
+	return renameUnknown(seen.Missing("renameRequest", nofield.Error("corporate: the response has no renameRequest")), may)
+}
+
+func renameUnknown(err error, may string) error {
+	return fmt.Errorf("%w; %s, look at RenameRequest of GetSettings", err, may)
 }

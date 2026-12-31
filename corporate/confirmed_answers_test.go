@@ -22,15 +22,31 @@ func TestCheckAuth_whatConfirmsTheAccess(t *testing.T) {
 		return c.CheckAuth(t.Context(), "rq-1"), status, statusErr
 	}
 	for _, body := range []string{`{}`, ` {} `, `{"validUntil":null}`, `{ }`, `{"validUntil":"2027-01-31T10:00:00Z"}`,
-		`{"prolongStatus":"waitDecision"}`, `{"new":1,"validUntil":null}`} {
+		`{"validUntil":null}`, `{"prolongStatus":null}`, `{"new":1,"validUntil":null}`} {
 		err, _, statusErr := check(body)
 		require.NoError(t, err, body)
 		require.NoError(t, statusErr, body)
 	}
-	// A field that cannot be read is not the confirmation's business.
-	err, _, statusErr := check(`{"prolongStatus":5}`)
+	for _, body := range []string{
+		`{"prolongStatus":5}`, `{"validUntil":"x"}`,
+		// An offer to prolong means that there is an end.
+		`{"prolongStatus":"waitDecision"}`, `{"validUntil":null,"prolongStatus":"waitDecision"}`,
+		`{"validUntil":"x","prolongStatus":"waitDecision"}`, `{"validUntil":null,"prolongStatus":""}`,
+	} {
+		err, status, statusErr := check(body)
+		require.ErrorIs(t, err, ErrAccessStatusUnreadable, body)
+		require.ErrorIs(t, statusErr, ErrAccessStatusUnreadable, body)
+		require.EqualError(t, err, statusErr.Error(), body)
+		require.NotNil(t, status, body)
+		assert.Zero(t, status.ValidUntil, body)
+	}
+	_, status, _ := check(`{"prolongStatus":"waitDecision"}`)
+	assert.Equal(t, ProlongWaitDecision, status.ProlongStatus)
+	// A time in the past is given as it is.
+	err, status, statusErr := check(`{"validUntil":"2020-01-31T10:00:00Z","prolongStatus":"waitDecision"}`)
 	require.NoError(t, err)
-	require.ErrorIs(t, statusErr, ErrAccessStatusUnreadable)
+	require.NoError(t, statusErr)
+	assert.Equal(t, 2020, status.ValidUntil.Year())
 
 	for _, body := range []string{
 		``, " \n", `null`, `[]`, `[{}]`, `true`, `"MARK"`, `200`, `<html>MARK</html>`, `{`, `{"validUntil":"2027-01-31T10:00:00Z"`, `{} {}`, `{}MARK`,
@@ -191,4 +207,69 @@ func TestSignatureStatus_ofAnotherRequest(t *testing.T) {
 	assert.NotContains(t, err.Error(), "MARK")
 	assert.NotContains(t, err.Error(), "rq-1")
 	assert.Nil(t, out)
+}
+
+// laravelmonobank answers 502 to an error with this mark.
+func TestErrorsOfAnUnusableAnswer(t *testing.T) {
+	access := func(c *Client) error { _, err := c.CheckAuthStatus(t.Context(), "rq-1"); return err }
+	for _, tc := range []struct {
+		body string
+		call func(c *Client) error
+	}{
+		{`null`, access}, {`[]`, access}, {`{"validUntil":"x"}`, access}, {`{"prolongStatus":5}`, access},
+		{`{"validUntil":null,"validUntil":null}`, access},
+		{`{"requestId":"a"}`, func(c *Client) error { _, err := c.RevokeGrant(t.Context(), "rq-1"); return err }},
+		{`{"requestId":"a"}`, func(c *Client) error { _, err := c.SignatureStatus(t.Context(), "rq-1"); return err }},
+	} {
+		var unusable interface{ UnusableAnswer() }
+		require.ErrorAs(t, tc.call(answering(t, tc.body)), &unusable, tc.body)
+	}
+}
+
+// The spec does not promise the name, so only another one tells of another
+// request.
+func TestRename_ofAnotherName(t *testing.T) {
+	for _, body := range []string{
+		`{"renameRequest":{"status":"waitSign","name":"New"}}`, `{"renameRequest":{"status":"waitSign","name":" New\n"}}`,
+		`{"renameRequest":{"status":"waitSign"}}`, `{"renameRequest":{"status":"waitSign","name":" "}}`,
+		`{"renameRequest":{"status":"waitSign","name":null}}`, `{"renameRequest":{"status":"waitSign","name":5}}`,
+	} {
+		_, err := answering(t, body).Rename(t.Context(), " New ")
+		require.NoError(t, err, body)
+	}
+	const other = `{"renameRequest":{"status":"declined","name":"MARK"}}`
+	out, err := answering(t, other).Rename(t.Context(), "Sent")
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+	require.ErrorContains(t, err, "the name change may have been requested, look at RenameRequest of GetSettings")
+	assert.NotContains(t, err.Error(), "MARK")
+	assert.NotContains(t, err.Error(), "Sent")
+	require.NotNil(t, out)
+	assert.Equal(t, RenameDeclined, out.RenameRequest.Status)
+
+	_, err = answering(t, other).RenameCancel(t.Context())
+	require.NoError(t, err)
+}
+
+func TestGetSettings_hasPermission(t *testing.T) {
+	for body, want := range map[string]Settings{
+		`{"id":"k","permission":"sp"}`: {ID: "k", Permission: "sp", HasPermission: true},
+		`{"id":"k","permission":""}`:   {ID: "k", HasPermission: true},
+		`{"id":"k"}`:                   {ID: "k"},
+		`{"id":"k","permission":null}`: {ID: "k"},
+		`{"id":"k","permission":5}`:    {ID: "k"},
+	} {
+		got, err := answering(t, body).GetSettings(t.Context())
+		require.NoError(t, err, body)
+		assert.Equal(t, &want, got, body)
+	}
+}
+
+func TestSignatureStatus_signerWithoutTIN(t *testing.T) {
+	for _, tin := range []string{`"tin":null,`, ``} {
+		got, err := answering(t, `{"requestId":"rq-1","documents":[{"status":"signed","signers":[{`+tin+`"name":"A"}]}]}`).
+			SignatureStatus(t.Context(), "rq-1")
+		require.NoError(t, err)
+		require.Len(t, got.Documents[0].Signers, 1)
+		assert.Equal(t, Signer{Name: "A"}, got.Documents[0].Signers[0])
+	}
 }

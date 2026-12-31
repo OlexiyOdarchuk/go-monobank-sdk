@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -110,7 +111,9 @@ type Document struct {
 // fewer than 8, has lost them. EDRPOU/Company/Post
 // are populated when the signer signed on behalf of a legal entity.
 type Signer struct {
-	Name       string `json:"name"`
+	Name string `json:"name"`
+	// TIN is empty when the bank did not send it, so a comparison with the
+	// expected person must fail then.
 	TIN        string `json:"tin"`
 	CertSerial string `json:"certSerial"`
 	Signature  string `json:"signature"` // base64
@@ -358,7 +361,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 	if id := strings.TrimSpace(out.RequestID); id != "" && id != requestID {
 		seen.Drop()
 
-		return nil, errors.New("corporate: the response is about another request")
+		return nil, jsonfield.Unusable(errors.New("corporate: the response is about another request"))
 	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return &out, err

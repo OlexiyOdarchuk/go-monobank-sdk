@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -77,7 +78,7 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 	if strings.TrimSpace(out.RequestID) != requestID {
 		seen.Drop()
 
-		return nil, errors.New("corporate: the response is about another request; the operation may have been done, look for the access in Grants")
+		return nil, jsonfield.Unusable(errors.New("corporate: the response is about another request; the operation may have been done, look for the access in Grants"))
 	}
 
 	return &out, nil

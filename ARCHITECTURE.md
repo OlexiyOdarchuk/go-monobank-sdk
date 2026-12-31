@@ -160,9 +160,10 @@ bank checks the signature with the key from the body; they go without `X-Key-Id`
 
 A date that decides access never reads as "without end" when it cannot be read. In
 `GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
-the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
-could be read. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
-access, in `CheckAuth` too: a status answer without any described field is an error (decision of
+the rest of the page is kept; `CheckAuth` and `CheckAuthStatus` judge an answer in the same way, and a
+status whose fields could not be read, or that has a `prolongStatus` without a `validUntil`, is
+`ErrAccessStatusUnreadable` in both; the latter returns what could be read with it. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
+access: a status answer without any described field is an error (decision of
 2026-12-31, as in monobank-rs). A missing `expiresAt` is a pointer to
 the zero time too, with no text: only null means "no expiry" (agreed with monobank-rs).
 

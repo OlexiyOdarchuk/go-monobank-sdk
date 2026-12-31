@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -26,13 +28,15 @@ import (
 // second open request and report work that was done as a failure.
 // After a timeout or a 5xx the request may already be open. So it may after an
 // answer without renameRequest, which is an error wrapping
-// monobank.ErrEmptyResponse: [Client.GetSettings] shows the request in
-// [Settings.RenameRequest]. Another field of an unexpected JSON type reads as
-// absent.
+// monobank.ErrEmptyResponse, and after one whose renameRequest has another name,
+// which may be an older request; that is the same error, with the result beside
+// it. An answer without the name is not an error, as the spec does not require
+// it. [Client.GetSettings] shows the request in [Settings.RenameRequest].
+// Another field of an unexpected JSON type reads as absent.
 //
-// A nil error means only that the bank took the call. The request in the answer can be one
-// that was declined, so check
-// [RenameRequestView.Status] of the result.
+// A nil error means only that the bank took the call. The request in the
+// answer can be one that was declined, so check [RenameRequestView.Status] of
+// the result.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
 	if err := checkCompanyName(name); err != nil {
@@ -55,5 +59,16 @@ func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error)
 		return nil, err
 	}
 
-	return &out, requireRename(seen, &out, "the name change may have been requested")
+	const may = "the name change may have been requested"
+	if err := requireRename(seen, &out, may); err != nil {
+		return &out, err
+	}
+	// The spec does not require the name, so a blank one tells nothing.
+	if got := strings.TrimSpace(out.RenameRequest.Name); got != "" && got != strings.TrimSpace(name) {
+		seen.Drop()
+
+		return &out, renameUnknown(nofield.Error("corporate: the renameRequest of the response has another name"), may)
+	}
+
+	return &out, nil
 }

@@ -13,6 +13,10 @@ type RepeatedError string
 
 func (e RepeatedError) Error() string { return fmt.Sprintf("field %q is repeated", string(e)) }
 
+// UnusableAnswer marks the error for laravelmonobank, as package
+// jsonfield does with its own.
+func (RepeatedError) UnusableAnswer() {}
+
 // Repeated returns a [RepeatedError] if an object of body, valid JSON that
 // decodes into out, a pointer, has a field of out twice, in any letter case as
 // encoding/json reads it. The fields of a [Failure] at the top count too. A

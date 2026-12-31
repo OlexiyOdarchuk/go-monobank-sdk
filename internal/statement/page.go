@@ -153,6 +153,10 @@ func (r refusal) Error() string {
 	return b.String()
 }
 
+// UnusableAnswer marks the error for laravelmonobank, see
+// [jsonfield.Unusable].
+func (r refusal) UnusableAnswer() {}
+
 func (r refusal) Unwrap() error { return bank.ErrStatementRowsUnreadable }
 
 // FieldAt is the first of the fields, for a report.
