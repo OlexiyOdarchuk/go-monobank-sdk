@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Client is a wrapper around the base [monobank.Client] that exposes
@@ -26,7 +28,10 @@ type Client struct {
 //	cli := bank.New()
 //	rates, err := cli.Rates(ctx)
 func New(opts ...monobank.Option) *Client {
-	return &Client{c: monobank.New(opts...)}
+	c := &Client{c: monobank.New(opts...)}
+	undocopt.Install(&c.c, undocumented)
+
+	return c
 }
 
 // Close releases the client's background resources (see
@@ -65,6 +70,7 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 // [ServerKey.ID]. [webhook.Handler] does this automatically.
 // Docs: https://api.monobank.ua/docs/#operation/getServerKey
 func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/sync", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -74,5 +80,12 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	if err := c.c.Do(req, &raw, http.StatusOK); err != nil {
 		return nil, err
 	}
+	switch { // asServerKey returns the error
+	case raw.ServerPubKey == "":
+		_ = seen.Missing("serverPubKey", nil)
+	case strings.TrimSpace(raw.ServerKeyID) == "":
+		_ = seen.Missing("serverKeyId", nil)
+	}
+
 	return raw.asServerKey()
 }

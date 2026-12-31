@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Limits of the payslip schemas in the spec: BatchPayslipRequest.employees
@@ -132,11 +134,11 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	answer, err := c.writePayslips(req)
+	seen, answer, err := c.writePayslips(req)
 	if err != nil {
 		return nil, err
 	}
-	out, err := readPayslipAnswer[uploadAnswer](answer)
+	out, err := readPayslipAnswer[uploadAnswer](seen, answer)
 	if err != nil {
 		return nil, payslipOutcomeError{err}
 	}
@@ -208,6 +210,7 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 	}
 	q := url.Values{}
 	q.Set("period", period)
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payslip-imports/status?"+q.Encode(), http.NoBody)
 	if err != nil {
@@ -217,7 +220,7 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
 		return nil, err
 	}
-	out, err := readPayslipAnswer[importStatusAnswer](answer)
+	out, err := readPayslipAnswer[importStatusAnswer](seen, answer)
 	if err != nil {
 		return nil, err
 	}
@@ -284,11 +287,11 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	answer, err := c.writePayslips(req)
+	seen, answer, err := c.writePayslips(req)
 	if err != nil {
 		return nil, err
 	}
-	out, err := readPayslipAnswer[sendAnswer](answer)
+	out, err := readPayslipAnswer[sendAnswer](seen, answer)
 	if err != nil {
 		return nil, payslipOutcomeError{err}
 	}

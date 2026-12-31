@@ -13,8 +13,12 @@ import (
 	"time"
 )
 
-// maxValues is how many unknown values of one answer are reported at once.
-const maxValues = 4
+// maxValues is how many unknown values of one answer are reported at once,
+// and maxLooked how many different ones are looked at, new or not.
+const (
+	maxValues = 4
+	maxLooked = 256
+)
 
 // Answer is an answer of the bank, or a webhook delivery, that a hook looks
 // at. Its methods build a report when there is something to report, and
@@ -36,7 +40,8 @@ type Answer struct {
 // Values reports the values in v, what the answer was decoded into, that
 // their enums do not know: one report for each path and value, at most four
 // at once. Values that are passed over do not count, so the next answer
-// brings the fifth. An empty string is not reported, one of spaces is.
+// brings the fifth, but only the first 256 of them all are looked at. An
+// empty string is not reported, one of spaces is.
 //
 // v has the names of the answer's body in its JSON tags: the response type
 // itself, not a list taken out of it.
@@ -51,6 +56,14 @@ func (a Answer) Unparsed(err error) {
 	Guard(a.Logger, func() { a.unparsed(thisProcess(), err) })
 }
 
+// Missing gives the warn for an answer without the field at path, which the
+// call was made for; "null" and blank count as missing too. path has the
+// names of the model, with "[]" for an element of a list. A report has no
+// place for it, so neither OnReport nor the report server gets one.
+func (a Answer) Missing(path string) {
+	Guard(a.Logger, func() { a.missing(thisProcess(), path) })
+}
+
 // Status reports an error answer that [Endpoint.Unexpected] says is worth
 // one.
 func (a Answer) Status(e Endpoint, knownFormat bool) {
@@ -62,6 +75,13 @@ func (a Answer) values(p process, v any) {
 		a.Seen = func() SeenParts { return *s }
 		a.report(p, news)
 	}
+}
+
+// Unknown reports whether v has a value that its enum does not know. An
+// answer without one, as nearly all are, costs only this.
+func (r *Registry) Unknown(v any) bool {
+	return v != nil && !r.plan(reflect.TypeOf(v)).walk(reflect.ValueOf(v), make([]string, 0, 16),
+		func(reflect.Type, []string, string) bool { return false })
 }
 
 // found is an unknown value of an answer. value is "" when nothing may be
@@ -85,23 +105,27 @@ func (a Answer) look(p process, v any) (news []found, s *SeenParts) {
 	}
 	var here map[[2]string]struct{}
 	plan.walk(reflect.ValueOf(v), make([]string, 0, 16), func(enum reflect.Type, segs []string, value string) bool {
+		segs = Path{segs}.shown().segs
 		path := Path{segs}.String()
-		if a.Models.withheld(enum, path) {
-			value = "" // all of them give one report
-		}
-		if _, ok := here[[2]string{path, value}]; ok {
+		at := [2]string{path, value}
+		if _, ok := here[at]; ok {
 			return true
 		}
 		if s == nil {
 			parts := a.Seen()
 			s, here = &parts, map[[2]string]struct{}{}
 		}
-		here[[2]string{path, value}] = struct{}{}
-		if key := a.key(UnknownValue, s, path, value); !passOver(p, key) {
+		here[at] = struct{}{}
+		if a.Models.withheld(enum, path) {
+			value = "" // all of them give one report
+		}
+		key := a.key(UnknownValue, s, path, value)
+		again := slices.ContainsFunc(news, func(n found) bool { return n.key == key })
+		if !again && !passOver(p, key) {
 			news = append(news, found{enum, Path{slices.Clone(segs)}, value, key})
 		}
 
-		return len(news) < maxValues
+		return len(news) < maxValues && len(here) < maxLooked
 	})
 
 	return news, s
@@ -150,6 +174,15 @@ func (a Answer) status(p process, e Endpoint, knownFormat bool) {
 		return
 	}
 	a.publish(p, a.Models.UnexpectedStatus(a.Where, a.Action, s.Seen()), key)
+}
+
+func (a Answer) missing(p process, path string) {
+	s := a.Seen()
+	key := a.key(Unparsed, &s, "missing", path)
+	if b, ok := recall(key); ok && !pending(b.sig, b.value, p.now, Settings{}).warn || !ok && !room(p.now) {
+		return
+	}
+	a.publish(p, a.Models.missing(a.Where, a.Action, s.Seen(), path), key)
 }
 
 func (a Answer) publish(p process, rep *Report, key answerKey) {

@@ -258,13 +258,17 @@ func callWith(ctx context.Context, m reflect.Value) error {
 	out := call(args)
 	last := out[len(out)-1]
 	if last.Kind() == reflect.Func { // an iterator
-		for _, e := range last.Seq2() {
+		for v, e := range last.Seq2() {
+			results = append(results, v.Interface())
 			if err, _ := e.Interface().(error); err != nil {
 				return err
 			}
 		}
 
 		return nil
+	}
+	for _, v := range out[:len(out)-1] {
+		results = append(results, v.Interface())
 	}
 	err, _ := last.Interface().(error)
 
@@ -310,7 +314,14 @@ func on[C any](f func(ctx context.Context, c C) error) func(context.Context, any
 	return func(ctx context.Context, c any) error { return f(ctx, c.(C)) }
 }
 
-func errOf[T any](_ T, err error) error { return err }
+// results are what the last calls returned besides their errors.
+var results []any
+
+func errOf[T any](v T, err error) error {
+	results = append(results, v)
+
+	return err
+}
 
 // calls are the methods that refuse the arguments of fill, and those whose
 // path depends on an argument.
@@ -482,7 +493,8 @@ func calls(csr string) map[string]func(context.Context, any) error {
 			return errOf(c.Transactions(ctx, callID, transactions))
 		}),
 		"openbanking.Client.TransactionsAll": on(func(ctx ctx, c *openbanking.Client) error {
-			for _, err := range c.TransactionsAll(ctx, callID, transactions) {
+			for v, err := range c.TransactionsAll(ctx, callID, transactions) {
+				results = append(results, v)
 				if err != nil {
 					return err
 				}

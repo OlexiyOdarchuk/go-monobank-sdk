@@ -19,8 +19,8 @@ const maxShapeDepth = 32
 // keeps the keys that are JSON names of the model at that place, in the
 // model's order, and merges every other key into one "?" after them. An
 // array merges its elements into one. Values of several types at one
-// place merge into a union of the types. A field in sensitiveNames is always
-// shown as a string, whatever came.
+// place merge into a union of the types. A hidden field, one in
+// sensitiveNames, is always shown as a string.
 type shape struct {
 	types  JSONType
 	fields []*shapeField
@@ -144,8 +144,10 @@ func (r *shapeReader) object(n *node, s *shape, depth int) error {
 			child = n.elem
 		}
 		val := s.field(name, order)
-		if index(sensitiveNames, name) >= 0 {
-			val.types, val = String, &shape{}
+		// By the key as it came: it may be one of a map, or unknown here.
+		if sensitiveKey(key) {
+			val.types |= String
+			val = &shape{}
 		}
 		if err := r.value(child, val, depth+1); err != nil {
 			return err
