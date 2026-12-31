@@ -48,5 +48,15 @@ func isLocked(err error) bool {
 // open for writing, as NFS wants for an exclusive lock.
 func needsWriting(err error) bool { return errors.Is(err, syscall.EBADF) }
 
+// noLocks reports whether err of tryLock says that the system or the file
+// system has no locks.
+func noLocks(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.ENOLCK)
+}
+
+// isReadOnly reports whether err of opening a file says that its file system
+// takes no changes.
+func isReadOnly(err error) bool { return errors.Is(err, syscall.EROFS) }
+
 // isHeld is about opening the file, which a lock does not prevent here.
 func isHeld(error) bool { return false }

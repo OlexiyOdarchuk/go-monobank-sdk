@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,12 +29,22 @@ const (
 // else has the lock.
 var errLockHeld = errors.New("locked by another process")
 
+// errNoFile is about what is in the lock file's place, after any links.
+var errNoFile = errors.New("it is no regular file")
+
 // stateLocker takes the lock of a state file with the system's calls, which
 // tests replace.
 type stateLocker struct {
 	open func(path string, flag int, perm os.FileMode) (*os.File, error)
 	try  func(*os.File) error // the system's own error: see isLocked
 }
+
+// noLockError is why no lock can be had where that is known: there are no locks
+// here, or this user may not make the lock file. New then works without one.
+type noLockError struct{ cause error }
+
+func (e *noLockError) Error() string { return e.cause.Error() }
+func (e *noLockError) Unwrap() error { return e.cause }
 
 // lockFile is the open lock file.
 type lockFile struct {
@@ -47,11 +58,11 @@ type lockFile struct {
 // save replaces that file. The path is not cleaned, so that the system finds
 // the directory as it does for the rename of a save.
 //
-// An error with ErrStateFileInUse stops New; any other one means that no
-// lock can be had here.
+// A noLockError is a warning. Any other error stops New: whether another
+// process has the state file is not known then.
 func lockStateFile(path string) (*os.File, error) {
 	if !canLock {
-		return nil, errors.ErrUnsupported
+		return nil, &noLockError{errors.ErrUnsupported}
 	}
 	l := stateLocker{open: os.OpenFile, try: tryLock}
 
@@ -90,9 +101,16 @@ func (l *stateLocker) attempt(path string) (*os.File, error) {
 	case f.readOnly != nil && needsWriting(err):
 		return nil, fmt.Errorf("%w: %q cannot be opened for writing, which its file system needs for a lock: %w",
 			ErrStateFileInUse, path, withoutPath(f.readOnly))
+	case noLocks(err):
+		return nil, &noLockError{err}
 	}
 
-	return nil, err
+	return nil, lockFailed(path, err)
+}
+
+// lockFailed is the error of a lock file that says nothing of who has it.
+func lockFailed(path string, err error) error {
+	return fmt.Errorf("relay: the lock file %q cannot be used: %w", path, withoutPath(err))
 }
 
 // openOrCreate opens the lock file, or creates it when there is none. If
@@ -108,22 +126,45 @@ func (l *stateLocker) openOrCreate(path string) (*lockFile, error) {
 		return &lockFile{File: created}, nil
 	}
 	f, err = l.openExisting(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, createErr
+	switch {
+	case !errors.Is(err, fs.ErrNotExist):
+		return f, err
+	case isHeld(createErr):
+		return nil, errLockHeld
+	case errors.Is(createErr, fs.ErrPermission) || isReadOnly(createErr):
+		// A link that leads to nothing is there all the same.
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return nil, &noLockError{createErr}
+		}
 	}
 
-	return f, err
+	return nil, lockFailed(path, createErr)
 }
 
 // openExisting opens the lock file in any mode the user may: each is enough
 // for a lock on a local disk. A lock over NFS needs writing, so reading only
-// is the last.
+// is the last. Only a refusal is a reason to try the next one. An error with
+// [fs.ErrNotExist] says that there is no lock file.
 func (l *stateLocker) openExisting(path string) (*lockFile, error) {
-	var denied, last error
+	// Before the open, which would wait for the other end of a FIFO. What cannot
+	// be looked at is left to the open.
+	const noFile = fs.ModeDir | fs.ModeNamedPipe | fs.ModeSocket | fs.ModeDevice | fs.ModeCharDevice
+	if info, err := os.Stat(path); err == nil && info.Mode()&noFile != 0 {
+		return nil, lockFailed(path, errNoFile)
+	}
+	var denied, last error // the last refusal for want of permission, and of any kind
 	for _, flag := range []int{os.O_RDWR, os.O_WRONLY, os.O_RDONLY} {
 		f, err := l.open(path, flag, 0)
 		switch {
 		case err == nil && flag == os.O_RDONLY:
+			// A directory can be opened like this, and even locked, if it came
+			// after the look above.
+			if info, err := f.Stat(); err != nil || info.IsDir() {
+				_ = f.Close()
+
+				return nil, lockFailed(path, cmp.Or(err, errNoFile))
+			}
+
 			return &lockFile{File: f, readOnly: last}, nil
 		case err == nil:
 			return &lockFile{File: f}, nil
@@ -133,16 +174,20 @@ func (l *stateLocker) openExisting(path string) (*lockFile, error) {
 			return nil, errLockHeld
 		case errors.Is(err, fs.ErrPermission):
 			denied = err
+		case !isReadOnly(err):
+			return nil, lockFailed(path, err)
 		}
 		last = err
 	}
 	if denied == nil {
-		return nil, last
+		return nil, lockFailed(path, last)
 	}
 	// Denied for the file, or for its directory, where nothing says that
 	// there is one.
-	if _, err := os.Lstat(path); err != nil {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	} else if err != nil {
+		return nil, lockFailed(path, err)
 	}
 
 	return nil, fmt.Errorf("%w: %q exists and cannot be opened: %w", ErrStateFileInUse, path, withoutPath(denied))

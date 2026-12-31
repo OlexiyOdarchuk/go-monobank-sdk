@@ -16,6 +16,8 @@ const (
 	lockfileFailImmediately = 1
 	lockfileExclusiveLock   = 2
 
+	errorInvalidFunction  syscall.Errno = 1
+	errorWriteProtect     syscall.Errno = 19
 	errorSharingViolation syscall.Errno = 32
 	errorLockViolation    syscall.Errno = 33
 )
@@ -44,6 +46,16 @@ func tryLock(f *os.File) error {
 func isLocked(err error) bool {
 	return errors.Is(err, errorLockViolation) || errors.Is(err, syscall.ERROR_IO_PENDING)
 }
+
+// noLocks reports whether err of tryLock says that the system or the file
+// system has no locks.
+func noLocks(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, errorInvalidFunction)
+}
+
+// isReadOnly reports whether err of opening a file says that its disk takes no
+// changes.
+func isReadOnly(err error) bool { return errors.Is(err, errorWriteProtect) }
 
 // needsWriting: a handle for reading is enough here.
 func needsWriting(error) bool { return false }

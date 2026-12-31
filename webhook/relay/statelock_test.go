@@ -614,3 +614,34 @@ func TestSystemWithoutLocksWarnsOnce(t *testing.T) {
 	require.Len(t, errs, 1)
 	assert.ErrorIs(t, errs[0], errors.ErrUnsupported)
 }
+
+// Something at the path of the lock file that is no file stops New before it
+// reads the state file.
+func TestLockPathThatIsNoFile(t *testing.T) {
+	skipWithoutLocks(t)
+	for name, put := range map[string]func(lock string) error{
+		"directory":           func(lock string) error { return os.Mkdir(lock, 0o700) },
+		"directory, readable": func(lock string) error { return os.Mkdir(lock, 0o500) },
+		"looping link":        func(lock string) error { return os.Symlink(filepath.Base(lock), lock) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "relay.json")
+			require.NoError(t, os.WriteFile(path, []byte("no state"), 0o600))
+			if err := put(path + ".lock"); err != nil {
+				t.Skip(err)
+			}
+			var errs []error
+			r, err := stateRelay(t, path, &errs)
+			assert.Nil(t, r)
+			require.ErrorContains(t, err, strconv.Quote(path+".lock"))
+			require.NotErrorIs(t, err, ErrStateFileInUse)
+			assert.Empty(t, errs)
+
+			require.NoError(t, os.Remove(path+".lock"))
+			require.NoError(t, os.Remove(path))
+			r, err = stateRelay(t, path, &errs)
+			require.NoError(t, err)
+			crash(r)
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -132,15 +133,17 @@ func TestStateFileBehindADeniedDirectory(t *testing.T) {
 	assert.NotErrorIs(t, err, fs.ErrNotExist)
 }
 
-// The lock file alone may lead nowhere: that is a lock that cannot be had.
-func TestLockFileThatLeadsNowhereIsOneWarning(t *testing.T) {
+// A lock file that leads nowhere may be made later, as the directory of a state
+// file may: a relay without a lock would not keep out the next one then (#718).
+func TestLockFileThatLeadsNowhere(t *testing.T) {
 	skipWithoutLocks(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "relay.json")
 	symlink(t, filepath.Join(root, "missing", "lock"), path+".lock")
 	var errs []error
 	_, err := stateRelay(t, path, &errs)
-	require.NoError(t, err)
-	require.Len(t, errs, 1)
-	assert.Contains(t, errs[0].Error(), "its lock file")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.NotErrorIs(t, err, ErrStateFileInUse)
+	assert.Contains(t, err.Error(), strconv.Quote(path+".lock"))
+	assert.Empty(t, errs)
 }
