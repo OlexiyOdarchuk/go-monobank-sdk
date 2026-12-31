@@ -229,3 +229,37 @@ func TestPanicOfTheOwnersReaderIsAFailedRead(t *testing.T) {
 		assert.True(t, relayed(t, r, l, stmt("card", "2", 1)))
 	})
 }
+
+// Two checks wait for one read that fails, and both clients leave before it
+// ends. The failure is reported once.
+func TestFailedReadOfTheAccountCheckIsReportedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			time.Sleep(2 * time.Second)
+
+			return nil, errors.New("down")
+		}}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add, API: &APIOptions{
+			IngressURL: "https://relay.example/mono/hook",
+			AccountCheck: &AccountCheck{
+				Options: []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}})},
+			},
+		}}, &attemptLog{answer: answerWith(ok200)})
+		for _, token := range []string{ownerToken, otherToken} {
+			go checkToken(r, token) // gives up after 1 s
+		}
+		time.Sleep(3 * time.Second)
+		assert.Equal(t, reportClientID+"\n", log.text())
+		assert.Equal(t, int32(1), info.reads.Load())
+	})
+}
+
+// The owner's ids do not take places among the last 1024 of other people.
+func TestOwnersAccountIsNotKeptAsSomeoneElses(t *testing.T) {
+	l := &attemptLog{answer: answerWith(ok200)}
+	r := newRelay(t, Options{Owner: &fakeInfo{answer: ownerInfo}}, l)
+	require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("card", "1", 1))))
+	require.NoError(t, r.Shutdown(t.Context()))
+	assert.False(t, r.owner.notOwner.has("card"))
+}
