@@ -57,8 +57,68 @@ func TestNew_addressMayBeReadAsAnother(t *testing.T) {
 		})
 	}
 	for _, tc := range slices.Concat(webhookurltest.Allowed, webhookurltest.AllowedNonASCII) {
-		_, err := New(Options{AnyAccount: true, Targets: []Target{{URL: tc.URL}}, API: &APIOptions{IngressURL: tc.URL}})
+		_, err := New(Options{AnyAccount: true, Targets: []Target{{URL: tc.URL}}})
 		assert.NoError(t, err, tc.Name)
+	}
+	for _, tc := range webhookurltest.Allowed {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: tc.URL}})
+		assert.NoError(t, err, tc.Name)
+	}
+}
+
+// The host and port of the relay's own address are written as for a target
+// registered over HTTP. Which address or port it is does not matter.
+func TestNew_ingressHostAndPortAsWritten(t *testing.T) {
+	const (
+		ascii  = "the host must be ASCII, a name in its xn-- form"
+		ipv6   = "the host must be an IPv6 address in canonical form"
+		name   = "the host must be a DNS name or an IP address in canonical form"
+		port   = "the port must be from 1 to 65535, without a leading zero"
+		noPort = "the port is empty"
+	)
+	for raw, rule := range map[string]string{
+		"https://приклад.укр/s3cret":               ascii,
+		"http://приклад.укр/s3cret":                ascii,
+		"https://relay.bücher.example:8443/s3cret": ascii,
+		"https://e\u212aample.com/s3cret":          ascii,
+		"https://\u0130ngress.example/s3cret":      ascii,
+		"https://[2606:4700:0:0::1111]/s3cret":     ipv6,
+		"https://[2606:4700::0:1111]/s3cret":       ipv6,
+		"http://[0:0:0:0:0:0:0:1]:8080/s3cret":     ipv6,
+		"https://relay_1.example/s3cret":           name,
+		"https://-relay.example/s3cret":            name,
+		"https://relay.example:0443/s3cret":        port,
+		"https://relay.example:08443/s3cret":       port,
+		"http://10.0.0.1:080/s3cret":               port,
+		"https://relay.example:/s3cret":            noPort,
+		"https://[2606:4700::1111]:/s3cret":        noPort,
+
+		"https://xn--80aikifvh.xn--j1amh/s3cret":     "",
+		"https://relay.example/приклад/s3cret?a=укр": "",
+		"https://[2606:4700::1111]/s3cret":           "",
+		"https://[2606:4700::ABCD]:8443/s3cret":      "",
+		"https://relay.example./s3cret":              "",
+		"HTTPS://Relay.EXAMPLE/s3cret":               "",
+		"http://relay.example:80/s3cret":             "",
+		"https://relay.example:1/s3cret":             "",
+		"https://relay.example:1024/s3cret":          "",
+		"https://relay.example:65535/s3cret":         "",
+		"http://localhost:8080/s3cret":               "",
+		"http://127.0.0.1:8080/s3cret":               "",
+		"http://[::1]:8080/s3cret":                   "",
+		"http://10.1.2.3/s3cret":                     "",
+		"http://192.168.0.1/s3cret":                  "",
+		"https://[fd00::1]/s3cret":                   "",
+	} {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: raw}})
+		if rule == "" {
+			assert.NoError(t, err, raw)
+
+			continue
+		}
+		require.ErrorIs(t, err, ErrInvalidAPIOptions, raw)
+		assert.ErrorContains(t, err, "IngressURL: "+rule, raw)
+		assert.NotContains(t, err.Error(), webhookurltest.Secret)
 	}
 }
 
