@@ -161,6 +161,7 @@ func TestRange_fullPageWithoutATime(t *testing.T) {
 		assert.Equal(t, n < bank.StatementMaxRows, only)
 		assert.Equal(t, 1, calls)
 		require.Error(t, err)
+		require.NotErrorIs(t, err, bank.ErrStatementOverflow, "no second is known to be full")
 	}
 }
 

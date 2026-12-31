@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
@@ -78,6 +77,12 @@ func has(set map[string]struct{}, key string) bool {
 	return ok
 }
 
+func samePage(a, b *rowerr.List[Contact]) bool {
+	return slices.Equal(a.Rows, b.Rows) && slices.EqualFunc(a.Lost, b.Lost, func(x, y rowerr.Lost) bool {
+		return x.Index == y.Index && bytes.Equal(x.Raw, y.Raw)
+	})
+}
+
 // walkContacts reads the pages of a contact list with fetch.
 func (c *Client) walkContacts(ctx context.Context, pageSize int,
 	fetch func(limit, offset int) (*contactsAnswer, error)) iter.Seq2[Contact, error] {
@@ -88,10 +93,10 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 		given := make(map[string]struct{})      // the ids yielded
 		withoutID := make(map[Contact]struct{}) // the contacts without an id yielded
 		lost := make(map[string]struct{})       // the text of the rows that cannot be read
-		var previous []json.RawMessage
+		previous := new(rowerr.List[Contact])
 		repeats := 0 // pages in a row that equal the one before them
 		stale := 0   // pages in a row without a new contact
-		for offset := 0; ; offset += len(previous) {
+		for offset := 0; ; offset += previous.Len() {
 			if err := nilctx.Err(ctx); err != nil {
 				_ = yield(Contact{}, err)
 				return
@@ -101,8 +106,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				_ = yield(Contact{}, err)
 				return
 			}
-			raw := page.Contacts.Raw
-			if len(raw) == 0 {
+			if page.Contacts.Len() == 0 {
 				if page.HasMore != nil && *page.HasMore {
 					_ = yield(Contact{}, nofield.Error(fmt.Sprintf(
 						"business: contacts: an empty page at offset %d, but hasMore is true", offset)))
@@ -112,7 +116,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 			// One repeat can be right: the list moved by one contact, or
 			// contacts without an id are alike. After a second one the server
 			// is taken to ignore the offset, and the walk would never end.
-			if slices.EqualFunc(raw, previous, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+			if samePage(&page.Contacts, previous) {
 				repeats++
 			} else {
 				repeats = 0
@@ -141,8 +145,8 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 					return
 				}
 			}
-			for _, row := range rowerr.Of(lostRows("contacts", page.Contacts.Lost)) {
-				if text := string(raw[row.Index]); !has(lost, text) {
+			for i, row := range rowerr.Of(lostRows("contacts", page.Contacts.Lost)) {
+				if text := string(page.Contacts.Lost[i].Raw); !has(lost, text) {
 					lost[text] = struct{}{}
 					stale = 0
 				}
@@ -153,7 +157,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 			// Without hasMore a page that is not full is the last one. With
 			// pageSize 0 or less the bank's default applies, the size of a
 			// full page is not known, and every page may be one.
-			more := len(raw) >= pageSize
+			more := page.Contacts.Len() >= pageSize
 			if page.HasMore != nil {
 				more = *page.HasMore
 			}
@@ -166,7 +170,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 					"business: contacts: %d pages in a row without a new contact, up to offset %d", stale, offset)))
 				return
 			}
-			previous = raw
+			previous = &page.Contacts
 		}
 	}
 }

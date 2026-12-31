@@ -593,7 +593,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 				}
 			}
 
-			return &statementPage{items: page, rows: make([]json.RawMessage, len(page))}, nil
+			return &statementPage{items: page, came: len(page)}, nil
 		}
 		var got []StatementItem
 		for item, err := range w.run {
@@ -693,6 +693,33 @@ func TestStatementAll_unreadableRowsProperty(t *testing.T) {
 		}
 	}
 	assert.Greater(t, paged, 100)
+}
+
+// The number of a row without a time counts the unreadable rows before it, and
+// one of the second before the period is nobody's loss.
+func TestStatementAll_numbersOfUnreadableRows(t *testing.T) {
+	body := fmt.Sprintf(`[{"id":"early","time":%d},null,{"id":"x","time":%d},{"id":"y","amount":1},{"id":"z","amount":1}]`, t0-1, t0)
+	got := drain(clientAnswering(t, body).StatementAll(context.Background(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+	var rows []int
+	for _, err := range got.errs {
+		row, ok := errors.AsType[*monobank.RowError](err)
+		require.True(t, ok)
+		rows = append(rows, row.Index)
+	}
+	assert.Equal(t, []int{1, 2, 3, 4}, rows)
+}
+
+// A full page of one second may hide what is before it, also when the operation
+// there cannot be read.
+func TestStatementAll_unreadableRowHiddenBeforeACrowdedSecond(t *testing.T) {
+	bank := newFakeBank(t, []fakeRow{{id: "hidden", ts: t0 + 1, fields: `"id":"hidden"`}}, rowsAt("burst", t0+5, StatementMaxLimit))
+	bank.newestFirst = true
+	got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+5, 0), 0), false)
+	require.Len(t, got.errs, 1)
+	require.ErrorIs(t, got.errs[0], ErrStatementOrder)
+	assert.Empty(t, got.ids)
 }
 
 // Nothing tells where such a page ends, so the rest cannot be asked for.

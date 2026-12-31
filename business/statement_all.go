@@ -240,7 +240,7 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 			_ = yield(StatementItem{}, err)
 			return
 		}
-		full := len(answer.rows) >= limit
+		full := answer.came >= limit
 		if full && len(raw) == 0 && limit < StatementMaxLimit {
 			limit = StatementMaxLimit
 			continue
@@ -356,7 +356,7 @@ func (p *statementPage) placed(lo, hi, reqLo, reqHi int64) (StatementItems, []*m
 		var row struct {
 			Time *epoch.Seconds `json:"time"`
 		}
-		if json.Unmarshal(p.rows[l.Index], &row) != nil || row.Time == nil {
+		if json.Unmarshal(l.Raw, &row) != nil || row.Time == nil {
 			return false
 		}
 		at := row.Time.Unix()

@@ -131,6 +131,7 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		"past, no rows, from 0":           {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 1))}, "a", ""},
 		"past, no number":                 {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`, "b")}, "a", pages},
 		"past, no number, one given":      {1, []string{pageBody(paging(1, 5), "a", "b"), pageBody(`{"totalPages":1}`, "b")}, "ab", ""},
+		"past, no number, an early one":   {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 5), "b"), pageBody(`{"totalPages":1}`, "a")}, "ab", ""},
 		"past, no number, one is new":     {1, []string{pageBody(paging(1, 5), "a", "b"), pageBody(`{"totalPages":1}`, "b", "c")}, "ab", pages},
 		"past, no number, no rows":        {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`)}, "a", ""},
 		"started past, no number":         {5, []string{pageBody(`{"totalPages":3}`, "a")}, "", pages},

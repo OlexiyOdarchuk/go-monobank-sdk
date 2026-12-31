@@ -356,3 +356,19 @@ func TestContactsWalk_unreadableProperty(t *testing.T) {
 		require.Equal(t, bad, lost, "seed %d", seed)
 	}
 }
+
+// Pages of unreadable contacts, each another one, are no walk in place.
+func TestContactsWalk_manyUnreadablePages(t *testing.T) {
+	const pages = maxStalePages + 5
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[[%d]]}`, offset+1 < pages, offset)
+	})
+	n := 0
+	for _, err := range c.ContactsAll(t.Context(), 1) {
+		_, ok := errors.AsType[*monobank.RowError](err)
+		require.True(t, ok, "%v", err)
+		n++
+	}
+	assert.Equal(t, pages, n)
+}

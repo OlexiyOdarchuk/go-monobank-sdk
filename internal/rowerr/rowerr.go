@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -30,6 +31,8 @@ type Lost struct {
 	Missing bool
 	// Err says what is wrong, for the text of the error, without a value.
 	Err error
+	// Raw is the row as it came, for a caller that compares two of them.
+	Raw json.RawMessage
 }
 
 // Rows are the errors for the rows of one list that were left out.
@@ -147,23 +150,35 @@ type List[T any] struct {
 	Rows []T
 	// Lost are the others.
 	Lost []Lost
-	// Raw are all of them as they came.
-	Raw []json.RawMessage
 }
+
+// Len is the number of rows that came.
+func (l *List[T]) Len() int { return len(l.Rows) + len(l.Lost) }
 
 // UnmarshalJSON fails only for what is no array; null leaves Rows nil.
 func (l *List[T]) UnmarshalJSON(data []byte) error {
 	*l = List[T]{}
-	if err := jsonfield.Unmarshal(data, &l.Raw); err != nil {
-		return err
-	}
-	if l.Raw == nil {
+	// Most answers have no such row, and then one pass is enough. A pointer
+	// tells null, which leaves a struct as it was.
+	var whole []*T
+	if json.Unmarshal(data, &whole) == nil && !slices.ContainsFunc(whole, func(row *T) bool { return row == nil || lacks(row) != "" }) {
+		if whole != nil {
+			l.Rows = make([]T, len(whole))
+		}
+		for i, row := range whole {
+			l.Rows[i] = *row
+		}
+
 		return nil
 	}
-	l.Rows = make([]T, 0, len(l.Raw))
-	for i, raw := range l.Raw {
+	var raws []json.RawMessage
+	if err := jsonfield.Unmarshal(data, &raws); err != nil {
+		return err
+	}
+	l.Rows = make([]T, 0, len(raws))
+	for i, raw := range raws {
 		var row T
-		lost := Lost{Index: i}
+		lost := Lost{Index: i, Raw: raw}
 		if lost.Err = NotObject(raw); lost.Err != nil {
 			l.Lost = append(l.Lost, lost)
 
@@ -171,8 +186,8 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 		}
 		if err := jsonfield.Unmarshal(raw, &row); err != nil {
 			lost.Field, lost.Err = FieldOf(err), err
-		} else if r, ok := any(&row).(Lacker); ok && r.Lacks() != "" {
-			lost.Field, lost.Missing = r.Lacks(), true
+		} else if missing := lacks(&row); missing != "" {
+			lost.Field, lost.Missing = missing, true
 			lost.Err = errors.New("no " + lost.Field)
 		}
 		if lost.Err != nil {
@@ -184,6 +199,14 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+func lacks(row any) string {
+	if r, ok := row.(Lacker); ok {
+		return r.Lacks()
+	}
+
+	return ""
 }
 
 // LogValue and Format mask the rows, which are as the bank sent them.

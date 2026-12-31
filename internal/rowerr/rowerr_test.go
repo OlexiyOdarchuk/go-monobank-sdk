@@ -20,7 +20,9 @@ func rows(t *testing.T, body string) error {
 		ID int `json:"id"`
 	}]
 	require.NoError(t, json.Unmarshal([]byte(body), &l))
-	assert.Len(t, l.Raw, len(l.Rows)+len(l.Lost))
+	for _, lost := range l.Lost {
+		assert.NotEmpty(t, lost.Raw)
+	}
 
 	return New("list", l.Lost, "p: ", func(l Lost) error { return fmt.Errorf("%wrow %d: %w", errRow, l.Index, l.Err) })
 }

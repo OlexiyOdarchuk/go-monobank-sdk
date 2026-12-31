@@ -2,7 +2,6 @@ package business
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -54,8 +53,8 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 type statementPage struct {
 	items StatementItems
 	lost  []rowerr.Lost
-	// rows are all of them as they came.
-	rows []json.RawMessage
+	// came is the number of rows, the lost ones included.
+	came int
 }
 
 func (c *Client) statementPage(ctx context.Context, account string, from, to time.Time,
@@ -112,7 +111,7 @@ func (c *Client) statementPage(ctx context.Context, account string, from, to tim
 	}
 	_ = seen.Rows(lostRows("", list.Lost)) // the caller makes it again
 
-	return &statementPage{out, list.Lost, list.Raw}, nil
+	return &statementPage{out, list.Lost, list.Len()}, nil
 }
 
 // StatementMaxLimit is the largest limit the spec allows for

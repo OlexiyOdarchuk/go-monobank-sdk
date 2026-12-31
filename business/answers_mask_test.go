@@ -2,7 +2,6 @@ package business
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"testing"
@@ -22,7 +21,7 @@ func TestAnswerTypesAreMasked(t *testing.T) {
 		statementRow{StatementItem: item},
 		statementKey{item: item, debit: StatementUltimateDebit{Name: "MARK"}},
 		contactsAnswer{Contacts: rowerr.List[Contact]{Rows: Contacts{{ID: "MARK"}}}},
-		rowerr.List[Contact]{Raw: []json.RawMessage{[]byte(`"MARK"`)}},
+		rowerr.List[Contact]{Lost: []rowerr.Lost{{Raw: []byte(`"MARK"`)}}},
 		recipientsAnswer{SalaryRegistryRecipientSearchResponse: SalaryRegistryRecipientSearchResponse{RegistryID: "MARK"}},
 		statementPage{items: StatementItems{item}},
 		uploadAnswer{BatchPayslipResponse: BatchPayslipResponse{Period: "MARK"}},
