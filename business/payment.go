@@ -102,7 +102,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //
 // The spec gives Receiver.EDRPOU and Receiver.Name no form, so only the two
 // swapped are refused: a name that is nothing but 8 to 10 digits, and a code
-// without a digit, unless it is all Latin letters, as a passport number may be.
+// without a digit, unless it is all Latin letters. Such a code goes to the bank,
+// which decides: for now it cannot prepare a payment to a recipient by an
+// identity document (monobank staff, API developers' chat, December 2026).
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
 // If it has the id too, also before the place where the answer broke off, the
