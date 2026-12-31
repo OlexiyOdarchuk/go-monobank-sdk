@@ -575,10 +575,17 @@ one.
   that status, and an unknown status is none. `RenameCancel` needs `canceled`. The letter case does
   not matter. `IsSigned` is false while a listed signer lacks `tin` or `signature`.
 - A field that the SDK reads and that comes twice in one object, in any letter case as `encoding/json`
-  reads it, is an error in every answer of a package (`lenient.Repeated`): which value the bank means is
-  not known. The three error fields count in every answer. In a row of a list it costs that row. After a write the
-  error says that it may have been done, and the result with the id comes beside it if the id came once.
-  A repeated key that the SDK does not read is no error, and no report is made of either. One cheap pass
+  reads it, is an error in every answer of a package (`lenient.Repeated`): which value the bank means
+  is not known. The three error fields count at the top of every answer, and in a row only if its
+  model has them. An id that `acquiring` compares with the one asked for counts too, also when the
+  result has no field for it. If a value of a repeated error field at the top is filled, the answer is
+  the bank's refusal, an `APIError` with the last filled one, and the empty ones do not matter; if all
+  are empty, it is the error of the repeated field, as it always is where the errCode is data. In a
+  row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
+  merchant's own data (decision of 2026-12-31). A type with its own decoder names what it reads by
+  `ReadsAs` or `ChecksRepeats`, or is reviewed in `decoders_test.go`. After a write the error says
+  that it may have been done, and the result with the id comes beside it if the id came once. A
+  repeated key that the SDK does not read is no error, and no report is made of either. One cheap pass
   over the bytes tells whether an answer can have such a key at all, so nearly every answer is decoded
   as before. `Client.Do` with a type of the application does not look for them.
 - `openbanking` reports a field the spec requires that is missing, null or blank

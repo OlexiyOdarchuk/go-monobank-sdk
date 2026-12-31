@@ -42,7 +42,7 @@ const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example"
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
 	"found":true,"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
-	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
+	"cancelList":[{"status":"success","amount":1,"ccy":980}],"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
 	"installment.ReturnOrder":           `"status":"OK"`,
@@ -181,6 +181,31 @@ func checkErrCodeInSuccess(t *testing.T) {
 				require.Error(t, err, name)
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
 				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
+			}
+			// Repeated, it is a refusal if any of the values is filled, and the last
+			// filled one is the code (decision of 2026-12-31).
+			for _, tc := range []struct{ first, second, code string }{
+				{`"Q7"`, `""`, "Q7"}, {`""`, `"Q7"`, "Q7"}, {`"Q7"`, `null`, "Q7"}, {`null`, `"Q7"`, "Q7"},
+				{`"Q6"`, `"Q7"`, "Q7"}, {`""`, `""`, ""}, {`""`, `null`, ""},
+			} {
+				body := `{"errCode":` + tc.first + `,` + good + `,"errCode":` + tc.second + "}"
+				if notAnObject[name] {
+					if tc.code == "" {
+						continue
+					}
+					body = `{"errCode":` + tc.first + `,"other":1,"errCode":` + tc.second + "}"
+				}
+				err, code := ask(body)
+				require.Error(t, err, "%s: %s", name, body)
+				assert.Equal(t, wantNotes, saidOf(name, err), "%s, %s: %v", name, body, err)
+				if tc.code == "" || data {
+					assert.Empty(t, code, "%s: %s", name, body)
+					require.ErrorContains(t, err, `field "`+field+`" is repeated`, "%s: %s", name, body)
+
+					continue
+				}
+				assert.Equal(t, tc.code, code, "%s, %s: %v", name, body, err)
+				assert.NotContains(t, err.Error(), "is repeated", name)
 			}
 			for _, value := range []string{`null`, `""`, `" "`, `false`, `[]`, `{}`, `[null,{"a":[false," "]}]`} {
 				if !notAnObject[name] {

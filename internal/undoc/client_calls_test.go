@@ -195,6 +195,7 @@ type answerer struct {
 	client undoc.Client
 	by     string
 	answer answerFunc
+	change func(by, body string) string // of the answer to the method by, if not nil
 	left   int
 	cancel context.CancelFunc
 
@@ -231,6 +232,9 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	a.left--
 	status, body = a.answer(maxRequests-a.left, body, status)
+	if a.change != nil {
+		body = a.change(a.by, body)
+	}
 	if a.left <= 0 {
 		a.cancel() // ends a poll and an iteration over pages
 	}
@@ -327,6 +331,13 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 // callAllBut is callAll without the methods in skip.
 func callAllBut(t *testing.T, csr string, reporting bool, skip map[string]bool, answer answerFunc) map[string]outcome {
 	t.Helper()
+
+	return callWithEach(t, csr, reporting, skip, &answerer{answer: answer})
+}
+
+// callWithEach is callAllBut with the transport a.
+func callWithEach(t *testing.T, csr string, reporting bool, skip map[string]bool, a *answerer) map[string]outcome {
+	t.Helper()
 	installed := undocopt.Of
 	defer func() { undocopt.Of = installed }()
 	if !reporting {
@@ -334,7 +345,6 @@ func callAllBut(t *testing.T, csr string, reporting bool, skip map[string]bool, 
 	}
 	all := map[string]outcome{}
 	synctest.Test(t, func(t *testing.T) {
-		a := &answerer{answer: answer}
 		own := calls(csr)
 		// These answers have to be about what was asked for.
 		own["acquiring.Client.InvoiceStatus"] = on(func(ctx context.Context, c *acquiring.Client) error {

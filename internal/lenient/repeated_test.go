@@ -1,9 +1,11 @@
 package lenient
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -140,4 +142,44 @@ func TestUnmarshal_keepsTheOthers(t *testing.T) {
 	err := Unmarshal([]byte(`{"id":1,"kind":2,"KIND":3,"rows":[{"id":4,"id":5,"kind":6}]}`), &out)
 	require.EqualError(t, err, `field "kind" is repeated`)
 	assert.Equal(t, tree{ID: json.RawMessage("1"), Rows: []tree{{Kind: json.RawMessage("6")}}}, out)
+}
+
+// The error codes count in an answer, in a row only if the model has them.
+func TestRepeatedInRow(t *testing.T) {
+	type row struct {
+		ID string `json:"id"`
+	}
+	type coded struct {
+		ErrCode string `json:"errCode"`
+	}
+	const twice = `{"id":"a","errCode":"","ERRCODE":""}`
+	require.EqualError(t, Repeated([]byte(twice), new(row)), `field "errCode" is repeated`)
+	require.NoError(t, RepeatedInRow([]byte(twice), new(row)))
+	require.EqualError(t, RepeatedInRow([]byte(twice), new(coded)), `field "errCode" is repeated`)
+	require.EqualError(t, RepeatedInRow([]byte(`{"id":"a","Id":"b"}`), new(row)), `field "id" is repeated`)
+
+	var got row
+	require.NoError(t, UnmarshalRow([]byte(twice), &got))
+	assert.Equal(t, row{"a"}, got)
+	require.Error(t, Unmarshal([]byte(twice), &got))
+	require.NoError(t, IntoRow(&got).UnmarshalJSON([]byte(twice)))
+	require.Error(t, Into(&got).UnmarshalJSON([]byte(twice)))
+}
+
+// Data nested deeper than encoding/json reads is not kept track of, and at that
+// depth a repeated field is still found.
+func TestRepeated_deep(t *testing.T) {
+	deep := bytes.Repeat([]byte{'['}, 8<<20)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	require.NoError(t, Repeated(deep, new(struct{})))
+	runtime.ReadMemStats(&after)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
+
+	const nested = 10_000 - 1 // in the object
+	body := `{"x":` + strings.Repeat("[", nested) + strings.Repeat("]", nested) + `,"a":1,"a":2}`
+	require.True(t, json.Valid([]byte(body)))
+	require.Error(t, Repeated([]byte(body), new(struct {
+		A int `json:"a"`
+	})))
 }

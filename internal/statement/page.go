@@ -75,7 +75,7 @@ func (p *Page) oneByOne(data []byte) error {
 	p.Rows = make(bank.Transactions, 0, len(rows))
 	for i, raw := range rows {
 		var good pageRow // most rows are
-		if lenient.Repeated(raw, &good.tx) == nil && json.Unmarshal(raw, &good) == nil && good.missing == "" {
+		if lenient.RepeatedInRow(raw, &good.tx) == nil && json.Unmarshal(raw, &good) == nil && good.missing == "" {
 			p.Rows = append(p.Rows, good.tx)
 
 			continue
@@ -105,14 +105,14 @@ func readRow(raw json.RawMessage) (tx bank.Transaction, dropped []lenient.Left, 
 	if err := rowerr.NotObject(raw); err != nil {
 		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
 	}
-	if err := lenient.Repeated(raw, &tx); err != nil {
+	if err := lenient.RepeatedInRow(raw, &tx); err != nil {
 		lenient.Fill(raw, &tx) // for the time
 
 		return bank.Transaction{}, nil, &lostRow{
 			Lost: rowerr.Lost{Field: rowerr.FieldOf(err), Err: err}, at: tx.Time, timed: !tx.Time.IsZero(),
 		}
 	}
-	in := lenient.Into(&tx)
+	in := lenient.IntoRow(&tx)
 	if err := in.UnmarshalJSON(numericCurrency(raw)); err != nil {
 		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
 	}

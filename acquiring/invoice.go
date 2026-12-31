@@ -3,6 +3,7 @@ package acquiring
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -160,7 +161,7 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice)
+	return fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice, fieldCancelList)
 }
 
 // CancelInvoice refunds a paid invoice in full. For an amount your code
@@ -482,7 +483,27 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, askedFor{field: fieldInvoiceID, id: invoiceID, rows: "checks"}, "checks", true, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
+	// A row may have the ID too, which [FiscalCheck] does not.
+	type checkRow struct {
+		FiscalCheck
+
+		InvoiceID json.RawMessage `json:"invoiceId"`
+	}
+	checks := func(rows []checkRow) []FiscalCheck {
+		if rows == nil {
+			return nil
+		}
+		out := make([]FiscalCheck, len(rows))
+		for i, row := range rows {
+			out[i] = row.FiscalCheck
+		}
+
+		return out
+	}
+	rows, err := readList(c, req, askedFor{field: fieldInvoiceID, id: invoiceID, rows: "checks"}, "checks", true,
+		func(rows []checkRow) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: checks(rows)} })
+
+	return checks(rows), err
 }
 
 // leavesOpen reports whether err of a request leaves open what the bank did.
@@ -564,7 +585,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	o, err := parseAnswer[ReceiptResponse](a.body, a.cut)
 	var out ReceiptResponse
 	if err == nil {
-		err = askedFor{field: fieldInvoiceID, id: invoiceID}.check(o)
+		err = askedFor{field: fieldInvoiceID, id: invoiceID}.check(a.body, o)
 	}
 	if err == nil {
 		var bad map[string]error

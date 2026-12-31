@@ -1023,7 +1023,7 @@ func decodeAPIError(status int, body []byte) error {
 // parseAPIError fills an [APIError] from whatever fields body has. The
 // code is read by [lenient.ReadFailure], so a number keeps the text it was
 // written with, and a repeated key gives the code of its last
-// occurrence, whatever type the earlier ones had.
+// occurrence that is filled.
 func parseAPIError(status int, body []byte) *APIError {
 	var e APIError
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original

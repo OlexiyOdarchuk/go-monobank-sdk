@@ -131,5 +131,5 @@ func knownError(body []byte) bool {
 		return false
 	}
 
-	return known.ErrCode != "" || known.ErrText != "" || known.ErrorDescription != ""
+	return known.ErrCode.Text != "" || known.ErrText != "" || known.ErrorDescription != ""
 }

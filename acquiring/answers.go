@@ -175,10 +175,18 @@ func (a askedFor) name() string {
 	return a.id
 }
 
-// check returns an error if o has the ID of something else. An ID of the bank is
-// compared exactly, letter case included. One that did not come is no error here: [object.need] is for those
-// that the spec promises.
-func (a askedFor) check(o object) error {
+// check returns an error if o, the object of body, has the ID of something else,
+// or has the ID twice. An ID of the bank is compared exactly, letter case
+// included. One that did not come is no error here: [object.need] is for those
+// that the spec promises. A row with the ID twice is passed over: [readRows]
+// leaves it out.
+func (a askedFor) check(body []byte, o object) error {
+	if a.repeatedIn(body) {
+		return undecodable(lenient.RepeatedError(a.field))
+	}
+	if a.part != "" && a.repeatedIn(o.field(a.part)) {
+		return undecodable(lenient.RepeatedError(a.part + "." + a.field))
+	}
 	if a.id == "" || a.field == "" {
 		return nil
 	}
@@ -206,6 +214,16 @@ func (a askedFor) check(o object) error {
 	}
 
 	return nil
+}
+
+// repeatedIn reports whether body, a JSON object, has the ID twice.
+func (a askedFor) repeatedIn(body []byte) bool {
+	if a.id == "" || a.field == "" || len(body) == 0 {
+		return false
+	}
+	_, twice := fieldsUpTo(body, 0)
+
+	return twice[foldedName(a.field)]
 }
 
 // object is a JSON object of an answer with its fields not decoded yet.
@@ -294,13 +312,13 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 	}
 	if jsonfield.Whole(a.body) {
 		o, twice := fieldsUpTo(a.body, 0)
-		for _, name := range []string{asked.field, "errCode", "errorCode", "errorDescription"} {
+		for _, name := range []string{"errCode", "errorCode", "errorDescription"} {
 			if twice[foldedName(name)] {
 				return mayBeDone(asked.name(), undecodable(lenient.RepeatedError(name)))
 			}
 		}
 
-		return mayBeDone(asked.name(), asked.check(o))
+		return mayBeDone(asked.name(), asked.check(a.body, o))
 	}
 	why := a.cut
 	if why == nil {
@@ -320,16 +338,17 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 }
 
 // fetch sends a read about asked. make makes the T, which has the names of the body, of
-// the object the bank answered with.
-func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object) (*T, error)) (*T, error) {
+// the object the bank answered with. rowLists are the lists that it reads row by
+// row, see [parseAnswer].
+func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object) (*T, error), rowLists ...string) (*T, error) {
 	a, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
 	var out *T
-	o, err := parseAnswer[T](a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut, rowLists...)
 	if err == nil {
-		err = asked.check(o)
+		err = asked.check(a.body, o)
 	}
 	if err == nil {
 		out, err = make(o)
@@ -340,16 +359,14 @@ func fetch[T any](c *Client, req *http.Request, asked askedFor, make func(object
 	return out, err
 }
 
-// rowLists are the lists of the answers whose rows are read one by one, so that
-// one with a repeated field does not cost the others.
-var rowLists = []string{fieldList, "payments", "wallet", "checks", "result", fieldCancelList}
-
 // parseAnswer reads body as one JSON object with nothing after it. T has the
-// names of its fields: one of them that is repeated is an error. If that
+// names of its fields: one of them that is repeated is an error. The lists
+// rowLists are not looked into: the caller checks their rows one by one, so that
+// one with a repeated field does not cost the others. If the object
 // is all there, it does not matter that the connection broke off afterwards;
 // otherwise the error is cut, if there is one. The fields that could be read
 // come with an error too.
-func parseAnswer[T any](body []byte, cut error) (object, error) {
+func parseAnswer[T any](body []byte, cut error, rowLists ...string) (object, error) {
 	var o object
 	err := jsonfield.Unmarshal(body, &o)
 	switch {
@@ -686,7 +703,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	got, bad := decode[T](o)
 	*out = got
 	if err == nil {
-		err = asked.check(o)
+		err = asked.check(a.body, o)
 	}
 	if err == nil {
 		err = o.need(bad, needs...)
@@ -750,7 +767,7 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 		}
 
 		return model(out.Rows), lostRows(name, "", out.Lost)
-	})
+	}, name)
 
 	return out.Rows, err
 }
@@ -758,8 +775,8 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 // readRows reads the rows of the list name one by one. The rows that read
 // says are unusable are left out and named in the error, by position and by
 // the field idName: one bad row must neither pass for an empty one nor hide
-// the others.
-func readRows[T any](name, idName string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
+// the others. So is a row that has the ID of asked twice.
+func readRows[T any](name, idName string, asked askedFor, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
 	if rows == nil {
 		return nil, nil
 	}
@@ -769,7 +786,10 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 		err := rowerr.NotObject(raw)
 		var row T
 		if err == nil {
-			err = lenient.Repeated(raw, &row)
+			err = lenient.RepeatedInRow(raw, &row)
+		}
+		if err == nil && asked.repeatedIn(raw) {
+			err = lenient.RepeatedError(asked.field)
 		}
 		if err == nil {
 			var o object
@@ -845,7 +865,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 		return nil, err
 	}
 
-	refunds, err := readRows(fieldCancelList, idName, entries, read)
+	refunds, err := readRows(fieldCancelList, idName, askedFor{}, entries, read)
 
 	return refunds, rowerr.Nested(err)
 }

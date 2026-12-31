@@ -228,7 +228,7 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 
 			continue
 		}
-		if err := lenient.Unmarshal(raw, &row); err != nil {
+		if err := lenient.UnmarshalRow(raw, &row); err != nil {
 			lost.Field, lost.Err = FieldOf(err), err
 		} else if missing := lacks(&row); missing != "" {
 			lost.Field, lost.Missing = missing, true
@@ -289,7 +289,7 @@ func (r *Row[T]) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var v T
-	if r.Err = lenient.Unmarshal(data, &v); r.Err == nil {
+	if r.Err = lenient.UnmarshalRow(data, &v); r.Err == nil {
 		r.Value = &v
 	}
 

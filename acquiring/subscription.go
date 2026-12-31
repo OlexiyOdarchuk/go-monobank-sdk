@@ -440,7 +440,7 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 		if err != nil {
 			return nil, err
 		}
-		read, err := readRows(fieldList, fieldSubscriptionID, raw, readSubscriptionListItem)
+		read, err := readRows(fieldList, fieldSubscriptionID, askedFor{}, raw, readSubscriptionListItem)
 		// The rows are in read, and the rest of the page is not money.
 		o.drop(fieldList)
 		place = o.pageNumber()
@@ -448,7 +448,7 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 		out.List = read
 
 		return &out, err
-	})
+	}, fieldList)
 
 	return out, raw, place, err
 }
@@ -514,7 +514,7 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 		if err != nil {
 			return nil, err
 		}
-		read, err := readRows("payments", fieldSubscriptionID, raw, readSubscriptionPayment)
+		read, err := readRows("payments", fieldSubscriptionID, asked, raw, readSubscriptionPayment)
 		// The rows are in read, and the rest of the page is not money.
 		o.drop("payments")
 		place = o.pageNumber()
@@ -522,7 +522,7 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 		out.Payments = read
 
 		return &out, err
-	})
+	}, "payments")
 
 	return out, raw, place, err
 }

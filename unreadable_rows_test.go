@@ -287,6 +287,20 @@ func TestLists_unreadableRows(t *testing.T) {
 				require.ErrorIs(t, err, tc.sentinel)
 			}
 
+			// An error code that is not read is one of these in a row, whether
+			// or not there is a row that cannot be read.
+			for _, field := range errorFields {
+				coded := `{"` + field + `":null,"` + field + `":"",` + strings.TrimPrefix(tc.good, "{")
+				body = answer(row(coded, "1"), row(tc.good, "2"))
+				got, err = tc.call(t.Context())
+				require.NoError(t, err, field)
+				assert.Equal(t, 2, got, field)
+				body = answer(row(coded, "1"), row(tc.bad, "2"), row(tc.good, "3"))
+				got, err = tc.call(t.Context())
+				assert.Equal(t, 2, got, field)
+				assert.Equal(t, []int{1}, rowErrorsIn(err), field)
+			}
+
 			// A list with no readable row is not an empty one.
 			body = answer(row(tc.bad, "1"))
 			got, err = tc.call(t.Context())
@@ -294,6 +308,16 @@ func TestLists_unreadableRows(t *testing.T) {
 			assert.Equal(t, []int{0}, rowErrorsIn(err))
 		})
 	}
+}
+
+// A row of a statement with an optional field of another type is read field by
+// field, and an error code twice does not cost it there either.
+func TestStatement_unreadCodeBesideAnOddField(t *testing.T) {
+	bank := &replies{list: []reply{{http.StatusOK, `[{"id":"a","time":1700000100,"amount":1,"description":["x"],"errCode":"","errCode":null}]`, false}}}
+	from := time.Unix(1700000000, 0)
+	rows, err := personal.New("tok", monobank.WithHTTPDoer(bank)).Transactions(t.Context(), "0", from, from.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
 }
 
 // A list inside a single object: the object comes beside the error, but it is

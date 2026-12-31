@@ -39,6 +39,7 @@ type Answer struct {
 	dropped []Left
 	// all says that every field is strict.
 	all bool
+	row bool // it is a row of a list
 }
 
 // Into returns an Answer that decodes into out, a pointer. strict are the
@@ -57,6 +58,14 @@ func Into(out any, strict ...string) *Answer {
 	return a
 }
 
+// IntoRow is [Into] for a row of a list, see [RepeatedInRow].
+func IntoRow(out any, strict ...string) *Answer {
+	a := Into(out, strict...)
+	a.row = true
+
+	return a
+}
+
 // Strict returns an Answer that leaves nothing out, as encoding/json.
 func Strict(out any) *Answer { return &Answer{out: out, all: true} }
 
@@ -71,7 +80,7 @@ func (a *Answer) Dropped() []Left { return a.dropped }
 func (a *Answer) UnmarshalJSON(data []byte) error {
 	a.dropped = nil
 	out := reflect.ValueOf(a.out).Elem()
-	if err := Repeated(data, a.out); err != nil {
+	if err := (repeats{row: a.row}).in(data, reflect.TypeOf(a.out)); err != nil {
 		return explained{err}
 	}
 	fresh := reflect.New(out.Type())

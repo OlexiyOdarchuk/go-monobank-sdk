@@ -101,7 +101,7 @@ func (w grantsWire) page() (*GrantsListResponse, error) {
 		var g grantWire
 		err := rowerr.NotObject(row)
 		if err == nil {
-			err = lenient.Unmarshal(row, &g)
+			err = lenient.UnmarshalRow(row, &g)
 		}
 		if err != nil {
 			lost = append(lost, rowerr.Lost{Index: i, Field: rowerr.FieldOf(err), Err: err})

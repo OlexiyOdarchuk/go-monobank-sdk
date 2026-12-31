@@ -152,10 +152,11 @@ func (e *APIError) Unwrap() error {
 }
 
 // errCodeBody is the acquiring error shape. The spec types errCode as a
-// string; [lenient.Text] keeps the body readable when it is not.
+// string; [lenient.Field] keeps the body readable when it is not, and of a
+// repeated one the last that is filled.
 type errCodeBody struct {
-	ErrCode lenient.Text `json:"errCode"`
-	ErrText string       `json:"errText"`
+	ErrCode lenient.Field `json:"errCode"`
+	ErrText string        `json:"errText"`
 }
 
 // isTypeMismatch reports whether err from encoding/json is a field of an
@@ -200,8 +201,8 @@ func AsAPIError(err error) (*APIError, bool) {
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
 	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
-		if strings.TrimSpace(string(body.ErrCode)) != "" {
-			out.Code = ErrCode(banktext.Code(string(body.ErrCode)))
+		if body.ErrCode.Text != "" {
+			out.Code = ErrCode(banktext.Code(body.ErrCode.Text))
 		}
 		out.Text = body.ErrText
 	}

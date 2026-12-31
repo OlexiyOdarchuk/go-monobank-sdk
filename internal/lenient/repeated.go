@@ -23,8 +23,15 @@ func (RepeatedError) UnusableAnswer() {}
 // Unmarshal is [jsonfield.Unmarshal] for an answer of the bank: a field of out
 // that is repeated is a [RepeatedError], see [Repeated], and out then has the
 // others, as after any other error.
-func Unmarshal(data []byte, out any) error {
-	if err := Repeated(data, out); err != nil {
+func Unmarshal(data []byte, out any) error { return unmarshal(data, out, Repeated(data, out)) }
+
+// UnmarshalRow is [Unmarshal] for a row of a list, see [RepeatedInRow].
+func UnmarshalRow(data []byte, out any) error {
+	return unmarshal(data, out, RepeatedInRow(data, out))
+}
+
+func unmarshal(data []byte, out any, err error) error {
+	if err != nil {
 		Fill(data, out)
 
 		return err
@@ -60,10 +67,19 @@ func Repeated(body []byte, out any, lists ...string) error {
 
 // RepeatedAs is [Repeated] for a type.
 func RepeatedAs(body []byte, t reflect.Type, lists ...string) error {
+	return repeats{lists: lists}.in(body, t)
+}
+
+// RepeatedInRow is [Repeated] for a row of a list. An error code that out does
+// not have is a field like any other there.
+func RepeatedInRow(row []byte, out any) error {
+	return repeats{row: true}.in(row, reflect.TypeOf(out))
+}
+
+func (r repeats) in(body []byte, t reflect.Type) error {
 	if !mayRepeat(body) || !json.Valid(body) {
 		return nil
 	}
-	r := repeats{lists: lists}
 	r.clean(body, t, nil)
 	if r.found == "" {
 		return nil
@@ -76,6 +92,7 @@ func RepeatedAs(body []byte, t reflect.Type, lists ...string) error {
 type repeats struct {
 	found string
 	lists []string
+	row   bool // the data is a row and not a whole answer
 }
 
 // clean returns data, which a t is decoded from, without them.
@@ -93,7 +110,7 @@ func (r *repeats) clean(data json.RawMessage, t reflect.Type, path []string) jso
 		each(data, func(key string, value json.RawMessage) {
 			f, known := field(t, key)
 			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if !known && len(path) == 0 {
+			if !known && len(path) == 0 && !r.row {
 				name = failureName(key)
 			}
 			if name != "" {
@@ -180,6 +197,9 @@ func mayRepeat(data []byte) bool {
 	var openBuf [16]int
 	keys, open := keysBuf[:0], openBuf[:0]
 	for i := 0; i < len(data); i++ {
+		if len(open) > maxDepth {
+			return false // it cannot be decoded either
+		}
 		switch data[i] {
 		case '{':
 			open = append(open, len(keys))
