@@ -400,7 +400,8 @@ type Options struct {
 	// 0 or a negative value falls back to [DefaultMaxBodyBytes]
 	// (1 MiB). Real Mono payloads are tens of KB, so the default
 	// limit is safe. When exceeded, the handler responds with 413
-	// Request Entity Too Large. A Relay with an HTTP API must be able to
+	// Request Entity Too Large, if its X-Sign has the form of a signature;
+	// otherwise with 401. A Relay with an HTTP API must be able to
 	// keep an event this large: [NewHandler] refuses one whose
 	// relay.APIOptions.MaxPullBytes (64 MiB unless set) is less.
 	MaxBodyBytes int64
@@ -427,11 +428,17 @@ type Options struct {
 //     empty body is not an event the bank signed, so nothing is trusted or
 //     acted on. A body of one space, or "{}", is not empty and is checked
 //     like any other.
-//   - POST reads the body, rejects a missing X-Sign, loads the bank
-//     key if it is not cached yet, verifies X-Sign (calling
+//   - POST checks the form of X-Sign first, then reads the body: a missing
+//     X-Sign, or one that is not base64, or neither 64 bytes nor DER, → 401,
+//     whatever the body is. An answer given before the body is read closes
+//     the connection. For a body without a Content-Length it
+//     waits first, to tell an empty POST from another one: up to 1 s, or
+//     less under a shorter [Options.BodyTimeout] or server ReadTimeout.
+//     Behind a ResponseWriter without SetReadDeadline and Unwrap only the
+//     server's ReadTimeout limits this wait.
+//   - Then it loads the bank key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
-//     payload and runs OnEvent. Missing or bad signature → 401, without
-//     a key fetch for one that is not base64, or neither 64 bytes nor DER;
+//     payload and runs OnEvent. Bad signature → 401;
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
 //     body too large → 413, at once when Content-Length says so; a body
@@ -445,8 +452,9 @@ type Options struct {
 //     [Options.OnUnknownEvent].
 //   - Nothing but [Options.OnError] is called, asked or queued for before
 //     the signature is verified.
-//   - An event already processed → 200 without OnEvent, OnUnparsed or
-//     the relay. The handler deduplicates by default, in the memory of
+//   - An event already processed → 200 without OnEvent or OnUnparsed. The
+//     relay passes it on only if it did not before because of
+//     X-Mono-Relay-Hops. The handler deduplicates by default, in the memory of
 //     this process ([Options.Dedup]; [Options.NoDedup] turns it off). A
 //     deduper that cannot be asked, or an event held by another replica
 //     ([ClaimBusy]) → 503.
@@ -744,6 +752,25 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 		return
 	}
 
+	// A request without a signature, or with one that no key can verify, is
+	// refused for its header, before its body is read and a key is fetched.
+	sign := r.Header.Get("X-Sign")
+	if serr := checkSign(sign); serr != nil {
+		if reader.Empty() {
+			answerEmpty(w)
+
+			return
+		}
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", serr))
+		text := "bad signature"
+		if sign == "" {
+			text = "missing signature"
+		}
+		http.Error(w, text, http.StatusUnauthorized)
+
+		return
+	}
+
 	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
 		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", err))
@@ -759,33 +786,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 	}
 
 	if len(body) == 0 {
-		// The bank's documented check of the address: the corporate spec
-		// describes a POST without a body (its test request), and the
-		// personal spec describes a GET. monobank support (December 2026)
-		// said no test request is sent when the personal address is set;
-		// the handler still answers a GET with 200, which is harmless.
-		// A body of zero bytes is no signed event, so nothing in it is
-		// trusted or handed on, and no key is fetched for it. After the
-		// shutdown check, so a stopping process still sends the bank to
-		// the next instance.
-		w.WriteHeader(http.StatusOK)
-
-		return
-	}
-
-	// An unsigned request can never verify; reject it before it can
-	// cause a key fetch.
-	sign := r.Header.Get("X-Sign")
-	if sign == "" {
-		h.reportError(errors.New("webhook: rejected delivery: missing X-Sign"))
-		http.Error(w, "missing signature", http.StatusUnauthorized)
-
-		return
-	}
-	// The same for one that no key can verify.
-	if _, serr := decodeSignature(sign); serr != nil {
-		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", serr))
-		http.Error(w, "bad signature", http.StatusUnauthorized)
+		answerEmpty(w)
 
 		return
 	}
@@ -828,6 +829,27 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 	defer h.running.Begin()()
 	h.handle(w, r, h.read(body), body, arrived)
 }
+
+// checkSign refuses an X-Sign that is missing or that no key can verify.
+func checkSign(sign string) error {
+	if sign == "" {
+		return errors.New("missing X-Sign")
+	}
+	_, err := decodeSignature(sign)
+
+	return err
+}
+
+// answerEmpty answers a POST without a body, whatever its headers are. It is
+// the bank's documented check of the address: the corporate spec describes a
+// POST without a body (its test request), and the personal spec describes a
+// GET. monobank support (December 2026) said no test request is sent when the
+// personal address is set; the handler still answers both with 200, which is
+// harmless. A body of zero bytes is no signed event, so nothing in it is
+// trusted or handed on, and no key is fetched for it. It comes after the
+// shutdown check, so a stopping process still sends the bank to the next
+// instance.
+func answerEmpty(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) }
 
 // delivery is what a verified body turned out to be.
 type delivery struct {
@@ -891,7 +913,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 	case d.unparsed != nil && !(d.repeated && repeatedAccount(body)) && h.otherAccountUnparsed(body):
 		// As for a whole event of another account: relayed by the relay's
 		// own rule, without the deduper, so it is not recorded as handled.
-		if !h.relay(w, r, d.event, body, arrived) {
+		if !h.relay(w, r, d.event, body, arrived, false) {
 			return
 		}
 		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, d.unparsed.Reason))
@@ -947,7 +969,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 	case h.otherAccount(d.event):
 		// Accounts limits what OnEvent gets, not what the relay passes
 		// on: that has its own rule.
-		if !h.relay(w, r, d.event, body, arrived) {
+		if !h.relay(w, r, d.event, body, arrived, false) {
 			return
 		}
 		if h.opts.OnOtherAccount != nil {
@@ -1041,7 +1063,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 		dedup = nil
 	}
 	if dedup == nil {
-		if !h.relay(w, r, event, body, arrived) {
+		if !h.relay(w, r, event, body, arrived, false) {
 			return
 		}
 		ctx, cancel := h.eventContext(r)
@@ -1070,12 +1092,18 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 	defer unlock()
 	if h.unrecorded != nil && h.unrecorded.Has(id) {
 		// The event was already handled here; only the store missed it.
-		w.WriteHeader(http.StatusOK)
+		h.repeated(w, r, event, body, arrived)
 
 		return
 	}
-	token, acquired := h.claim(r.Context(), w, dedup, id)
-	if !acquired {
+	token, state := h.claim(r.Context(), w, dedup, id)
+	switch state {
+	case ClaimAcquired:
+	case ClaimDone:
+		h.repeated(w, r, event, body, arrived)
+
+		return
+	default:
 		return
 	}
 
@@ -1090,7 +1118,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 	// After the claim, so a delivery already processed is not passed on;
 	// a failure releases the claim (above), so the bank's redelivery is
 	// processed.
-	if !h.relay(w, r, event, body, arrived) {
+	if !h.relay(w, r, event, body, arrived, false) {
 		return
 	}
 	// Made here, so the function has all of EventTimeout.
@@ -1123,11 +1151,21 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusOK)
 }
 
-// claim claims id in dedup. acquired is true when the caller now holds
-// the id and runs OnEvent; otherwise it has answered the request.
+// repeated answers a delivery whose event was processed before. The relay
+// is told of it: an event it did not pass on because of the counter is passed
+// on, once, when it comes again with a smaller one.
+func (h *Handler) repeated(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
+	if h.relay(w, r, event, body, arrived, true) {
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+// claim claims id in dedup. With ClaimAcquired the caller now holds the id
+// and runs OnEvent, and ClaimDone is for the caller to answer; after another
+// state claim has answered the request.
 func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenDeduper, id string,
-) (token string, acquired bool) {
-	st, token, err := dedupclaim.Claim(ctx, dedup, id)
+) (token string, state ClaimState) {
+	state, token, err := dedupclaim.Claim(ctx, dedup, id)
 	if err != nil {
 		// Fail closed: a retry from Mono later is better than a second run of a
 		// payment event. 503, because a store that cannot answer now is a
@@ -1135,22 +1173,19 @@ func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenD
 		h.reportError(fmt.Errorf("webhook: dedup check: %w", err))
 		http.Error(w, "dedup check failed", http.StatusServiceUnavailable)
 
-		return "", false
+		return "", 0
 	}
-	switch st {
-	case ClaimAcquired:
-		return token, true
-	case ClaimDone:
-		w.WriteHeader(http.StatusOK)
+	switch state {
+	case ClaimAcquired, ClaimDone:
 	case ClaimBusy:
 		h.reportError(errors.New("webhook: delivery is being processed elsewhere"))
 		http.Error(w, "delivery in progress", http.StatusServiceUnavailable)
 	default:
-		h.reportError(fmt.Errorf("webhook: dedup check: unknown claim state %d", st))
+		h.reportError(fmt.Errorf("webhook: dedup check: unknown claim state %d", state))
 		http.Error(w, "dedup check failed", http.StatusInternalServerError)
 	}
 
-	return "", false
+	return token, state
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, with its

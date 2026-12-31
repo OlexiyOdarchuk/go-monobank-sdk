@@ -87,9 +87,10 @@ type WebhookHandlerOptions struct {
 	//
 	// It gets only an event with an invoiceId, a status, an amount and a
 	// ccy; see OnUnparsed.
-	// Match the event's InvoiceID against the invoices your application
-	// created, and check that its Amount and Currency are the ones of
-	// that invoice. For an invoice in EUR or USD they may not be: monobank is
+	// Before you take an order for paid, compare the event's InvoiceID with
+	// the one your own [Client.CreateInvoice] returned for that order, and
+	// its Amount and Currency with those of that invoice. An equal Reference
+	// is not enough. For an invoice in EUR or USD they may not be: monobank is
 	// reported to settle it in hryvnias, so the event may be in UAH. That was
 	// said in monobank's developer chat (noted 2026-12-17), and the specs do
 	// not say it. Give such an event to a person, or compare it with the sum
@@ -281,13 +282,14 @@ type WebhookHandlerOptions struct {
 //
 //   - Other methods than POST get 405 with Allow, GET included: the
 //     acquiring docs describe no check of the webhook URL.
-//   - POST reads the body (size-capped), rejects a missing X-Sign,
-//     loads the merchant key if it is not cached yet, verifies X-Sign
+//   - POST checks the form of X-Sign first: a missing one, or one that is
+//     not base64 of DER, → 401, whatever the body is. An answer given
+//     before the body is read closes the connection.
+//   - Then it reads the body (size-capped), loads the merchant key if it is not cached yet, verifies X-Sign
 //     (refetching the key once, throttled, if the first verify
 //     fails), optionally checks the age, parses the invoice
 //     state, filters duplicates via the deduper, and runs OnEvent.
-//     Missing signature → 401; bad signature → 401 (without a key fetch
-//     for one that is not base64 of DER), or 503 when the
+//     Bad signature → 401, or 503 when the
 //     key cannot be refetched yet (below); key unavailable → 503; a
 //     body that did not arrive whole or in time → 408; oversized body →
 //     413, at once when Content-Length says so; older than
@@ -523,6 +525,22 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
+	// A request without a signature, or with one that no key can verify, is
+	// refused before its body is read and a key is fetched.
+	xSign := r.Header.Get("X-Sign")
+	if xSign == "" {
+		h.reportError(errors.New("acquiring: rejected delivery: missing X-Sign"))
+		http.Error(w, "missing signature", http.StatusUnauthorized)
+
+		return
+	}
+	if _, serr := decodeSignature(xSign); serr != nil {
+		h.reportError(fmt.Errorf("rejected delivery: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+
+		return
+	}
+
 	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: rejected delivery: %w", err))
@@ -533,23 +551,6 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		}
 		// 408, and not 400: the body can arrive whole the next time.
 		http.Error(w, "read body", http.StatusRequestTimeout)
-		return
-	}
-
-	// An unsigned request can never verify; reject it before it can
-	// cause a key fetch.
-	xSign := r.Header.Get("X-Sign")
-	if xSign == "" {
-		h.reportError(errors.New("acquiring: rejected delivery: missing X-Sign"))
-		http.Error(w, "missing signature", http.StatusUnauthorized)
-
-		return
-	}
-	// The same for one that no key can verify.
-	if _, serr := decodeSignature(xSign); serr != nil {
-		h.reportError(fmt.Errorf("rejected delivery: %w", serr))
-		http.Error(w, "bad signature", http.StatusUnauthorized)
-
 		return
 	}
 

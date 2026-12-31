@@ -202,6 +202,10 @@ type MerchantPaymInfo struct {
 	// "order-42-1", and store it with the order: [Client.Statement] then
 	// shows what came of an attempt whose answer was lost. See "Unknown
 	// outcomes" in the package documentation.
+	//
+	// An equal Reference is not enough to take an order for paid: compare
+	// the InvoiceID with the one your [Client.CreateInvoice] returned, and
+	// the amount and the currency.
 	Reference string `json:"reference,omitempty"`
 	// Destination is the payment purpose. The spec limits it to 280
 	// characters (maxLength); a longer one is refused with

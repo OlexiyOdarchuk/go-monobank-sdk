@@ -121,7 +121,9 @@ func TestAWrongPathSecretIsRefusedBeforeTheBodyIsRead(t *testing.T) {
 		for secret, want := range map[string]int{path: http.StatusUnauthorized, path[:len(path)-1] + "x": http.StatusNotFound} {
 			body := &readRecorder{Reader: bytes.NewReader(make([]byte, 100))}
 			req := fromTheBank(http.MethodPost, secret, "", map[string]string{
-				"Content-Type": "application/json", "X-Sign": personalSign, "X-Key-Id": personalKeyID,
+				// r = s = 1 in DER, a form of both APIs: another one is refused
+				// before the body is read.
+				"Content-Type": "application/json", "X-Sign": "MAYCAQECAQE=", "X-Key-Id": personalKeyID,
 			})
 			req.Body, req.ContentLength = body, 100
 			a.client.Do(req).AssertStatus(want)

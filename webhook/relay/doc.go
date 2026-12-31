@@ -203,7 +203,10 @@
 //     and a relay sends the value it got plus one. A malformed value (not
 //     a decimal number of at most 9 digits), or one of 4 or more, means
 //     the event is processed here and not relayed, so relays pointed at
-//     each other cannot loop.
+//     each other cannot loop. When the event comes again, verified and with
+//     a smaller value, it is relayed, once, and OnEvent does not run
+//     again. The last 10 000 such events are remembered, in memory only,
+//     so not after a restart nor in another process.
 //
 // # Filters
 //
@@ -504,8 +507,9 @@
 //     longer lets through. After another epoch nothing is acknowledged, and
 //     the oldest event is answered.
 //   - One request per key at a time: another gets 409 PULL_IN_PROGRESS while
-//     one waits. When the client of a waiting request goes away, the next
-//     may come.
+//     one waits. When the client of a waiting request disconnects, the turn
+//     is free as soon as the server notices it. If it does not, such as after
+//     a lost network, the turn is free at the end of the wait, at most 25 s.
 //   - While the revocation of a key is being saved, a new request with it
 //     gets 403 FORBIDDEN at once, and so does one that has not looked for
 //     events yet. One that waited already waits on without events, and ends

@@ -41,7 +41,9 @@ var (
 // while it returns true. For each verified, new event it calls Forward
 // once, before OnEvent or any other function of the caller;
 // unless [Options.NoDedup] is set, after the event's id is claimed, so
-// a delivery already processed is not passed on. A nil error lets the
+// a delivery already processed is not given to Forward. The relay of
+// relay.New is told of it apart, and passes it on only if it did not
+// because of X-Mono-Relay-Hops. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked
 // or one for the end of the 3 s since the delivery arrived while Forward
@@ -163,14 +165,32 @@ func (h *Handler) tooOld(event *Response, body []byte) bool {
 	return ok && time.Since(t) > h.maxEventAge
 }
 
-// relay gives a verified event to Options.Relay. It returns true when
+// repeatForwarder is a relay that takes events processed before too. It is
+// apart from [Relay], so a type that embeds *relay.Relay and has a Forward of
+// its own gets only new events there.
+type repeatForwarder interface {
+	ForwardRepeat(ctx context.Context, _ relayseal.Seal, d *RelayDelivery) error
+}
+
+// relay gives a verified event to Options.Relay, a repeat to its
+// ForwardRepeat if it has one. It returns true when
 // the handler may go on; otherwise it has answered the request. The request
 // ending does not stop Forward, whose waits have limits of their own.
-func (h *Handler) relay(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) bool {
+func (h *Handler) relay(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time, repeat bool) bool {
 	if h.opts.Relay == nil {
 		return true
 	}
-	err := h.opts.Relay.Forward(context.WithoutCancel(r.Context()), &RelayDelivery{
+	forward := h.opts.Relay.Forward
+	if repeat {
+		again, ok := h.opts.Relay.(repeatForwarder)
+		if !ok {
+			return true
+		}
+		forward = func(ctx context.Context, d *RelayDelivery) error {
+			return again.ForwardRepeat(ctx, relayseal.Seal{}, d)
+		}
+	}
+	err := forward(context.WithoutCancel(r.Context()), &RelayDelivery{
 		Header:  r.Header.Clone(),
 		Body:    body,
 		Event:   event,

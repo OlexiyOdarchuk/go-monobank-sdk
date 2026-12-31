@@ -4,8 +4,9 @@ For a checkout store the order with its expected amount and currency, and a new 
 for every payment attempt, such as `order-42-1`. Create an invoice with
 `acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
 hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too. Before fulfillment check
-the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
-state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
+the verified event or `acquiring.Client.InvoiceStatus` against the saved order: the invoice
+ID that `acquiring.Client.CreateInvoice` returned, the amount and the currency. An equal
+`Reference` is not enough. Events may arrive out of order: the one with the larger `modifiedDate` is current.
 Compare `modifiedDate` with what you stored, and never let an event with an older
 `modifiedDate` overwrite a newer state. An invoice in EUR or USD may come back in UAH:
 monobank is reported to settle it in hryvnias (its developer chat, noted 2026-12-17; the
@@ -34,7 +35,8 @@ attempt: go to rule 4.
    `Reference` in `acquiring.Client.Statement`, from before the first attempt until now,
    with the `code` the invoice was created with; for a QR cash desk read
    `acquiring.Client.QRDetails` first, or a payment made between the two reads shows in
-   neither. `success` proves a payment, `hold` and `processing` are followed by invoice ID,
+   neither. `success` proves a payment if the row has the amount and the currency of the
+   attempt too, and its invoice ID when you know it. `hold` and `processing` are followed by invoice ID,
    `failure` closes the attempt only if its `Reference` was sent once. Nothing found, or a
    failed read, is still unknown: do not charge again, look later, then rule 4.
 3. Refunds. Give every attempt of a refund its own new `ExtRef`, stored before sending
@@ -61,7 +63,7 @@ Also:
   be read was left out, so do not treat the statement as complete. An error of a write
   that says the operation may have been done is a lost response.
 - An invoice on a QR cash desk is yours if `acquiring.Client.InvoiceStatus` shows your
-  `Reference`; do not reset the amount of another one. The docs do not say that
+  `Reference`, amount and currency; do not reset the amount of another one. The docs do not say that
   `acquiring.Client.QRResetAmount` makes an invoice unpayable, so close it too (rule 1).
   After `ORDER_IN_PROGRESS` create no other invoice and follow that invoice ID.
 - In the response of `acquiring.Client.PaymentDirect` or `acquiring.Client.WalletPayment`
@@ -106,6 +108,8 @@ order. Hand over the goods of an ordinary order at `IN_PROCESS/WAITING_FOR_STORE
 call `installment.Client.ConfirmOrder`; those of a QR cart at `SUCCESS/ACTIVE`. `SUCCESS` alone is
 also a returned order: `installment.OrderStateInfo.IsPaid` is true only with `ACTIVE` or `DONE`.
 
+The handlers check the form of the signature header first, then read the body: a request
+without it gets 401, and an answer given before the body is read closes the connection.
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
 accounts. The personal bank request can time out after five seconds and return after
@@ -130,6 +134,7 @@ import (
 	"testing"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
@@ -143,7 +148,10 @@ func TestInvoiceDelivery(t *testing.T) {
 		Keys:  c,
 		Dedup: acquiring.NewMemoryDeduper(16),
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
-			if inv.InvoiceID != "demo" || inv.Status != acquiring.InvoiceSuccess {
+			// The invoice ID CreateInvoice returned, and the amount and the
+			// currency of the order. An equal reference is not enough.
+			if inv.InvoiceID != "demo" || inv.Amount.Minor != 4200 || inv.Currency != 980 ||
+				inv.Status != acquiring.InvoiceSuccess {
 				t.Error("unexpected invoice")
 			}
 			calls++
@@ -154,7 +162,8 @@ func TestInvoiceDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := signer.MarshalBody(t, acquiring.InvoiceStatusResponse{
-		InvoiceID: "demo", Status: acquiring.InvoiceSuccess, Currency: 980,
+		InvoiceID: "demo", Status: acquiring.InvoiceSuccess,
+		Amount: money.Money{Minor: 4200, Code: 980}, Currency: 980,
 	})
 	for range 2 {
 		rec := httptest.NewRecorder()
@@ -186,7 +195,9 @@ relay key instead: `GET /relay/v1/events/next?after=<cursor>&wait=<0..25>`, the 
   Store the cursor only after processing and skip repeats by the event's id.
 - The cursor is `<epoch>.<number>`. Another epoch, a gap in the numbers, or a `204` whose
   cursor is above `after` means events may have been dropped: read the statement once.
-- One request per key at a time: on `409 PULL_IN_PROGRESS` wait for `Retry-After`. Give the
+- One request per key at a time: on `409 PULL_IN_PROGRESS` wait for `Retry-After`. After a
+  client disconnects, its turn is free as soon as the relay's server notices, at the latest at
+  the end of the wait. Give the
   HTTP client a timeout longer than `wait`.
 - The relay keeps the events in memory, at most 1024 per key and `MaxPullBytes` over all
   keys, and drops them after 24 hours without a request. Drops go to its `OnError`.

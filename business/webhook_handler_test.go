@@ -281,6 +281,10 @@ func TestWebhookHandler_CheckOrder(t *testing.T) {
 		kind    error
 	}{
 		{"no bearer, no tokens in force", noTokens, []func(*http.Request){set("Authorization", "Basic x")}, 401, ErrWebhookToken},
+		{"no tokens in force, bad event id", noTokens, []func(*http.Request){set("X-Bank-Event-Id", "x")}, 401, ErrWebhookHeader},
+		{"no tokens in force, no signature", noTokens, []func(*http.Request){func(r *http.Request) { r.Header.Del("X-Bank-Signature") }}, 401, ErrWebhookHeader},
+		{"no tokens in force, malformed version", noTokens, []func(*http.Request){set("X-Bank-Signature-Version", "1 2")}, 401, ErrWebhookHeader},
+		{"bad token, bad event id", nil, []func(*http.Request){badToken, set("X-Bank-Event-Id", "x")}, 401, ErrWebhookHeader},
 		{"no tokens in force, version 2", noTokens, []func(*http.Request){version2}, 503, nil},
 		{"bad token, version 2", nil, []func(*http.Request){badToken, version2}, 401, ErrWebhookToken},
 		{"bad token, large body", nil, []func(*http.Request){badToken, tooLarge}, 401, ErrWebhookToken},
@@ -319,7 +323,7 @@ func TestWebhookHandler_CheckOrderSource(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "webhook_handler.go", nil, 0)
 	require.NoError(t, err)
 	want := []string{
-		"webhookBearer", "checkWebhookToken", "parseWebhookHeaders", "readWebhookBody",
+		"webhookBearer", "parseWebhookHeaders", "tokensInForce", "checkWebhookToken", "readWebhookBody",
 		"checkWebhookSignature", "checkWebhookTime", "parseWebhookEvent",
 	}
 	var got []string
@@ -384,14 +388,19 @@ func TestWebhookHandler_TokensAndSecrets(t *testing.T) {
 		assert.Equal(t, 200, run.post(t, whSpecEvent))
 	}
 
-	called := false
-	run := newRun(t, func(o *WebhookHandlerOptions) {
-		o.Tokens = func(context.Context) ([]string, error) { called = true; return []string{whhToken}, nil }
-	})
-	r := run.request(t, whSpecEvent)
-	r.Header.Del("Authorization")
-	run.wantRefusal(t, run.send(r), 401, ErrWebhookToken)
-	assert.False(t, called, "Tokens was asked about a request without a token")
+	for _, name := range []string{
+		"Authorization", "X-Bank-Signature-Version", "X-Bank-Event-Id", "X-Bank-Delivery-Id",
+		"X-Bank-Event-Type", "X-Bank-Timestamp", "X-Bank-Signature",
+	} {
+		called := false
+		run := newRun(t, func(o *WebhookHandlerOptions) {
+			o.Tokens = func(context.Context) ([]string, error) { called = true; return []string{whhToken}, nil }
+		})
+		r := run.request(t, whSpecEvent)
+		r.Header.Set(name, "?")
+		run.wantRefusal(t, run.send(r), 401, nil)
+		assert.False(t, called, "Tokens was asked about a request with a malformed "+name)
+	}
 }
 
 type whContextKey struct{}

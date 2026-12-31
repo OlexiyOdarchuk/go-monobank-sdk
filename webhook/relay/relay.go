@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -26,7 +27,8 @@ import (
 
 // HopsHeader counts the relays an event went through. Absent is 0; a
 // relay sends the value it got plus one, and does not relay an event
-// whose value is malformed or 4 or more.
+// whose value is malformed or 4 or more, unless the event comes again
+// with a smaller one.
 const HopsHeader = "X-Mono-Relay-Hops"
 
 const (
@@ -36,6 +38,9 @@ const (
 	// recordCapacity is how many relayed events the in-memory record
 	// keeps, as many as monobank-rs's default deduper.
 	recordCapacity = 10_000
+	// heldCapacity is how many events not passed on because of their
+	// counter are remembered.
+	heldCapacity = 10_000
 	// recordTimeout bounds a call of Record, as the handler bounds those of
 	// its deduper.
 	recordTimeout = dedupclaim.Timeout
@@ -245,6 +250,10 @@ type Relay struct {
 	owner  *owner
 	record webhook.ContextDeduper
 	memory *webhook.MemoryDeduper
+	// held are the record keys of events not passed on because of their
+	// counter. Such an event is passed on, once, when it comes again with a
+	// smaller one; its key is removed once the event is recorded.
+	held *memdedup.Set
 	// recordLocks serializes Forward per record key, so two concurrent
 	// deliveries of one event do not both queue it. By design Record and
 	// OnError are called under it, and Match when a filter changed
@@ -320,6 +329,7 @@ func New(opts Options) (*Relay, error) {
 		owner:    owner,
 		record:   opts.Record,
 		memory:   webhook.NewMemoryDeduper(recordCapacity),
+		held:     memdedup.New(heldCapacity),
 		onError:  opts.OnError,
 		client:   newHTTPClient(),
 		ctx:      ctx,
@@ -421,6 +431,20 @@ var _ webhook.Relay = (*Relay)(nil)
 // this module implements.
 func (*Relay) Sealed(relayseal.Seal) {}
 
+// ForwardRepeat is Forward for an event the handler has processed before. It
+// passes on only one that Forward did not pass on because of its counter of
+// relays, see [HopsHeader]. webhook.Handler calls it; the type of its second
+// parameter keeps it for this module. A type that embeds *Relay and has a
+// Forward of its own does not see such a repeat there, also when that Forward
+// pauses.
+func (r *Relay) ForwardRepeat(ctx context.Context, _ relayseal.Seal, d *webhook.RelayDelivery) error {
+	if r.held == nil || d == nil || !r.held.Has(recordKey(d)) {
+		return nil
+	}
+
+	return r.Forward(ctx, d)
+}
+
 // Stopping reports whether [Relay.Shutdown] has been called. The handler
 // then answers every POST 503.
 func (r *Relay) Stopping() bool { return r.stopping.Load() }
@@ -438,7 +462,7 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // and reported to [Options.OnError].
 //
 // It returns nil, without queuing anything, for an event nobody wants,
-// one at the hop limit, one of an account whose events are not relayed,
+// one at the hop limit (see [HopsHeader]), one of an account whose events are not relayed,
 // and one queued before. An event nobody wants any more after the waits is
 // not recorded, so a later delivery of it is relayed to those who want it
 // then. It returns an error wrapping
@@ -453,8 +477,13 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	if d == nil || (r.api == nil && len(r.targets) == 0) {
 		return nil
 	}
+	key := recordKey(d)
 	hops, ok := incomingHops(d.Header)
 	if !ok || hops >= maxHops {
+		if !r.memory.Has(key) {
+			r.held.Add(key)
+		}
+
 		return nil
 	}
 	e := readEvent(d.Body)
@@ -483,7 +512,6 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 
 		return nil
 	}
-	key := recordKey(d)
 	// ctx alone is no limit for this wait: the handler's has no end, and the
 	// bank hangs up after 5 s.
 	unlock, err := r.recordLocks.LockWithin(ctx, key, keylock.Left(d.Arrived))
@@ -496,6 +524,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 	defer unlock()
 	if r.memory.Has(key) {
+		r.held.Remove(key)
+
 		return nil
 	}
 	if r.record != nil {
@@ -508,6 +538,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 			return &relayseal.Temporary{Err: fmt.Errorf("relay: record check: %w", err)}
 		}
 		if seen {
+			r.held.Remove(key)
+
 			return nil
 		}
 	}
@@ -540,6 +572,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return nil
 	}
 	r.memory.Add(key)
+	r.held.Remove(key)
 	if r.record != nil {
 		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 		err := r.record.Add(actx, key)
