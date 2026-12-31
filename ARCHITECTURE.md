@@ -425,7 +425,8 @@ oldest operation to the newest. Each page continues from the second of the last 
 the rows of that second already given are skipped by a count of each, as a whole. A hold can close
 between two pages, with another amount too, so what is left of them is then matched by the fields
 that stay (id, time, reverse flag, receipt, external reference, counterparty), only if the page has
-the whole second and exactly as many such rows. When that is not so, a row comes twice rather than
+the whole second, exactly as many such rows, and no more rows with that id, time and flag than were
+given: a hold can get a receipt as it closes, and then a new row would pass for it. When that is not so, a row comes twice rather than
 not at all (decision of 2026-12-31). The spec does not say whether the bounds
 it is sent are included, so the walk asks for a second more on each side (not for one in the
 future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page

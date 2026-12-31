@@ -47,8 +47,8 @@ import (
 // external reference and counterparty are the same: it comes once, with the
 // amount and the status it had first. When it is not certain that it is the same
 // operation, it comes twice rather than not at all: without an id, if one of
-// those fields changed too, or if the page has more operations with these fields
-// than were yielded. A page whose times go down is not what the spec
+// those fields changed too, such as a receipt that came as the hold closed, or if
+// the page has more operations with that id, time and flag than were yielded. A page whose times go down is not what the spec
 // promises, and the iterator then yields an error wrapping
 // [ErrStatementOrder] and stops rather than guess which operations it
 // would miss. Operations are yielded oldest first.
@@ -153,11 +153,17 @@ func stableOf(item StatementItem) StatementItem {
 	}
 }
 
+// sameID has the fields by which operations may be the same at all.
+func sameID(item StatementItem) StatementItem {
+	return StatementItem{ID: item.ID, Time: item.Time, Reverse: item.Reverse}
+}
+
 // given tells which operations of page were yielded before. Those equal as a
 // whole are matched first. What is left of seen may have changed since, as a
-// hold does that closes. It is matched by the fields that stay, if it has an id,
-// and only if as many of the page have them: with more, one is new and it is not
-// known which, so all are yielded. whole says that the page has every operation
+// hold does that closes. If the page has more left with that id, time and
+// reverse flag, one of them is new and it is not known which, since a hold can
+// get a receipt or a counterparty as it closes: all are yielded. Otherwise they
+// are matched by the fields that mostly stay, if they have an id. whole says that the page has every operation
 // of the second where the last one was cut; without them the count proves
 // nothing.
 func (w *statementWalk) given(page StatementItems, whole bool) []bool {
@@ -174,18 +180,21 @@ func (w *statementWalk) given(page StatementItems, whole bool) []bool {
 	if !whole {
 		return out
 	}
-	changed := make(map[StatementItem]int) // what is left of seen
+	// What is left of the page less what is left of seen, by the id and by the
+	// fields that stay.
+	more, moreStable := make(map[StatementItem]int), make(map[StatementItem]int)
 	for key, n := range w.seen {
-		changed[stableOf(key.item)] += n
+		moreStable[stableOf(key.item)] -= n
+		more[sameID(key.item)] -= n
 	}
-	left := make(map[StatementItem]int)
 	for i, item := range page {
 		if !out[i] {
-			left[stableOf(item)]++
+			moreStable[stableOf(item)]++
+			more[sameID(item)]++
 		}
 	}
 	for i, item := range page {
-		if key := stableOf(item); !out[i] && !blank(item.ID) && left[key] == changed[key] {
+		if !out[i] && !blank(item.ID) && more[sameID(item)] <= 0 && moreStable[stableOf(item)] == 0 {
 			out[i] = true
 		}
 	}
