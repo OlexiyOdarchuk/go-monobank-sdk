@@ -1,0 +1,64 @@
+{
+  "keyId": "interop-test-key",
+  "publicKey": "BOqTRzl+hF8YUUtS7gXXjn30FxCja3LSdtUbBp9CKR9gvXBHcjUo0DFkR/KGRhNwksAPUdEso+5w4MAkhNGxbKQ=",
+  "deliveries": [
+    {
+      "name": "one relay",
+      "parses": true,
+      "method": "POST",
+      "headers": {
+        "Accept": "*/*",
+        "Content-Length": "343",
+        "Content-Type": "application/json",
+        "User-Agent": "monobank-relay/0.0.0",
+        "X-Key-Id": "interop-test-key",
+        "X-Mono-Relay-Hops": "1",
+        "X-Sign": "8eJaSIIHPyIAnKBHum3f3X2K153ld5ZpDMUTa2ZVUXgC/JKvvxtc8Ebn/OOUaZGjGP42i0AnVgxFgpCnyHNlOw=="
+      },
+      "body": "eyJ0eXBlIjoiU3RhdGVtZW50SXRlbSIsICJkYXRhIjp7ImFjY291bnQiOiJhY2NvdW50LTEiLCJzdGF0ZW1lbnRJdGVtIjp7ImlkIjoiaW50ZXJvcC1vbmUgcmVsYXkiLCJ0aW1lIjoxNzk4Njc3MzQ3LCJkZXNjcmlwdGlvbiI6ItCf0L7Qv9C+0LLQvdC10L3QvdGPIMKr0JTQvtC90LDRgtC40LrQuPCfpbDCuyBcLyB0ZXN0IiwibWNjIjo0ODI5LCJvcmlnaW5hbE1jYyI6NDgyOSwiaG9sZCI6ZmFsc2UsImFtb3VudCI6MjAwMDAsIm9wZXJhdGlvbkFtb3VudCI6MjAwMDAsImN1cnJlbmN5Q29kZSI6OTgwLCJjb21taXNzaW9uUmF0ZSI6MCwiY2FzaGJhY2tBbW91bnQiOjAsImJhbGFuY2UiOjEwMDAwMH19fQ=="
+    },
+    {
+      "name": "two relays",
+      "parses": true,
+      "method": "POST",
+      "headers": {
+        "Accept": "*/*",
+        "Content-Length": "344",
+        "Content-Type": "application/json",
+        "User-Agent": "monobank-relay/0.0.0",
+        "X-Key-Id": "interop-test-key",
+        "X-Mono-Relay-Hops": "2",
+        "X-Sign": "nrne4kEaafDvZIS07FoXhuHOHeeV1NW8n70KGfz65tNkr/TDqoSmnXpTsHibBqCarEF0gHEIKFeV37Sd/Mwk8Q=="
+      },
+      "body": "eyJ0eXBlIjoiU3RhdGVtZW50SXRlbSIsICJkYXRhIjp7ImFjY291bnQiOiJhY2NvdW50LTEiLCJzdGF0ZW1lbnRJdGVtIjp7ImlkIjoiaW50ZXJvcC10d28gcmVsYXlzIiwidGltZSI6MTc5ODY3NzM0NywiZGVzY3JpcHRpb24iOiLQn9C+0L/QvtCy0L3QtdC90L3RjyDCq9CU0L7QvdCw0YLQuNC60Ljwn6WwwrsgXC8gdGVzdCIsIm1jYyI6NDgyOSwib3JpZ2luYWxNY2MiOjQ4MjksImhvbGQiOmZhbHNlLCJhbW91bnQiOjIwMDAwLCJvcGVyYXRpb25BbW91bnQiOjIwMDAwLCJjdXJyZW5jeUNvZGUiOjk4MCwiY29tbWlzc2lvblJhdGUiOjAsImNhc2hiYWNrQW1vdW50IjowLCJiYWxhbmNlIjoxMDAwMDB9fX0="
+    },
+    {
+      "name": "an event the SDKs cannot parse",
+      "parses": false,
+      "method": "POST",
+      "headers": {
+        "Accept": "*/*",
+        "Content-Length": "366",
+        "Content-Type": "application/json",
+        "User-Agent": "monobank-relay/0.0.0",
+        "X-Key-Id": "interop-test-key",
+        "X-Mono-Relay-Hops": "1",
+        "X-Sign": "u2aME/DaqPpcydjIYZQtBnStO6N0QomorU8mBGkuQD42dSefUG/lf59WoDiX5U6OHLVoUdniFnLSXjFIeIy+ig=="
+      },
+      "body": "eyJ0eXBlIjoiU3RhdGVtZW50SXRlbSIsICJkYXRhIjp7ImFjY291bnQiOiJhY2NvdW50LTEiLCJzdGF0ZW1lbnRJdGVtIjp7ImlkIjoiaW50ZXJvcC1hbiBldmVudCB0aGUgU0RLcyBjYW5ub3QgcGFyc2UiLCJ0aW1lIjoxNzk4Njc3MzQ3LCJkZXNjcmlwdGlvbiI6ItCf0L7Qv9C+0LLQvdC10L3QvdGPIMKr0JTQvtC90LDRgtC40LrQuPCfpbDCuyBcLyB0ZXN0IiwibWNjIjo0ODI5LCJvcmlnaW5hbE1jYyI6NDgyOSwiaG9sZCI6ZmFsc2UsImFtb3VudCI6MjAwMDAuNSwib3BlcmF0aW9uQW1vdW50IjoyMDAwMCwiY3VycmVuY3lDb2RlIjo5ODAsImNvbW1pc3Npb25SYXRlIjowLCJjYXNoYmFja0Ftb3VudCI6MCwiYmFsYW5jZSI6MTAwMDAwfX19"
+    }
+  ],
+  "pulled": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "no-store",
+      "Content-Length": "343",
+      "Content-Type": "application/json",
+      "X-Key-Id": "interop-test-key",
+      "X-Mono-Relay": "1",
+      "X-Mono-Relay-Cursor": "zj7hompb2cie7cpg.1",
+      "X-Sign": "8eJaSIIHPyIAnKBHum3f3X2K153ld5ZpDMUTa2ZVUXgC/JKvvxtc8Ebn/OOUaZGjGP42i0AnVgxFgpCnyHNlOw=="
+    },
+    "body": "eyJ0eXBlIjoiU3RhdGVtZW50SXRlbSIsICJkYXRhIjp7ImFjY291bnQiOiJhY2NvdW50LTEiLCJzdGF0ZW1lbnRJdGVtIjp7ImlkIjoiaW50ZXJvcC1vbmUgcmVsYXkiLCJ0aW1lIjoxNzk4Njc3MzQ3LCJkZXNjcmlwdGlvbiI6ItCf0L7Qv9C+0LLQvdC10L3QvdGPIMKr0JTQvtC90LDRgtC40LrQuPCfpbDCuyBcLyB0ZXN0IiwibWNjIjo0ODI5LCJvcmlnaW5hbE1jYyI6NDgyOSwiaG9sZCI6ZmFsc2UsImFtb3VudCI6MjAwMDAsIm9wZXJhdGlvbkFtb3VudCI6MjAwMDAsImN1cnJlbmN5Q29kZSI6OTgwLCJjb21taXNzaW9uUmF0ZSI6MCwiY2FzaGJhY2tBbW91bnQiOjAsImJhbGFuY2UiOjEwMDAwMH19fQ=="
+  }
+}

@@ -1,11 +1,20 @@
 package bank
 
 import (
+	"encoding/json"
+	"reflect"
+	"sync"
+
+	"github.com/vtopc/epoch"
+
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
-// init installs the accessor for the webhook handlers: package undocopt
+const baseURL = "https://api.monobank.ua"
+
+// init installs the accessors for the other packages: package undocopt
 // cannot import this one.
 func init() { //nolint:gochecknoinits // see above
 	undocopt.BankKeys = func(keys any) (undoc.Options, bool) {
@@ -14,6 +23,65 @@ func init() { //nolint:gochecknoinits // see above
 			return 0, false
 		}
 
-		return undocopt.Changed(&c.c, "https://api.monobank.ua"), true
+		return undocopt.Changed(&c.c, baseURL), true
 	}
+	undocopt.BankModels = describe
 }
+
+// undocumented is what the package knows of its answers, for the reports of
+// undocumented API behaviour.
+var undocumented = sync.OnceValue(func() *undocopt.Package {
+	r := undoc.NewRegistry()
+	describe(r)
+
+	return &undocopt.Package{Client: undoc.ClientBank, BaseURL: baseURL, Models: r}
+})
+
+// describe describes the package's types that answers have.
+func describe(r *undoc.Registry) {
+	undoc.Enum(r, Black, White, Platinum, Iron, FOP, Yellow, EAid, Rebuilding, ATB, MadeInUkraine, Diia)
+	undoc.Enum(r, CashbackNone, CashbackUAH, CashbackMiles)
+	r.Keys(reflect.TypeFor[Rate](), reflect.TypeFor[Rate]())
+	r.Keys(reflect.TypeFor[Account](), reflect.TypeFor[Account]())
+	r.Keys(reflect.TypeFor[Jar](), reflect.TypeFor[Jar]())
+	r.Keys(reflect.TypeFor[ManagedClient](), reflect.TypeFor[managedClientModel]())
+	r.Keys(reflect.TypeFor[Transaction](), reflect.TypeFor[transactionModel]())
+	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
+	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
+}
+
+// The models are what the decoders of [ManagedClient] and [Transaction] read.
+type (
+	managedClientFields ManagedClient
+	managedClientModel  struct {
+		managedClientFields
+
+		TIN codeText `json:"tin"`
+	}
+
+	transactionFields Transaction
+	transactionModel  struct {
+		transactionFields
+
+		MCC         numericCode `json:"mcc"`
+		OriginalMCC numericCode `json:"originalMcc"`
+		Currency    numericCode `json:"currencyCode"`
+		EDRPOU      codeText    `json:"counterEdrpou"`
+	}
+)
+
+// ReadsAs says which type a report gives.
+func (*numericCode) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }
+
+// codeText is a field that [textOrNumber] reads.
+type codeText string
+
+func (c *codeText) UnmarshalJSON(data []byte) error {
+	s, err := textOrNumber(json.RawMessage(data))
+	*c = codeText(s)
+
+	return err
+}
+
+// ReadsAs says which type a report gives.
+func (*codeText) ReadsAs() reflect.Type { return reflect.TypeFor[string]() }

@@ -1,6 +1,8 @@
 package undoc
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -79,11 +81,13 @@ func (rep *Report) Reason() string {
 		if rep.value == unknownSeg || rep.value == "" {
 			b.WriteString("a value")
 		} else {
-			b.WriteString(`"` + rep.value + `"`)
+			b.WriteString(rep.quoted())
 		}
 		b.WriteString(", which the SDK does not know")
 	case Unparsed:
 		switch {
+		case rep.missing:
+			b.WriteString(", and " + path + " was missing")
 		case rep.got == 0 && rep.respBody == nil:
 			b.WriteString(", and the body is not JSON the SDK can read")
 		case rep.got == 0:
@@ -93,7 +97,7 @@ func (rep *Report) Reason() string {
 			if rep.inMap {
 				where = "a value in " + path
 			}
-			if sensitivePath(path) {
+			if rep.hidden {
 				b.WriteString(", and " + where + " was a value, which the SDK could not read")
 
 				break
@@ -117,6 +121,10 @@ func (rep *Report) Reason() string {
 
 	return b.String()
 }
+
+// quoted is the value in quotes. Only letters, digits and underscores get
+// here, or "?", so they are the same as JSON's.
+func (rep *Report) quoted() string { return fmt.Sprintf("%q", rep.value) }
 
 // IssueURL is a link that opens the issue form with the report's fields
 // filled in: the title, the SDK, the platform, the kind, the where, the
@@ -167,7 +175,11 @@ func (rep *Report) linkShape(respDepth, reqDepth int) string {
 	}
 	b.WriteString(`  "response": ` + string(marshal(w.Response)) + ",\n")
 	b.WriteString(`  "expected": ` + string(marshal(w.Expected)) + ",\n")
-	b.WriteString(`  "got": ` + string(marshal(linkGot{Type: w.Got.Type, Value: rep.value})) + "\n}")
+	got := linkGot{Type: w.Got.Type}
+	if rep.value != "" {
+		got.Value = json.RawMessage(rep.quoted())
+	}
+	b.WriteString(`  "got": ` + string(marshal(got)) + "\n}")
 
 	return b.String()
 }
@@ -180,6 +192,8 @@ func (rep *Report) Warn() string {
 	nothing := ", nothing has been sent"
 	hint := "To send such reports automatically (names and types only, no values), see " + readmeURL + "."
 	switch {
+	case rep.missing:
+		hint = "The SDK never sends a report of a missing field by itself."
 	case rep.sending.on && rep.sending.held == "":
 		nothing = ""
 		hint = "Autoreport is on, so the SDK may send this report, within its limits (names and types only, no values), see " + readmeURL + "."

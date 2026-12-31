@@ -60,3 +60,37 @@ func TestPrintsZeroAndNilMonobank(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintsNoSecretOfTheBusinessRoute(t *testing.T) {
+	m := laravelmonobank.From(businessApp(t, &runs{}).Context())
+	for _, v := range []any{m, *m, holder{value: *m}, holder{ptr: m}} {
+		for _, shown := range printed(t, v) {
+			assertNotContains(t, shown, businessSigningSecret)
+			assertNotContains(t, shown, hex.EncodeToString([]byte(businessSigningSecret)))
+		}
+	}
+	assertContains(t, m.LogValue().String(), "business_webhook=true")
+}
+
+func TestAConfigPrintsItsMaskedView(t *testing.T) {
+	const secret = "config-secret"
+	cfg := laravelmonobank.Config{
+		PersonalToken: secret, AcquiringToken: secret, AcquiringTestToken: secret, BusinessToken: secret,
+		InstallmentStoreID: "the-store", InstallmentSecret: secret,
+		PersonalWebhookPathSecret: secret, AcquiringWebhookPathSecret: secret,
+	}
+	cfg.BusinessWebhook.SigningSecrets = []string{secret}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%c", "%b", "%o", "%e", "%U"} {
+		for _, v := range []any{cfg, &cfg} {
+			if got, want := fmt.Sprintf(verb, v), cfg.LogValue().String(); got != want {
+				t.Errorf("%s of %T: got %q, want %q", verb, v, got, want)
+			}
+		}
+	}
+	view := cfg.LogValue().String()
+	assertNotContains(t, view, secret)
+	assertContains(t, view, "the-store")
+	if got := strings.Count(view, "***"); got != 7 {
+		t.Errorf("%d masked fields in %q, want 7", got, view)
+	}
+}

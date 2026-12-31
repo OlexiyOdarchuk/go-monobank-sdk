@@ -2,6 +2,7 @@ package openbanking
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrUnreadablePageLink is wrapped in the error of [Client.Transactions] for
@@ -81,6 +83,7 @@ type answer struct {
 	body     bytes.Buffer
 	received bool
 	header   http.Header
+	seen     *undocopt.Answer
 }
 
 func (a *answer) ReadFrom(r io.Reader) (int64, error) {
@@ -88,6 +91,9 @@ func (a *answer) ReadFrom(r io.Reader) (int64, error) {
 
 	return a.body.ReadFrom(r)
 }
+
+// Bytes lets [monobank.Client.Do] see a refusal in the answer.
+func (a *answer) Bytes() []byte { return a.body.Bytes() }
 
 func (a *answer) Write(p []byte) (int, error) { return a.body.Write(p) }
 
@@ -102,6 +108,13 @@ func (a *answer) Truncate(n int) {
 
 // WholeAnswer tells it that no other answer is needed.
 func (a *answer) WholeAnswer() bool { return jsonfield.Whole(a.body.Bytes()) }
+
+// watch has a keep what [undocopt.Answer] needs of the answer to req.
+func (a *answer) watch(req *http.Request) {
+	var ctx context.Context
+	ctx, a.seen = undocopt.Watch(req.Context())
+	*req = *req.WithContext(ctx)
+}
 
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
@@ -118,6 +131,7 @@ func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 		a   answer
 		out T
 	)
+	a.watch(req)
 	sendErr := c.do(req, &a, http.StatusOK)
 	if !a.received {
 		return nil, sendErr
@@ -150,13 +164,19 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		a   answer
 		out T
 	)
+	a.watch(req)
 	*req = *req.WithContext(answerheader.Capture(req.Context(), &a.header))
 	sendErr := c.do(req, &a, http.StatusCreated)
-	if !a.received {
+	var refused *monobank.APIError
+	inAnswer := errors.As(sendErr, &refused) && refused.StatusCode == http.StatusCreated
+	if !a.received && !inAnswer {
 		return nil, sendErr
 	}
 	if r, ok := any(&out).(withHeaders); ok {
 		r.setHeaders(a.header)
+	}
+	if inAnswer { // an errCode and no data
+		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}
 	}
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}
@@ -177,20 +197,24 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 			return readErr
 		case errors.Is(err, io.EOF):
 			err = monobank.ErrEmptyResponse
+		default:
+			a.seen.Decoded(out, nil, err)
 		}
 
 		return fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
 	}
-	if err := jsonfield.Unmarshal(value, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+	err := jsonfield.Unmarshal(value, out)
+	a.seen.Decoded(out, value, err)
+	if err != nil {
+		return a.seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	var fields map[string]json.RawMessage
 	if err := jsonfield.Unmarshal(value, &fields); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return a.seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	for _, name := range required {
 		if !hasField(fields, name) {
-			return noField(name)
+			return a.seen.Missing(name, noField(name))
 		}
 	}
 

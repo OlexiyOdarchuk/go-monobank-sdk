@@ -14,6 +14,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -112,12 +113,13 @@ type balancePointAnswer struct {
 
 // statementRow is a [StatementItem] that knows whether the amount came.
 type statementRow struct {
-	item      StatementItem
+	StatementItem
+
 	hasAmount bool
 }
 
 func (r *statementRow) UnmarshalJSON(data []byte) (err error) {
-	r.item, r.hasAmount, err = decodeStatementItem(data)
+	r.StatementItem, r.hasAmount, err = decodeStatementItem(data)
 
 	return err
 }
@@ -140,29 +142,36 @@ type payslipResult[T any] interface {
 	missing() string
 }
 
+// payslipAnswer is the envelope of a payslip answer.
+type payslipAnswer[T any] struct {
+	Result *T `json:"result"`
+}
+
 // readPayslipAnswer unwraps mono's `{"result": ...}` envelope used by
 // /ext/v1/payslips/* and /ext/v1/payslip-imports/* responses.
-func readPayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
-	var wrap struct {
-		Result *T `json:"result"`
-	}
+func readPayslipAnswer[T any, P payslipResult[T]](seen *undocopt.Answer, body []byte) (*T, error) {
+	var wrap payslipAnswer[T]
 	// A Decoder, as in monobank.Client.Do.
 	var answer json.RawMessage
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&answer); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = monobank.ErrEmptyResponse
+		} else {
+			seen.Decoded(&wrap, nil, err)
 		}
 
 		return nil, fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
 	}
-	if err := jsonfield.Unmarshal(answer, &wrap); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	err := jsonfield.Unmarshal(answer, &wrap)
+	seen.Decoded(&wrap, answer, err)
+	if err != nil {
+		return nil, seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	if wrap.Result == nil {
-		return nil, noFieldError("result")
+		return nil, seen.Missing("result", noFieldError("result"))
 	}
 	if field := P(wrap.Result).missing(); field != "" {
-		return nil, noFieldError("result." + field)
+		return nil, seen.Missing("result."+field, noFieldError("result."+field))
 	}
 
 	return wrap.Result, nil
@@ -185,18 +194,23 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 
 // writePayslips sends a payslip write and returns the body of its answer. Any
 // error after a 200 has come is a payslipOutcomeError.
-func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
+func (c *Client) writePayslips(req *http.Request) (*undocopt.Answer, []byte, error) {
+	ctx, seen := undocopt.Watch(req.Context())
+	*req = *req.WithContext(ctx)
 	var body answerBody
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+		var refused *monobank.APIError
 		switch {
 		case !body.received:
-			return nil, err
+			return nil, nil, err
+		case errors.As(err, &refused): // a 200 with an errCode and no data
+			return nil, nil, payslipOutcomeError{refused}
 		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
-			return nil, payslipOutcomeError{err}
+			return nil, nil, payslipOutcomeError{err}
 		}
 	}
 
-	return body.Bytes(), nil
+	return seen, body.Bytes(), nil
 }
 
 // payslipOutcomeError is the error of a payslip write that the bank
@@ -323,26 +337,30 @@ func (a *sendAnswer) missing() string {
 	return missingCount("", countField{"employeesSent", a.EmployeesSent})
 }
 
+type statementItemFields StatementItem
+
+// statementItemWire is the JSON of a [StatementItem].
+type statementItemWire struct {
+	statementItemFields
+	// Shallower than the same-named fields of [StatementItem], so encoding/json
+	// fills these. For the times and the amount null leaves a pointer
+	// nil; epoch.Seconds would fail on it.
+	Time          *epoch.Seconds `json:"time"`
+	CompletedTime *epoch.Seconds `json:"completedTime"`
+	Amount        *money.Money   `json:"amount"`
+	CurrencyCode  textOrNumber   `json:"currencyCode"`
+	CounterEdrpou textOrNumber   `json:"counterEdrpou"`
+}
+
 // decodeStatementItem reads one operation of a statement; see
 // [StatementItem.UnmarshalJSON]. hasAmount is false for a missing or null
 // amount.
 func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err error) {
-	type raw StatementItem
-	var r struct {
-		raw
-		// Shallower than the same-named fields of raw, so encoding/json
-		// fills these. For the times and the amount null leaves a pointer
-		// nil; epoch.Seconds would fail on it.
-		Time          *epoch.Seconds `json:"time"`
-		CompletedTime *epoch.Seconds `json:"completedTime"`
-		Amount        *money.Money   `json:"amount"`
-		CurrencyCode  textOrNumber   `json:"currencyCode"`
-		CounterEdrpou textOrNumber   `json:"counterEdrpou"`
-	}
+	var r statementItemWire
 	if err := json.Unmarshal(data, &r); err != nil {
 		return StatementItem{}, false, err
 	}
-	item = StatementItem(r.raw)
+	item = StatementItem(r.statementItemFields)
 	if r.Time != nil {
 		item.Time = *r.Time
 	}
@@ -360,7 +378,9 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 	return item, r.Amount != nil, nil
 }
 
-// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
-// with a success and without the id of what it made.
-var errNoIDOfWrite = fmt.Errorf(
-	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))
+// noIDOfWrite is the error of a call with an Idempotency-Key that the bank
+// answered with a success and without the id of what it made.
+func noIDOfWrite(seen *undocopt.Answer) error {
+	return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key",
+		seen.Missing("id", noFieldError("id")))
+}

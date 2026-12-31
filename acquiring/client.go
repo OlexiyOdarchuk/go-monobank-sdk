@@ -73,7 +73,7 @@
 //     be paid. The docs do not say this about [InvoiceFailure], so call
 //     [Client.RemoveInvoice] for it too if the buyer has its page, then
 //     check the status again.
-//  2. A lost response (no answer, 408, 429, 5xx) means unknown, not
+//  2. A lost response (no answer, 408, 5xx) means unknown, not
 //     failed. The exception is an error for which [monobank.NotSent] is
 //     true: the request certainly did not reach the bank, and the attempt
 //     is closed. Give every attempt a new Reference, stored with the order
@@ -92,7 +92,7 @@
 //     [StatusSuccess] entry for any of them: the refund is done, send
 //     nothing more for it. [StatusProcessing]: wait. Send a new attempt
 //     only when every earlier one has failed: by its own answer (status
-//     [StatusFailure], or a 4xx other than 408 and 429), or by a
+//     [StatusFailure], or a 4xx other than 408), or by a
 //     [StatusFailure] entry with its ExtRef, if that ExtRef was sent once.
 //     The bank documents no deduplication by ExtRef. An attempt in
 //     [StatusProcessing], or one that none of this explains, blocks every

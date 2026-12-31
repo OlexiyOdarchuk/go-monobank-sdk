@@ -690,7 +690,7 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    `processing`, `hold` or `success`. One in `created` can still be paid. The
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
-2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
+2. **A lost response** (no answer, 408, 5xx) means unknown, not failed.
    The exception is `monobank.NotSent(err)` being `true`: the request certainly
    did not reach the bank, and the attempt is closed. Give every attempt a new
    `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
@@ -705,7 +705,7 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    attempts in `CancelList` of `InvoiceStatus`. A `success` entry for any of
    them: the refund is done, send nothing more for it. `processing`: wait. Send
    a new attempt only when every earlier one has failed: by its own answer
-   (status `failure`, or a 4xx other than 408 and 429), or by a `failure` entry
+   (status `failure`, or a 4xx other than 408), or by a `failure` entry
    with its `ExtRef`, if that `ExtRef` was sent once. The bank documents no
    deduplication by `ExtRef`. An attempt in `processing`, or one that none of
    this explains, blocks every new refund of that invoice, partial ones
@@ -730,6 +730,10 @@ same rules apply. So it does for an answer that broke off in the middle or has a
 leave out a row without a field it needs (ID, status, amount, currency) and return
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
+
+A 200 with an `errCode` and no data is a refusal by the bank: `acquiring.Code(err)` gives
+the code. For a charge, a refund or another write the outcome is still unknown after it, and
+the rules above apply: it does not allow a new attempt.
 
 Before you decide that an order is paid or unpaid:
 
@@ -1767,10 +1771,13 @@ sub-module so OTel doesn't get pulled into projects that don't use it.
 
 The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
 package sets what the SDK does when monobank answers in a way its documentation does not
-describe: a body that does not decode, an unknown enum value, an undocumented status or error
-body, a new field. So far only the webhook handlers make reports (`webhook`, `acquiring`,
-`corporate`, `installment`, `business`), and only of events with a valid signature; the clients
-**do not yet**.
+describe: a body that does not decode, an unknown enum value, or an undocumented status or error
+body. Reports come from the clients of `bank`, `personal`, `corporate`, `business` and
+`openbanking`, and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
+`business`), the latter only for events with a valid signature. The clients of `acquiring`,
+`installment` and `jar` **do not make them yet**. A report changes neither the result of a call nor
+its error. When an answer lacks a field that the call needs, the SDK only logs the warning: this
+case is not sent and `OnReport` does not get it.
 
 By default the SDK logs one warning per report and process, with a link to a prefilled issue,
 and sends nothing. Only the application turns sending on, in `main`:
@@ -1806,7 +1813,9 @@ Each report goes once per process, in the background, at most 2 at a time and 20
 within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
 not a release, a client with a changed base URL or HTTP client, or a webhook receiver whose
 keys do not come from the SDK's own client. A report with an endpoint or a field name outside
-the list shared with the server is not sent either.
+the list shared with the server is not sent either. Production Open Banking needs a client
+certificate, so its HTTP client is always a changed one and its reports are never sent; the
+warning and `OnReport` work.
 
 `Config.OnReport` gives the reports to your code, with or without `Autoreport`;
 `monobanktest.CaptureReports(t)` gives them to a test.

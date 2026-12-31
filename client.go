@@ -21,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
@@ -32,6 +33,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Client-level errors.
@@ -393,6 +395,11 @@ type Client struct {
 	onReq  func(*http.Request)
 	onResp func(*http.Response, error)
 
+	// undocumented is what the package of an API knows of its answers, for the
+	// reports of undocumented behaviour; nil for a client made with [New],
+	// which reports nothing. Package undocopt sets it.
+	undocumented func() *undocopt.Package
+
 	// acquiring is what the options of package acquiring set. Only that
 	// package reads it, through package acquiringopt.
 	acquiring acquiringopt.Settings
@@ -506,8 +513,7 @@ func (c Client) StatementPacing() time.Duration {
 // [*APIError].
 //
 // The type of v selects the decoding mode:
-//   - nil — the body is discarded, but a JSON object with an errCode is an
-//     [*APIError] for a request that changes something, whatever the status;
+//   - nil — the body is discarded;
 //   - *[]byte — the raw body bytes are written into v;
 //   - io.Writer — the body is copied to the Writer;
 //   - otherwise — decoded as JSON into v. An empty body is then an
@@ -516,6 +522,14 @@ func (c Client) StatementPacing() time.Duration {
 //     no body pass nil. null is an error wrapping [ErrEmptyResponse] too,
 //     except into a *[json.RawMessage], which gets it as it is. Data after
 //     the value is an error.
+//
+// A JSON object with a non-empty errCode and nothing else is an [*APIError] in
+// every mode, whatever the status: the bank refused the call. An errText, a
+// trace id and keys with no value but empty ones at any depth do not count.
+// With v == nil nothing reads the other keys, so an errCode is enough, also if
+// the answer to a read breaks off after it came whole. A Writer is checked if
+// it has Bytes() []byte, and what the call wrote is then taken back with Len()
+// int and Truncate(int); [bytes.Buffer] has all three.
 //
 // Accept is application/json unless req has one of its own.
 //
@@ -612,6 +626,7 @@ type progress struct {
 	// header gets the headers of an answer with an expected status, if the
 	// call asked for them.
 	header *http.Header
+	answer *errcode.Answer // see package errcode, or nil
 	// undo takes back what an attempt wrote to the caller's writer.
 	undo func()
 	// pending says that the last attempt may have been carried out, earlier that
@@ -619,6 +634,13 @@ type progress struct {
 	pending, earlier bool
 	// told says that the caller words the last error itself.
 	told bool
+	// attempt counts the attempts from 1.
+	attempt int
+	// seen is the answer of the last attempt, for the reports of undocumented
+	// behaviour, and report what there may be to report of it; nil when the
+	// client makes none.
+	seen   *undocopt.Answer
+	report func()
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -726,17 +748,22 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
+	p.answer = errcode.From(req.Context())
+	watched := undocopt.From(req.Context())
+	if p.seen = watched; watched == nil && c.undocumented != nil {
+		p.seen = new(undocopt.Answer)
+	}
 	// A handler's key fetch neither waits for a slot nor takes one of the
 	// caller's: the bank waits only seconds for the handler's answer.
 	limiter := c.limiter
 	if keyfetch.Is(req) {
 		limiter = nil
 	}
-	if routeKey != "" || p.errorMessage != nil || p.header != nil || r.marked ||
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || p.answer != nil || watched != nil || r.marked ||
 		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
 		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
-		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
-		ctx = noretry.Without(notsent.Untrack(ctx))
+		ctx = undocopt.With(basecheck.With(answerheader.Capture(ctx, nil), nil), nil)
+		ctx = noretry.Without(notsent.Untrack(errcode.Without(ctx)))
 		own := req.WithContext(ctx)
 		if readpost.Is(req) {
 			readpost.Mark(own) // the mark is for one *http.Request
@@ -764,7 +791,13 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		return c.attempt(p, req, route, v, expectedStatusCodes, r)
 	}
 
-	return p.withOutcome(c.retry.Run(req.Context(), attemptFn), r)
+	err = c.retry.Run(req.Context(), attemptFn)
+	// Once for a call, after its last attempt and every hook of it.
+	if p.report != nil {
+		p.report()
+	}
+
+	return p.withOutcome(err, r)
 }
 
 // shouldRetry reports whether req may be automatically retried after a
@@ -876,6 +909,8 @@ func (c *Client) attempt(
 		p.undo = nil
 	}
 	p.earlier, p.pending, p.told = p.earlier || p.pending, false, false
+	p.attempt++
+	p.report = nil
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -984,6 +1019,7 @@ func (c *Client) attempt(
 		return err
 	}
 	defer resp.Body.Close()
+	p.answered(c, req, route, resp)
 
 	if !slices.Contains(expectedStatusCodes, resp.StatusCode) {
 		// The status is what matters here, so a longer body is cut, not
@@ -993,7 +1029,10 @@ func (c *Client) attempt(
 		if cut != nil {
 			notsent.CutErrorBody(p.ctx)
 		}
-		apiErr := p.apiError(req, resp, body, expectedStatusCodes)
+		apiErr, known := p.apiError(req, resp, body, expectedStatusCodes)
+		if p.seen != nil && cut == nil {
+			p.report = func() { p.seen.Refused(body, known) }
+		}
 		if r.retry && isTransientStatus(resp.StatusCode) {
 			return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
@@ -1006,7 +1045,9 @@ func (c *Client) attempt(
 
 	if failed := c.readBody(p, req, resp, v, write); failed != nil {
 		if failed.refusal != nil {
-			return p.apiError(req, resp, failed.refusal, expectedStatusCodes)
+			refused, _ := p.apiError(req, resp, failed.refusal, expectedStatusCodes)
+
+			return refused
 		}
 		// The answer had an expected status, so the text says which it was.
 		err := fmt.Errorf("%s of %s %s (HTTP %d): %w",
@@ -1023,10 +1064,11 @@ func (c *Client) attempt(
 	return nil
 }
 
-// apiError is the error of an answer to req that has body.
-func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte, expectedStatusCodes []int) *APIError {
+// apiError is the error of an answer to req that has body. known says that the
+// body is an error of the API.
+func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte, expectedStatusCodes []int) (apiErr *APIError, known bool) {
 	parsed := parseErrorBody(body)
-	apiErr := &APIError{
+	apiErr = &APIError{
 		Method:              req.Method,
 		URL:                 req.URL.String(),
 		StatusCode:          resp.StatusCode,
@@ -1037,8 +1079,10 @@ func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte,
 		TraceID:             resp.Header.Get("Trace-Id"),
 		page:                isHTML(resp.Header),
 	}
+	known = parsed != (errorBody{})
 	if read := p.errorMessage; read != nil {
-		if code, text := read(body); code != "" || text != "" {
+		code, text := read(body)
+		if known = code != "" || text != ""; known {
 			apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
 			apiErr.ErrorDescription = text
 		}
@@ -1047,7 +1091,7 @@ func (p *progress) apiError(req *http.Request, resp *http.Response, body []byte,
 		apiErr.RetryAfter = retryAfter
 	}
 
-	return apiErr
+	return apiErr, known
 }
 
 // withOutcome adds to err, with which a call that changes something ended,
@@ -1094,8 +1138,7 @@ type answerError struct {
 	// cut says that the body broke off and that the next attempt can start
 	// anew. A body over the limit is not cut: the next one would be as long.
 	cut bool
-	// refusal is a whole body with an errCode, where the call has no data to
-	// return.
+	// refusal is a whole body with an errCode and no data.
 	refusal []byte
 }
 
@@ -1117,14 +1160,13 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 
 	switch out := v.(type) {
 	case nil:
-		if !write {
-			drain()
-			return nil
-		}
-		// The bank says "done" with the whole answer: the part that did not
-		// come could have held an error.
 		b, err := io.ReadAll(body)
 		if err != nil && !jsonfield.Whole(b) {
+			if !write {
+				return nil // a read without a result: there is nothing to miss
+			}
+			// The bank says "done" with the whole answer: the part that did not
+			// come could have held an error.
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
 		if lenient.ErrCode(b) != "" {
@@ -1136,6 +1178,9 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if err != nil && !(write && jsonfield.Whole(b)) {
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
+		if p.answer.Refusal(b) != "" {
+			return &answerError{refusal: b}
+		}
 		*out = b
 		return nil
 	case io.Writer:
@@ -1144,11 +1189,26 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			Len() int
 			Truncate(n int)
 		})
+		had := 0
 		if back != nil {
-			had := back.Len()
+			had = back.Len()
 			p.undo = func() { back.Truncate(had) }
 		}
-		if n, err := io.Copy(out, body); err != nil {
+		n, err := io.Copy(out, body)
+		// A writer that shows what it got is checked as a model is.
+		if got, ok := v.(interface{ Bytes() []byte }); ok {
+			if b := got.Bytes(); had <= len(b) {
+				b = b[had:]
+				if p.answer.Refusal(b) != "" {
+					b = bytes.Clone(b)
+					if back != nil {
+						back.Truncate(had)
+					}
+					return &answerError{refusal: b}
+				}
+			}
+		}
+		if err != nil {
 			again := body.cut() && (n == 0 || back != nil)
 			// A package that takes what came needs no other answer.
 			if part, ok := v.(interface{ WholeAnswer() bool }); ok && part.WholeAnswer() {
@@ -1177,11 +1237,23 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			if errors.Is(err, io.EOF) {
 				return &answerError{doing: doing, cause: ErrEmptyResponse}
 			}
+			again := body.cut()
+			if _, notJSON := errors.AsType[*json.SyntaxError](err); notJSON {
+				// Nothing to report of a page that broke off.
+				if drain(); !body.cut() {
+					p.decoded(v, nil, err)
+				}
+			}
 
-			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: body.cut()}
+			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: again}
+		}
+		if p.answer.Refusal(value) != "" {
+			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
 			if _, raw := v.(*json.RawMessage); !raw {
+				p.decoded(v, value, errNullAnswer)
+
 				return &answerError{doing: doing, cause: errNullAnswer}
 			}
 		}
@@ -1189,14 +1261,26 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		// connection included, does not take it back.
 		var more json.RawMessage
 		if err := dec.Decode(&more); err == nil || !blank(dec.Buffered()) {
+			p.decoded(v, nil, errDataAfterJSON)
+
 			return &answerError{doing: doing, cause: errDataAfterJSON}
 		}
 		drain()
-		if err := jsonfield.Unmarshal(value, v); err != nil {
-			return &answerError{doing: doing, cause: err}
+		err := jsonfield.Unmarshal(value, v)
+		p.decoded(v, value, err)
+		if err != nil {
+			return &answerError{doing: doing, cause: errcode.In(value, err)}
 		}
 
 		return nil
+	}
+}
+
+// decoded keeps that body was decoded into v, or why it was not, to be
+// reported after the last attempt.
+func (p *progress) decoded(v any, body []byte, err error) {
+	if _, raw := v.(*json.RawMessage); !raw && p.seen != nil {
+		p.report = func() { p.seen.Decoded(v, body, err) }
 	}
 }
 

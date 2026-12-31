@@ -385,6 +385,10 @@ func TestRetry_lastAnswerKeepsItsShape(t *testing.T) {
 		"429 bare": {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
 		"502":      {bankStep{status: 502, body: `<html>bad gateway</html>`}, "jar: 502", false},
 		"500 TMR":  {bankStep{status: 500, body: `{"errCode":"TMR","errText":"x"}`}, "jar: rate limited: jar: 500 TMR: x", true},
+		// The status decides what is repeated, not the code.
+		"429 number":  {bankStep{status: 429, body: `{"errCode":1,"errText":"x"}`}, "jar: rate limited: jar: 429 1: x", true},
+		"500 number":  {bankStep{status: 500, body: `{"errCode":1004,"errText":"x"}`}, "jar: 500 1004: x", false},
+		"500 boolean": {bankStep{status: 500, body: `{"errCode":true,"errText":"x"}`}, "jar: 500: x", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -568,6 +572,8 @@ func TestRetry_200AnswersAreNotRetried(t *testing.T) {
 	for name, body := range map[string]string{
 		"TMR":        `{"errCode":"TMR","errText":"Too many requests"}`,
 		"other code": `{"errCode":"7015","errText":"x"}`,
+		"number":     `{"errCode":429,"errText":"x"}`,
+		"boolean":    `{"errCode":true,"errText":"x"}`,
 		"no fields":  `{}`,
 		"not JSON":   `<html>`,
 	} {

@@ -1,6 +1,7 @@
 package monobank_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
@@ -55,11 +57,15 @@ type reply struct {
 type replies struct {
 	list []reply
 	sent int
+	// marked says that a request had what a call keeps for itself, which a
+	// call that a hook makes with its context would share.
+	marked bool
 }
 
 func (b *replies) Do(r *http.Request) (*http.Response, error) {
 	a := b.list[min(b.sent, len(b.list)-1)]
 	b.sent++
+	b.marked = b.marked || errcode.From(r.Context()) != nil
 	if a.status == lost {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -84,53 +90,11 @@ type writeCall struct {
 // lists of TestEveryWriteIsSentOnceOrRepeatable. bank answers them.
 func writeCalls(t *testing.T, bank *replies) map[string]writeCall {
 	t.Helper()
-	opts := []monobank.Option{monobank.WithHTTPDoer(bank), monobank.WithRetry(3, 1, 1)}
-	calls, explicit := map[string]writeCall{}, explicitCalls(t)
-	refused := func(call func() error) (expected []int, ok bool) {
-		bank.list, bank.sent = []reply{{status: http.StatusForbidden}}, 0
-		var answer *monobank.APIError
-		var own *installment.APIError
-		err := call()
-		if errors.As(err, &answer) {
-			return answer.ExpectedStatusCodes, true
-		}
+	calls := clientCalls(t, bank, func(full string) bool {
+		why := writesSentOnce[full] + writesRepeatable[full]
 
-		return nil, errors.As(err, &own)
-	}
-	for name, c := range clients(t, "token", opts...) {
-		if name == "openbanking" {
-			c = openbanking.NewSandbox(opts...) // the only one that also sends RequestTestCertificate
-		}
-		v := reflect.ValueOf(c)
-		for i := range v.NumMethod() {
-			full := name + "." + v.Type().Method(i).Name
-			why := writesSentOnce[full] + writesRepeatable[full]
-			if why == "" || strings.Contains(why, "a read") {
-				continue
-			}
-			m := v.Method(i)
-			w := writeCall{noData: m.Type().NumOut() == 1}
-			tries := []func() error{}
-			if f, ok := explicit[full]; ok {
-				tries = append(tries, func() error { return f(t.Context(), c) })
-			} else {
-				for _, text := range texts {
-					tries = append(tries, func() error { return lastError(t.Context(), m, text) })
-				}
-			}
-			for _, call := range tries {
-				if expected, ok := refused(call); ok {
-					w.call, w.expected = call, expected
-
-					break
-				}
-			}
-			if assert.NotNil(t, w.call, "%s: no arguments it accepts", full) {
-				calls[full] = w
-			}
-		}
-	}
-
+		return why != "" && !strings.Contains(why, "a read")
+	})
 	c, err := installment.New("store", "secret", installment.WithBaseURL("https://bank.example"),
 		installment.WithHTTPClient(&http.Client{Transport: bank}))
 	require.NoError(t, err)
@@ -155,9 +119,65 @@ func writeCalls(t *testing.T, bank *replies) map[string]writeCall {
 		"CreateQRCartWithResponse": {func() error { return fails(c.CreateQRCartWithResponse(ctx, cart)) }, []int{201}, false},
 		"CancelQRCart":             {func() error { return c.CancelQRCart(ctx, "q") }, []int{200}, true},
 	} {
-		_, ok := refused(w.call)
+		_, ok := refusedBy(bank, w.call)
 		require.True(t, ok, name)
 		calls["installment."+name] = w
+	}
+
+	return calls
+}
+
+// refusedBy reports whether call sends a request, and the statuses it takes for
+// a success.
+func refusedBy(bank *replies, call func() error) (expected []int, ok bool) {
+	bank.list, bank.sent = []reply{{status: http.StatusForbidden}}, 0
+	var answer *monobank.APIError
+	var own *installment.APIError
+	err := call()
+	if errors.As(err, &answer) {
+		return answer.ExpectedStatusCodes, true
+	}
+
+	return nil, errors.As(err, &own)
+}
+
+// clientCalls returns the methods of the clients on the shared HTTP client that
+// send a request and whose name pick takes. bank answers them.
+func clientCalls(t *testing.T, bank *replies, pick func(full string) bool) map[string]writeCall {
+	t.Helper()
+	opts := []monobank.Option{monobank.WithHTTPDoer(bank), monobank.WithRetry(3, 1, 1)}
+	calls, explicit := map[string]writeCall{}, explicitCalls(t)
+	for name, c := range clients(t, "token", opts...) {
+		if name == "openbanking" {
+			c = openbanking.NewSandbox(opts...) // the only one that also sends RequestTestCertificate
+		}
+		v := reflect.ValueOf(c)
+		for i := range v.NumMethod() {
+			full := name + "." + v.Type().Method(i).Name
+			if !pick(full) || v.Type().Method(i).Type.NumIn() < 2 || v.Type().Method(i).Type.In(1) != reflect.TypeFor[context.Context]() {
+				continue
+			}
+			m := v.Method(i)
+			w := writeCall{noData: m.Type().NumOut() == 1 && m.Type().Out(0).Kind() == reflect.Interface}
+			tries := []func() error{}
+			if f, ok := explicit[full]; ok {
+				tries = append(tries, func() error { return f(t.Context(), c) })
+			} else {
+				for _, text := range texts {
+					tries = append(tries, func() error { return lastError(t.Context(), m, text) })
+				}
+			}
+			for _, call := range tries {
+				if expected, ok := refusedBy(bank, call); ok {
+					w.call, w.expected = call, expected
+
+					break
+				}
+			}
+			if assert.NotNil(t, w.call, "%s: no arguments it accepts", full) {
+				calls[full] = w
+			}
+		}
 	}
 
 	return calls

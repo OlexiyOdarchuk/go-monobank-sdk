@@ -152,7 +152,7 @@ func findType(raw []byte, path []string, value string) (jt JSONType) {
 	if firstByte(raw) != '[' {
 		return 0
 	}
-	each(raw, func(v json.RawMessage) bool {
+	each(raw, func(_ string, v json.RawMessage) bool {
 		jt = findType(v, path[1:], value)
 
 		return jt == 0
@@ -215,7 +215,7 @@ func (n *node) undescribed(path string, enums map[string]bool, above map[*node]b
 	case n.kind != leafNode:
 	case n.jt == 0:
 		out = append(out, path+": the decoder of "+n.typ.String())
-	case n.jt == String && n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
+	case n.jt == String && !n.own && n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
 		out = append(out, path+": the enum "+n.typ.String())
 	}
 	for _, f := range n.fields {

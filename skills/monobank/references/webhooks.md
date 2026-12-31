@@ -24,7 +24,7 @@ attempt: go to rule 4.
    `created` can still be paid. The docs do not say this about `failure`, so call
    `acquiring.Client.RemoveInvoice` for it too if the buyer has its page, then check the
    status again.
-2. A lost response (no answer, 408, 429, 5xx) means unknown, not failed. The exception is
+2. A lost response (no answer, 408, 5xx) means unknown, not failed. The exception is
    an error for which `monobank.NotSent` is true: the request certainly did not reach the
    bank, and the attempt is closed. Give every attempt
    a new `Reference`, stored with the order before sending. Look at all rows with that
@@ -38,7 +38,7 @@ attempt: go to rule 4.
    together with your own ID of that refund. Look up all its attempts in `CancelList` of
    `acquiring.Client.InvoiceStatus`. A `success` entry for any of them: the refund is done,
    send nothing more for it. `processing`: wait. Send a new attempt only when every earlier
-   one has failed: by its own answer (status `failure`, or a 4xx other than 408 and 429), or
+   one has failed: by its own answer (status `failure`, or a 4xx other than 408), or
    by a `failure` entry with its `ExtRef`, if that `ExtRef` was sent once. The bank
    documents no deduplication by `ExtRef`. An attempt in `processing`, or one that none of
    this explains, blocks every new refund of that invoice, partial ones included: look

@@ -462,7 +462,13 @@
   `installment` і `business` пишуть у лог попередження** про подію з дійсним підписом, яка не
   декодується, має невідомий тип або невідоме значення enum: одне на процес для кожної такої
   поведінки, у `Config.Logger` пакета `undocumented`, а без нього в `slog.Default()`. Відповідь
-  банку й виклики ваших функцій не змінилися. Клієнти таких звітів ще не створюють (#606).
+  банку й виклики ваших функцій не змінилися (#606).
+- **Клієнти `bank`, `personal`, `corporate`, `business` та `openbanking` пишуть у лог таке саме
+  попередження** про відповідь, яка не декодується, має невідоме значення enum, незадокументований
+  статус або не має поля, без якого виклик повертає помилку. Результати викликів, помилки, повтори й
+  хуки не змінилися. Про відсутнє поле є лише попередження, без звіту. Якщо у відповіді є `errCode`, він
+  пояснює відсутнє чи нечитне поле, тож попередження немає, а код є в тексті помилки. `acquiring`, `installment` і
+  `jar` ще не повідомляють (#606).
 - `monobanktest.CaptureReports` передає тесту звіти про незадокументовану поведінку й нічого
   не надсилає (#606).
 - `laravelmonobank` тепер вимагає Laravel Go v0.7.0. Мінорна версія модуля відповідає версії фреймворку.
@@ -500,6 +506,10 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`laravelmonobank`: маршрут `POST /webhooks/monobank/business` (#297)** (ім'я
+  `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
+  `Config.BusinessWebhook.OnEvent`. Адресу видачі токенів обслуговує застосунок, приклад у
+  README модуля.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
@@ -604,6 +614,14 @@
 
 ### Changed
 
+- **Увага: `jar.APIError.ErrCode` зберігає числовий `errCode` як текст, як `acquiring` і
+  `monobank.APIError` (#486).** Число стає кодом у тому написанні, у якому його надіслав банк (`5` —
+  це `"5"`, `5.0` — `"5.0"`, `1e3` — `"1e3"`), а відповідь 200 з ним — це `*jar.APIError`, як і для
+  коду-рядка: `jar: 200 7014`. Раніше `ErrCode` лишався порожнім, а відповідь 200 з числом
+  поверталася як банка. Коли ключ повторено, вирішує останній, будь-якого типу:
+  `{"errCode":1,"errCode":"TMR"}` — це `jar.ErrRateLimited`, а `{"errCode":"TMR","errCode":1}` — код
+  `"1"`. Про `errCode` інших типів див. #216 у «Fixed».
+
 - **Доставка чекає не довше 3 с від свого приходу (#631)**: на ключ банку й на паралельну доставку
   тієї самої події разом, також у `webhook/relay`. Потім відповідь 503, `OnError` отримує помилку, і
   банк доставить подію знову. Раніше кожне очікування ключа мало власні 3 с, а повторна доставка
@@ -707,11 +725,26 @@
   `monobank.NotSent` дає `true`, примітки немає. `*monobank.APIError`, `*installment.APIError` і
   `*url.Error` тоді всередині обгортки: діставайте їх через `errors.As`, а не приведенням типу.
   `os.IsTimeout(err)` і `err.(net.Error)` для такої помилки тепер дають `false`: беріть
-  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. `acquiring.Client.Receipt`
-  з адресою пошти так само каже, що лист могли надіслати.
-- **Увага: 200 з `errCode` — помилка й для методів, що повертають лише помилку (#633).** Раніше так
-  робив лише `acquiring`. Порожній чи `null` `errCode`, `{}`, HTML і звичайний текст лишаються
-  успіхом.
+  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
+  теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
+  могли надіслати.
+- **Увага: 200 з `errCode` і без даних — помилка кожного виклику, що читає чи змінює (#633).**
+  Наприклад, `{"errCode": "X", "list": []}` — уже не порожня виписка. `errText`, номер трасування,
+  `null`, порожній рядок, а також список чи обʼєкт, де немає нічого іншого, даними не вважаються. Це `*monobank.APIError` зі статусом
+  200 і кодом (`acquiring.Code` теж його дає, але `monobank.ErrEmptyResponse` у ній уже немає), а в
+  `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
+  запису результат після такої відповіді лишається невідомим. Якщо поруч є дані, відповідь
+  читається як раніше, а помилка про відсутнє поле тепер називає `errCode` в усіх пакетах. Для
+  методу, що повертає лише помилку, досить самого `errCode`. Порожній чи `null` `errCode` — не
+  помилка. Те саме для власних запитів через `Client.Do`, також у `*[]byte` і `*bytes.Buffer`.
+  `acquiring.Client.PollInvoice` після 200 з кодом `TMR` опитує далі.
+- **Увага: відповідь без обовʼязкового поля, що має `errCode`, — помилка (#633).** Це
+  `corporate`: `CheckAuthStatus`, `RevokeGrant`, `Rename`, `RenameCancel`, `UpdateCompany`;
+  `business`: `Contacts`, `ContactsAll`, `SearchContacts`, `SearchContactsAll`, `PayslipPDF`;
+  `installment`: `GuaranteeLetterData`, `GuaranteeLetterDataV2`; `openbanking`:
+  `RequestTestCertificate`; `acquiring`: списки, які специфікація не вимагає (`Statement`,
+  `SubscriptionList`, `Terminals`, `Employees` та інші). `SubscriptionPayments` і `Wallet` з
+  `errCode` і без рядків — теж помилка.
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
   `DeleteContactsBatch`, `DeletePayslips` і `DeleteImport` у `business`, `RevokeConsent` і
   `CancelPayment` в `openbanking` SDK повторює, коли зʼєднання розірвалося чи минув тайм-аут спроби,
@@ -2858,17 +2891,15 @@
   `PROTOCOL_ERROR`, який сервер міг уже обробити, цією зміною теж закрито.
 
 - **`jar.Client.ByLongID` і `ByShortID` не повертають банку за відповідь 200, у якій
-  `errCode` не рядок (#216).** `errCode` числом чи повторений ключ
-  (`{"errCode":"TMR","errCode":1,"jarId":"x"}`) раніше проходили як успіх: перевірка
-  `errCode` падала на типі, і тіло декодувалось як банка. Тепер це помилка
-  `jar: errCode is not a string: …` з `*jar.APIError` (статус 200, порожній `ErrCode`:
-  код невідомий, сире тіло в `Body`, значення поля в тексті помилки немає). Це не
-  `jar.ErrRateLimited` і не `jar.ErrNotFound`, навіть коли повторений ключ починався з
-  `TMR`. Для відповідей 4xx/5xx `ErrCode` теж порожній, якщо `errCode` не рядок, тож
-  такий ключ, повторений з `TMR` чи `DEFAULT_ERROR`, не дає `jar.ErrRateLimited` чи
-  `jar.ErrNotFound`; `429` і далі `jar.ErrRateLimited` за статусом. `errCode: null`
-  помилкою не є, як і `errCode: ""`: це «коду немає». Тіло без `errCode` декодується,
-  як і раніше.
+  `errCode` не рядок (#216).** Раніше таке тіло декодувалось як банка.
+  Число тепер є кодом (див. #486 у «Changed»), а булеве значення,
+  обʼєкт чи масив дають помилку `jar: errCode is neither a string nor a number: …` з
+  `*jar.APIError` (статус 200, порожній `ErrCode`: код невідомий, сире тіло в `Body`,
+  значення поля в тексті помилки немає). Це не `jar.ErrRateLimited` і не
+  `jar.ErrNotFound`, навіть коли повторений ключ починався з `TMR`. Для відповідей
+  4xx/5xx `ErrCode` за такого значення теж порожній; `429` і далі
+  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`:
+  це «коду немає». Тіло без `errCode` декодується, як і раніше.
 - **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
   як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
   структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а

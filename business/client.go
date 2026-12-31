@@ -58,6 +58,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // BaseURL is the default corp-api.monobank.ua host. Override via
@@ -83,7 +84,10 @@ func New(token string, opts ...monobank.Option) *Client {
 		monobank.WithBaseURL(BaseURL),
 		monobank.WithAuth(heldToken{token: &token}),
 	}
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	c := &Client{c: monobank.New(append(base, opts...)...)}
+	undocopt.Install(&c.c, undocumented)
+
+	return c
 }
 
 // Close releases the client's background resources (see

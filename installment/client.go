@@ -23,6 +23,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -802,7 +803,7 @@ func (c *Client) attempt(
 	ctx context.Context, call *notsent.Call, path, accept string, body []byte, wantStatus []int,
 	read func(*http.Response) error,
 ) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(errcode.Without(ctx), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
@@ -889,33 +890,48 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
 	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
-		return c.readJSON(resp.Body, path, out, limit)
+		return c.readJSON(ctx, resp.Body, path, out, limit)
 	})
 }
 
 // readJSON decodes the body of a response to path into out, or discards it
 // when out is nil.
-func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
+func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any, limit int64) error {
 	body, err := c.readResponse(r, path, limit)
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err
 	}
 	if out == nil {
 		if code := lenient.ErrCode(body); code != "" {
-			return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
+			return errCodeError(code)
 		}
 
 		return nil
 	}
+	answer := errcode.From(ctx)
+	if code := answer.Refusal(body); code != "" {
+		return errCodeError(code)
+	}
+	answer.Keep(body)
 	// null would decode without an error and leave out empty.
 	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
 	if err := decodeJSON(body, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
+		return errcode.In(body, fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err))
 	}
 
 	return nil
+}
+
+// incomplete is the error of the answer to the call with ctx, which has what
+// is missing: "no order_id".
+func incomplete(ctx context.Context, missing string) error {
+	return errcode.Named(ctx, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
+}
+
+func errCodeError(code string) error {
+	return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
 }
 
 // readResponse reads the body of a response to path that has the
@@ -970,10 +986,13 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		if len(body) == 0 {
 			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 		}
+		if code := lenient.Refusal(body); code != "" {
+			return errCodeError(code)
+		}
 		// A proxy or a gateway can answer 200 with a page of its own.
 		if !looksLikeLetter(body) {
-			return fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
-				ErrIncompleteResponse, resp.Header.Get("Content-Type"))
+			return errcode.In(body, fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
+				ErrIncompleteResponse, resp.Header.Get("Content-Type")))
 		}
 		pdf = body
 

@@ -133,8 +133,12 @@ func TestValidate_SensitiveFields(t *testing.T) {
 		{"gender", `"got":{"length":7,"type":"string"}`, false},
 		{"list[].type", bare, false},
 		{"list[].type", full, true},
-		{"gender.type", bare, false},
-		{"gender.type", full, true},
+		{"gender.type", bare, true},
+		{"gender.type", full, false},
+		{"documentType[].type", bare, true},
+		{"documentType[].type", full, false},
+		{"list[].gender[].type[]", bare, true},
+		{"list[].gender[].type[]", full, false},
 		{"", bare, false},
 	} {
 		payload := strings.Replace(strings.Replace(base, `"path":"gender"`, `"path":"`+tt.path+`"`, 1), bare, tt.got, 1)

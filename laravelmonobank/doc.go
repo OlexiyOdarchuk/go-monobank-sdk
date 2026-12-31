@@ -70,6 +70,16 @@
 // [PersonalWebhookRoute] and [AcquiringWebhookRoute] build the whole address
 // with urls.Route and the secret.
 //
+// Setting BusinessWebhook.OnEvent mounts POST /webhooks/monobank/business,
+// handled by business.WebhookHandler. It has no path secret: the handler
+// checks the access token the application issued and the signature.
+// [BusinessWebhookRoute] builds the address for business.Client.SaveWebhook
+// with urls.Route. The application serves the token endpoint itself, as a
+// bare route, for example with business.NewTokenHandler, and gives its
+// Tokens method to BusinessWebhook.Tokens; the README has the whole setup.
+// An error of the application's functions goes only to
+// BusinessWebhook.OnError.
+//
 // Setting InstallmentCallback.OnEvent mounts POST
 // /webhooks/monobank/installment, handled by installment.CallbackHandler;
 // give its address as an order's result_callback. It has no path secret: a
@@ -82,21 +92,24 @@
 // without new data (60 s by default, 0 disables it), not the total time. A
 // body the handler reads itself is also limited by BodyTimeout in the
 // webhook's options, for the whole body: 0 means 10 s, a negative value no
-// limit of the handler's own. The limit that ends first applies.
+// limit of the handler's own. The limit that ends first applies. The business
+// handler reads every body itself, so its BodyTimeout and MaxBodyBytes apply,
+// and a signed body that is not valid JSON reaches OnUnparsed. Laravel's own
+// limit of a body's size, 2 MiB by default, applies too.
 //
-// The bank gets 200 for an event OnEvent handled or a repeat of one, 401
-// for a missing or wrong signature, 500 when OnEvent returned an error (the
-// bank then sends the event again), and the other statuses the SDK's
-// handlers document. OnEvent's ctx carries the application, so it may use
-// [From], the database or the queue. The default deduper keeps the last
+// The bank gets 200 for an event OnEvent handled or a repeat of one, 401 for
+// a missing or wrong signature (or access token), 500 when OnEvent returned
+// an error (the bank then sends the event again), and the other statuses the
+// SDK's handlers document. OnEvent's ctx carries the application, so it may
+// use [From], the database or the queue. The default deduper keeps the last
 // 100 000 keys in the process's memory: after a restart, or once a key was
-// evicted as the oldest, a repeat can run OnEvent again, so make it safe
-// to repeat, or set a persistent deduper. The installment handler's
-// deduper keys a callback by order id, state and sub-state; it is not a
-// protection against a replayed callback, whose signature covers no time,
-// so read the order's state before acting. The spec does not say whether
-// the bank sends a callback again after an error: poll the order's state
-// for a callback that did not arrive or failed.
+// evicted as the oldest, a repeat can run OnEvent again, so make it safe to
+// repeat, or set a persistent deduper. The installment handler's deduper
+// keys a callback by order id, state and sub-state; it is not a protection
+// against a replayed callback, whose signature covers no time, so read the
+// order's state before acting. The spec does not say whether the bank sends
+// a callback again after an error: poll the order's state for a callback
+// that did not arrive or failed.
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones
