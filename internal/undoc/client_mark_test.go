@@ -3,6 +3,7 @@ package undoc_test
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -92,9 +93,10 @@ func TestClientCalls_ByteOrderMark(t *testing.T) {
 			return status, body
 		}})
 	}
+	clock := regexp.MustCompile(`\b9466\d{5}\b`) // moved by the pauses of the retries, which are random
 	plain := broken("")
 	for name, got := range broken(byteOrderMark) {
-		assert.Equal(t, plain[name].err, got.err, "%s, a broken connection", name)
+		assert.Equal(t, clock.ReplaceAllString(plain[name].err, "T"), clock.ReplaceAllString(got.err, "T"), "%s, a broken connection", name)
 		assert.Equal(t, plain[name].results, got.results, "%s, a broken connection", name)
 	}
 
