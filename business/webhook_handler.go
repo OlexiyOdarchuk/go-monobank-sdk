@@ -14,6 +14,8 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -36,7 +38,7 @@ const webhookTokensTimeout = 3 * time.Second
 // and [ClaimDeduper.Release]. They run detached from the request, so the
 // bank hanging up does not cancel the record; the bound keeps a stuck store
 // from holding the request indefinitely.
-const dedupRecordTimeout = 2 * time.Second
+const dedupRecordTimeout = dedupclaim.Timeout
 
 // unrecordedCapacity bounds the in-memory set of keys whose event was
 // processed but could not be recorded. This process never tries to record
@@ -134,16 +136,21 @@ type WebhookHandlerOptions struct {
 	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
-	// EventTimeout bounds the handling of a verified event: the deduper's
-	// check (Has or Claim) and OnEvent or OnUnparsed. 0 or a negative value
-	// means 30 s.
+	// EventTimeout bounds OnEvent or OnUnparsed. 0 or a negative value means
+	// 30 s.
 	//
-	// That context, which the function receives, keeps the request's values
+	// The function's context keeps the request's values
 	// but does not end when the request does: when the bank hangs up after
 	// 15 s, a slow database write still finishes and is recorded by the
 	// deduper, so the delivery that follows is answered 200 without running
 	// the function again. The timeout only ends the context: a function that
 	// ignores it runs on and holds the request.
+	//
+	// The time before the function is not part of it: up to 3 s after the
+	// delivery arrived for the wait for Tokens and for another delivery of
+	// the payment, then 2 s for the deduper's check (Has or Claim). When one
+	// of them takes longer, the answer is 503. The deduper's record gets 2 s
+	// after the function.
 	EventTimeout time.Duration
 
 	// MaxBodyBytes caps the request body; 0 or less means
@@ -160,10 +167,10 @@ type WebhookHandlerOptions struct {
 	// (see [Deduper]), and make OnEvent safe to run twice.
 	//
 	// Deliveries of one payment are serialized within this handler: a repeat
-	// waits for the first to finish and then finds it recorded. One whose
-	// request ends while it waits is answered 503. With several instances,
-	// two of them can still process the same event at once; DedupClaim
-	// prevents that.
+	// waits for the first to finish and then finds it recorded. One that still
+	// waits 3 s after it arrived, or whose request ends meanwhile, is answered
+	// 503. With several instances, two of them can still process the same
+	// event at once; DedupClaim prevents that.
 	Dedup Deduper
 
 	// DedupContext is the alternative to Dedup for stores whose calls take a
@@ -175,8 +182,9 @@ type WebhookHandlerOptions struct {
 	// the event again. When Add fails after the function succeeded, the
 	// answer is still 200, the error goes to OnError, and this handler
 	// remembers the key in memory (the last 1024 such keys). Other
-	// instances, and this one after a restart, only see the store. Add runs
-	// on a context that the request ending does not cancel, bounded by 2 s.
+	// instances, and this one after a restart, only see the store. Has and
+	// Add each run on a context that the request ending does not cancel,
+	// bounded by 2 s: a Has that takes longer has failed.
 	DedupContext ContextDeduper
 
 	// DedupClaim is the alternative to Dedup and DedupContext for several
@@ -289,10 +297,10 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // # Server timeouts
 //
-// The handler starts no goroutines and answers after the function returned,
-// so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout, and a container's grace period more than that: see the
-// program examples/business-webhook. See
+// The handler answers after the function returned. When the program stops,
+// call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers], with
+// a context that lasts 10 s longer than EventTimeout, and give a container a grace
+// period longer than that: see the program examples/business-webhook. See
 // [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
@@ -326,6 +334,8 @@ type webhookReceiver struct {
 	// the function and the record run as a unit, and PENDING and DONE of one
 	// payment do not run at once.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -462,6 +472,30 @@ func webhookRefused(err error) *webhookProblem {
 	return &webhookProblem{rejection.status, strings.TrimPrefix(rejection.kind.Error(), "business: "), err}
 }
 
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts 10 s longer than
+// EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *WebhookHandler) WaitForHandlers(ctx context.Context) error {
+	if h.receiver == nil {
+		return nil // a WebhookHandler{} processes nothing
+	}
+
+	return h.receiver().running.Wait(ctx, "business")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var bodyTimeout time.Duration
@@ -505,21 +539,25 @@ func writeWebhookProblem(w http.ResponseWriter, problem *webhookProblem) {
 
 // receive answers a POST; nil means 200.
 func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webhookProblem {
+	// The wait for Tokens starts here, and the one for another delivery of
+	// the payment ends 3 s after this.
+	arrived := time.Now()
 	event, unparsed, body, problem := rc.accept(r, reader)
 	if problem != nil {
 		rc.report(problem.err)
 
 		return problem
 	}
+	defer rc.running.Begin()()
 	seen := lookAtWebhook(webhookDelivery(r.Header, body), event, unparsed)
 	switch {
 	case unparsed != nil:
 		key := unparsed.DedupKey()
-		problem = rc.deliver(r, key, key, "OnUnparsed", func(ctx context.Context) error {
+		problem = rc.deliver(r, arrived, key, key, "OnUnparsed", func(ctx context.Context) error {
 			return rc.onUnparsed(ctx, unparsed)
 		})
 	default:
-		problem = rc.deliver(r, event.Payment.ID, event.DedupKey(), "OnEvent", func(ctx context.Context) error {
+		problem = rc.deliver(r, arrived, event.Payment.ID, event.DedupKey(), "OnEvent", func(ctx context.Context) error {
 			return rc.onEvent(ctx, event)
 		})
 	}
@@ -614,15 +652,15 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 // verified event, with the deduper around it. Events that share lockKey run
 // one at a time; key is the event's own.
 //
-// Waiting for the lock runs on the request's context, so a delivery the bank
-// gave up on stops waiting. From the deduper's check on it runs on a context
-// the request ending does not cancel: once a delivery holds the key, the
-// bank hanging up cannot leave it claimed but neither completed nor
+// Waiting for the lock ends 3 s after the delivery arrived, or with the
+// request's context, so a delivery the bank gave up on stops waiting. From the
+// deduper's check on nothing ends with the request: once a delivery holds the
+// key, the bank hanging up cannot leave it claimed but neither completed nor
 // released.
 func (rc *webhookReceiver) deliver(
-	r *http.Request, lockKey, key, name string, run func(ctx context.Context) error,
+	r *http.Request, arrived time.Time, lockKey, key, name string, run func(ctx context.Context) error,
 ) *webhookProblem {
-	unlock, err := rc.inflight.Lock(r.Context(), lockKey)
+	unlock, err := rc.inflight.LockWithin(r.Context(), lockKey, keylock.Left(arrived))
 	if err != nil {
 		return &webhookProblem{
 			http.StatusServiceUnavailable, "another delivery of the payment is in progress",
@@ -635,9 +673,7 @@ func (rc *webhookReceiver) deliver(
 		// Already processed here; only the store missed it.
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), rc.eventTimeout)
-	defer cancel()
-	token, acquired, problem := rc.claim(ctx, key)
+	token, acquired, problem := rc.claim(r.Context(), key)
 	if !acquired {
 		return problem
 	}
@@ -649,10 +685,13 @@ func (rc *webhookReceiver) deliver(
 		if succeeded {
 			return
 		}
-		if err := rc.record(ctx, rc.dedup.Release, key, token); err != nil {
+		if err := rc.record(r.Context(), rc.dedup.Release, key, token); err != nil {
 			rc.report(fmt.Errorf("business: webhook dedup release: %w", err))
 		}
 	}()
+	// Made here, so the function has all of EventTimeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), rc.eventTimeout)
+	defer cancel()
 	if err = run(ctx); err != nil {
 		return &webhookProblem{
 			http.StatusInternalServerError, "the event was not processed",
@@ -677,7 +716,7 @@ func (rc *webhookReceiver) deliver(
 // If not, problem is the answer, nil for an event already processed.
 func (rc *webhookReceiver) claim(ctx context.Context, key string) (token string, acquired bool, problem *webhookProblem) {
 	const failed = "the event could not be checked for a repeat"
-	state, token, err := rc.dedup.Claim(ctx, key)
+	state, token, err := dedupclaim.Claim(ctx, rc.dedup, key)
 	if err != nil {
 		// A later delivery is better than handling a payment twice. 503,
 		// because a store that cannot answer now is a temporary failure.
