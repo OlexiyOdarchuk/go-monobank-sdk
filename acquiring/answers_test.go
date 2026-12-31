@@ -672,7 +672,10 @@ func TestSubscriptionsAll_noPageCount(t *testing.T) {
 
 // How many pages there are is what totalPages says, not an empty one.
 func TestSubscriptionsAll_emptyPageBeforeTheLast(t *testing.T) {
-	const row = `{"subscriptionId":"s","status":"success","amount":2,"ccy":980}`
+	const (
+		row   = `{"subscriptionId":"s","status":"success","amount":2,"ccy":980}`
+		other = `{"subscriptionId":"t","status":"success","amount":2,"ccy":980}`
+	)
 	from := time.Unix(statementFrom, 0)
 	page := func(rows, pagination string) string {
 		return `{"payments":[` + rows + `],"list":[` + rows + `],"pagination":` + pagination + `}`
@@ -681,11 +684,11 @@ func TestSubscriptionsAll_emptyPageBeforeTheLast(t *testing.T) {
 		bodies []string
 		rows   int
 	}{
-		"in the middle":     {[]string{page(row, `{"totalPages":3}`), page("", `{"totalPages":3}`), page(row, `{"totalPages":3}`)}, 2},
+		"in the middle":     {[]string{page(row, `{"totalPages":3}`), page("", `{"totalPages":3}`), page(other, `{"totalPages":3}`)}, 2},
 		"the first":         {[]string{page("", `{"totalPages":2}`), page(row, `{"totalPages":2}`)}, 1},
 		"the last":          {[]string{page(row, `{"totalPages":2}`), page("", `{"totalPages":2}`)}, 1},
 		"all of them":       {[]string{page("", `{"totalPages":2}`), page("", `{"totalPages":2}`)}, 0},
-		"without the count": {[]string{page(row, `{"totalPages":3}`), page("", `{}`), page(row, `{"totalPages":3}`)}, 2},
+		"without the count": {[]string{page(row, `{"totalPages":3}`), page("", `{}`), page(other, `{"totalPages":3}`)}, 2},
 		"the count shrinks": {[]string{page(row, `{"totalPages":3}`), page("", `{"totalPages":2}`)}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {

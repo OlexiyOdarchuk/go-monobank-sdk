@@ -664,18 +664,50 @@ func readWalletCard(o object) (WalletCard, error) {
 	return out, o.need(bad, "cardToken", "maskedPan")
 }
 
-const maxEmptyPages = 3
+const (
+	maxEmptyPages = 3
+	maxSamePages  = 3
+)
+
+// rowsPage is one page of a list as far as it could be read.
+type rowsPage[T any] struct {
+	rows    []T
+	total   int  // the number of pages, below 1 if the answer does not say
+	current *int // currentPage, nil if the answer has none
+}
+
+// currentPage returns the currentPage of a paged answer, nil if it has none.
+// [Pagination] cannot tell that from 0, the first page of a bank that counts
+// from 0.
+func (o object) currentPage() *int {
+	var pagination struct {
+		CurrentPage *int `json:"currentPage"`
+	}
+	if json.Unmarshal(o.field("pagination"), &pagination) != nil {
+		return nil
+	}
+
+	return pagination.CurrentPage
+}
 
 // walkPages yields the rows of every page from the given one on. fetch
-// returns the rows of a page and the number of pages, below 1 if the answer
-// does not say; ok is false if there is no page to go on from. After
-// maxEmptyPages in a row it ends with an error: the number of pages is then
-// hardly right.
-func walkPages[T any](
-	ctx context.Context, page int, yield func(T, error) bool, fetch func(page int) (rows []T, pages int, ok bool, err error),
+// returns a page, nil if there is none to go on from, and what is wrong with
+// it. key returns the id the API gives a row, "" if it gives none: a row
+// that an earlier page has given is left out by it. The walk ends with an
+// error if the bank does not follow the page number: another currentPage
+// than the one asked for, or the same page maxSamePages times in a row while
+// more are promised. So it does after maxEmptyPages in a row: the number of
+// pages is then hardly right.
+func walkPages[T comparable](
+	ctx context.Context, page int, key func(T) string, yield func(T, error) bool, fetch func(page int) (*rowsPage[T], error),
 ) {
-	var none T
-	last, empty := 0, 0
+	var (
+		none        T
+		last, empty int
+		numbers     pageNumbers
+		repeats     pageRepeats[T]
+		given       = map[string]bool{}
+	)
 	if page == 0 {
 		page = 1
 	}
@@ -685,25 +717,44 @@ func walkPages[T any](
 
 			return
 		}
-		rows, pages, ok, err := fetch(page)
-		if !ok {
+		got, err := fetch(page)
+		if got == nil {
 			_ = yield(none, err)
 
 			return
 		}
-		for _, row := range rows {
+		if wrong := numbers.check(page, got.current); wrong != nil {
+			_ = yield(none, wrong)
+
+			return
+		}
+		if got.total > 0 {
+			last = got.total
+		}
+		if repeats.count(got.rows, err) >= maxSamePages && page < last {
+			_ = yield(none, incomplete(fmt.Sprintf("the same page %d times in a row, up to page %d of %d", maxSamePages, page, last)))
+
+			return
+		}
+		for _, row := range got.rows {
+			if given[key(row)] {
+				continue
+			}
 			if !yield(row, nil) {
 				return
+			}
+		}
+		// Only now: rows alike on one page are the bank's own.
+		for _, row := range got.rows {
+			if id := key(row); id != "" {
+				given[id] = true
 			}
 		}
 		if err != nil && !yield(none, err) {
 			return
 		}
-		if pages > 0 {
-			last = pages
-		}
 		if last < 1 {
-			if len(rows) > 0 || err != nil {
+			if len(got.rows) > 0 || err != nil {
 				_ = yield(none, errNoPageCount())
 			}
 
@@ -712,7 +763,7 @@ func walkPages[T any](
 		if page >= last {
 			return
 		}
-		if len(rows) > 0 || err != nil {
+		if len(got.rows) > 0 || err != nil {
 			empty = 0
 		} else if empty++; empty == maxEmptyPages {
 			_ = yield(none, incomplete(fmt.Sprintf("%d empty pages in a row, up to page %d of %d", empty, page, last)))
@@ -720,6 +771,59 @@ func walkPages[T any](
 			return
 		}
 	}
+}
+
+// pageNumbers compares the currentPage of the answers with the pages asked
+// for. These count from 1; the first currentPage of a walk settles whether
+// the bank counts from 0, which its spec does not say.
+type pageNumbers struct {
+	settled bool
+	offset  int // how much less than the page asked for currentPage is
+}
+
+func (n *pageNumbers) check(asked int, current *int) error {
+	if current == nil {
+		return nil
+	}
+	if !n.settled {
+		n.settled = true
+		if *current == asked-1 {
+			n.offset = 1
+		}
+	}
+	if *current != asked-n.offset {
+		return incomplete(fmt.Sprintf("the answer has currentPage %d, but page %d was asked for", *current, asked))
+	}
+
+	return nil
+}
+
+// pageRepeats counts how many times in a row the same page came. Empty pages
+// in between do not matter.
+type pageRepeats[T comparable] struct {
+	rows  []T
+	bad   string
+	times int
+}
+
+// count takes the next page: its rows and the error for those that cannot be
+// read. Without a readable row it cannot be told whether two pages are the
+// same.
+func (r *pageRepeats[T]) count(rows []T, err error) int {
+	if len(rows) == 0 && err == nil {
+		return 0
+	}
+	bad := ""
+	if err != nil {
+		bad = err.Error()
+	}
+	if len(rows) == 0 || bad != r.bad || !slices.Equal(rows, r.rows) {
+		r.times = 0
+	}
+	r.rows, r.bad = rows, bad
+	r.times++
+
+	return r.times
 }
 
 // errNoPageCount ends a walk over pages whose rows came without the number

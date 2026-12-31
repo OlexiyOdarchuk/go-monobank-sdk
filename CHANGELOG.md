@@ -614,6 +614,13 @@
 
 ### Changed
 
+- **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
+  отримали сторінку, яку просили (#655).** Інший `currentPage` або та сама сторінка тричі поспіль,
+  коли `totalPages` обіцяє ще, закінчує обхід помилкою, що відповідає `monobank.ErrEmptyResponse`.
+  Відповідь без `currentPage` приймається, лік сторінок від 0 теж. Підписку, яку вже віддала
+  попередня сторінка, `SubscriptionListAll` не віддає вдруге; списання не мають ID, тож
+  `SubscriptionPaymentsAll` віддає всі.
+
 - **Увага: `jar.APIError.ErrCode` зберігає числовий `errCode` як текст, як `acquiring` і
   `monobank.APIError` (#486).** Число стає кодом у тому написанні, у якому його надіслав банк (`5` —
   це `"5"`, `5.0` — `"5.0"`, `1e3` — `"1e3"`), а відповідь 200 з ним — це `*jar.APIError`, як і для
