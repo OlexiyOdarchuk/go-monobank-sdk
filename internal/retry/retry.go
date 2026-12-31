@@ -283,10 +283,10 @@ const MaxHint = 24 * time.Hour
 //   - explicit "0" or HTTP-date in the past → 0 (retry immediately)
 //   - any positive value → that value, clamped to [MaxHint]
 //
-// A date is measured from the Date of the same answer, so that a wrong local
-// clock does not change the wait. Without a Date, or with one that cannot be
-// read or is more than [maxClockSkew] from the local clock, it is measured
-// from the local clock.
+// A date is measured from the Date of the same answer, however far that is from
+// the local clock: one server wrote both, so their difference is right on a
+// device whose clock is not set. Only without a Date that can be read is it
+// measured from the local clock. (Agreed with monobank-rs.)
 //
 // Distinguishing "absent" from "0" lets the retry logic apply
 // exponential backoff only when the server gave no hint, rather than
@@ -294,15 +294,9 @@ const MaxHint = 24 * time.Hour
 // malicious or misconfigured proxy returning a multi-day wait.
 func ParseHint(h http.Header) time.Duration { return parseHint(h, time.Now()) }
 
-// maxClockSkew is how far the Date of an answer may be from the local clock.
-// One further off says more of what is wrong with the server than with the
-// clock here.
-const maxClockSkew = 24 * time.Hour
-
 // parseHint is [ParseHint] at the time now.
 func parseHint(h http.Header, now time.Time) time.Duration {
-	// Sub gives the longest duration there is where the difference is longer.
-	if date, err := http.ParseTime(h.Get("Date")); err == nil && date.Sub(now).Abs() <= maxClockSkew {
+	if date, err := http.ParseTime(h.Get("Date")); err == nil {
 		now = date
 	}
 	if d := parseRetryHint(h.Get("Retry-After"), now); d != NoHint {
@@ -337,6 +331,7 @@ func parseRetryHint(v string, now time.Time) time.Duration {
 		return MaxHint
 	}
 	if t, err := http.ParseTime(v); err == nil {
+		// Sub gives the longest duration there is for a longer difference.
 		if d := t.Sub(now); d > 0 {
 			if d > MaxHint {
 				d = MaxHint

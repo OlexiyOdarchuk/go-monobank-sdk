@@ -237,42 +237,45 @@ func TestBackoff_respectsMax(t *testing.T) {
 	assert.LessOrEqual(t, got, 5*time.Second)
 }
 
-// A date is measured from the Date of the same answer: only the bank's clock
-// counts then. A Date that says nothing is as none.
+// A date is measured from the Date of the same answer, whatever the local clock
+// shows: both are of the bank's clock. Only without a readable Date does the
+// local one count.
 func TestParseHint_dateOfTheAnswer(t *testing.T) {
-	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
-	at := func(d time.Duration) string { return now.Add(d).Format(http.TimeFormat) }
-	const hour = time.Hour
-	for name, tc := range map[string]struct {
-		retryAfter, date string
-		want             time.Duration
-	}{
-		"no Date":                         {at(90 * time.Second), "", 90 * time.Second},
-		"same clock":                      {at(90 * time.Second), at(0), 90 * time.Second},
-		"bank's clock behind":             {at(-5*time.Minute + 2*time.Second), at(-5 * time.Minute), 2 * time.Second},
-		"bank's clock ahead":              {at(5*time.Minute + 2*time.Second), at(5 * time.Minute), 2 * time.Second},
-		"past by the bank's clock":        {at(5 * time.Minute), at(6 * time.Minute), 0},
-		"the same second":                 {at(5 * time.Minute), at(5 * time.Minute), 0},
-		"Date in another form":            {at(time.Minute), now.Add(30 * time.Second).Format(time.ANSIC), 30 * time.Second},
-		"unreadable Date":                 {at(time.Minute), "yesterday", time.Minute},
-		"Date a day off, still read":      {at(24*hour + time.Minute), at(24 * hour), time.Minute},
-		"Date a day back, still read":     {at(-24*hour + time.Minute), at(-24 * hour), time.Minute},
-		"Date more than a day ahead":      {at(time.Minute), at(24*hour + time.Second), time.Minute},
-		"Date more than a day back":       {at(time.Minute), at(-24*hour - time.Second), time.Minute},
-		"Date of the epoch":               {at(time.Minute), "Thu, 01 Jan 1970 00:00:00 GMT", time.Minute},
-		"Date of the year 1":              {at(time.Minute), "Mon, 01 Jan 0001 00:00:00 GMT", time.Minute},
-		"Date of the year 9999":           {at(time.Minute), "Fri, 31 Dec 9999 23:59:59 GMT", time.Minute},
-		"wait over the cap, with Date":    {at(48 * hour), at(-hour), MaxHint},
-		"wait over the cap, without Date": {at(48 * hour), "", MaxHint},
-		"seconds do not need it":          {"7", at(-hour), 7 * time.Second},
+	bank := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return bank.Add(d).Format(http.TimeFormat) }
+	const minute = time.Minute
+	for name, now := range map[string]time.Time{
+		"same clock":    bank,
+		"5 min behind":  bank.Add(-5 * minute),
+		"5 min ahead":   bank.Add(5 * minute),
+		"clock at 1970": time.Unix(0, 0),
+		"clock in 2100": time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
 	} {
-		t.Run(name, func(t *testing.T) {
-			h := http.Header{"Retry-After": {tc.retryAfter}}
-			if tc.date != "" {
-				h.Set("Date", tc.date)
-			}
-			assert.Equal(t, tc.want, parseHint(h, now))
-		})
+		for what, tc := range map[string]struct {
+			retryAfter, date string
+			want             time.Duration
+		}{
+			"later":                {at(90 * time.Second), at(0), 90 * time.Second},
+			"the same second":      {at(0), at(0), 0},
+			"before Date":          {at(-minute), at(0), 0},
+			"Date in another form": {at(minute), bank.Add(30 * time.Second).Format(time.ANSIC), 30 * time.Second},
+			"over the cap":         {at(48 * time.Hour), at(0), MaxHint},
+			"far over the cap":     {"Fri, 31 Dec 9999 23:59:59 GMT", "Mon, 01 Jan 0001 00:00:00 GMT", MaxHint},
+			"seconds":              {"7", at(0), 7 * time.Second},
+		} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				assert.Equal(t, tc.want, parseHint(http.Header{"Retry-After": {tc.retryAfter}, "Date": {tc.date}}, now))
+			})
+		}
+		for _, date := range []string{"", "yesterday"} {
+			t.Run(name+"/Date "+date, func(t *testing.T) {
+				h := http.Header{"Date": {date}}
+				h.Set("Retry-After", now.UTC().Add(minute).Format(http.TimeFormat))
+				assert.Equal(t, minute, parseHint(h, now))
+				h.Set("Retry-After", now.UTC().Add(-minute).Format(http.TimeFormat))
+				assert.Zero(t, parseHint(h, now))
+			})
+		}
 	}
 }
 

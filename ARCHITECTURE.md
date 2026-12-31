@@ -253,8 +253,9 @@ slept; a longer one ends the retries, and the error carries the wait
 not begun either. That error, and the one of a context that ends, a rate limiter that
 fails or an attempt that cannot be prepared (the authorizer, the body, a header) before a retry,
 wraps both the reason and the last failure. A `Retry-After` date is measured from the `Date` of the
-same answer, so that a wrong local clock does not matter; one that cannot be read or is more than
-24 h from the local clock is as none. The text of a failure of the transport is cut like the bank's,
+same answer, however far that is from the local clock, so a device whose clock stands at 1970 waits
+right too; the local clock counts only without a `Date` that can be read (agreed with monobank-rs).
+The text of a failure of the transport is cut like the bank's,
 after 512 characters (`redact.Cut`). `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
