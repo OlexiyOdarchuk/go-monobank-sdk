@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,6 +66,14 @@ func walkedRows[T any](t *testing.T, seq iter.Seq2[T, error]) (rows int, err err
 // In every list a row that cannot be read is an error with its number, and the
 // other rows come.
 func TestLists_unreadableRows(t *testing.T) {
+	// GrantsIter paces its requests: 10 a minute.
+	synctest.Test(t, checkUnreadableRows)
+}
+
+func checkUnreadableRows(t *testing.T) {
+	t.Helper()
+	// The clock starts in 2000.
+	time.Sleep(time.Until(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)))
 	const (
 		at    = "1700000100"
 		iban  = "UA293220010000026000000000001"
@@ -238,7 +247,8 @@ func TestLists_unreadableRows(t *testing.T) {
 				return len(out), err
 			}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() { // no t.Run in a bubble
+			t.Log(name)
 			row := func(form, number string) string { return strings.ReplaceAll(form, "%", number) }
 			answer := func(rows ...string) string { return tc.before + strings.Join(rows, ",") + tc.after }
 
@@ -306,7 +316,7 @@ func TestLists_unreadableRows(t *testing.T) {
 			got, err = tc.call(t.Context())
 			assert.Zero(t, got)
 			assert.Equal(t, []int{0}, rowErrorsIn(err))
-		})
+		}()
 	}
 }
 
