@@ -252,7 +252,7 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // status of 408, 5xx or 2xx, one the spec does not name, say the same. An
 // answer whose JSON object came whole before the connection broke is no
 // error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart] and
-// has an errCode. A call that only reads is repeated after an answer that
+// has an errCode, an errorCode or an errorDescription. A call that only reads is repeated after an answer that
 // broke off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its

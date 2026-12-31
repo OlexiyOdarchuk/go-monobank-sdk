@@ -623,20 +623,17 @@
 
 ### Changed
 
-- **Увага: `business` не приймає за успіх відповіді, з якими щось не так (#663).** Помилкою тепер є:
-  - відповідь 2xx із непорожнім `errorCode`, хай що стоїть поруч: `monobank.APIError` із цим кодом,
-    як і для `errCode`;
+- **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
   - рахунок без `currency` в `Accounts` і `Account`, як і без `iban` чи `balance`;
   - тіло, що не є одним цілим JSON (наприклад, сторінка HTML), у відповіді на запис без результату:
     `CreateContact`, `DeleteContact`, `DeleteContactsBatch`, `FinalizeSalaryRegistry`,
     `SaveWebhook`, `DeletePayslips`, `DeleteImport`. Помилка каже, що операцію могло бути виконано.
-    Порожнє тіло й будь-який цілий JSON без коду помилки — успіх, як і раніше.
+    Порожнє тіло й будь-який цілий JSON без `errCode`, `errorCode` та `errorDescription` — успіх.
 - **Увага: `business.Client.ContactsAll` і `SearchContactsAll` закінчує помилка, що відповідає
   `monobank.ErrEmptyResponse`, після десяти сторінок поспіль без нового контакту, коли банк обіцяє
-  ще, і після порожньої сторінки з `hasMore: true` (#663).** Раніше перший обхід міг не
-  закінчитися ніколи, а другий закінчувався мовчки. Не видаляйте контакти всередині циклу: спершу
-  зберіть їхні ID.
+  ще, і після порожньої сторінки з `hasMore: true` (#663).** Не видаляйте контакти всередині циклу:
+  спершу зберіть їхні ID.
 
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає
@@ -783,27 +780,28 @@
   `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
   теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
   могли надіслати.
-- **Увага: 200 чи 201 з `errCode` — помилка кожного виклику, навіть якщо у відповіді є все інше
-  (#633).** Раніше такий код губився, а виклик був успішним. Це `*monobank.APIError` зі статусом
-  відповіді й кодом (`acquiring.Code` теж його дає, а `monobank.ErrEmptyResponse` у ній уже немає), в
-  `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
-  запису результат після такої відповіді лишається невідомим. Порожній чи `null` `errCode` — не
-  помилка, а `0` — це код. Перевірка токена рахунку в relay діє за тим самим правилом.
-  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з `errCode` поруч
-  — ще й `*monobank.APIError`.
+- **Увага: відповідь 2xx з `errCode`, `errorCode` або `errorDescription` — помилка кожного виклику
+  кожного пакета, навіть якщо у відповіді є все інше (#633, #663).** Це `*monobank.APIError` зі
+  статусом відповіді й цим кодом чи текстом (`errCode` дає і `acquiring.Code`), в `jar` —
+  `*jar.APIError`, в `installment` — `ErrIncompleteResponse` з назвою поля та його значенням у
+  тексті. Для списання, повернення чи іншого запису результат після такої відповіді лишається
+  невідомим. Порожнє поле чи `null` — не помилка, код `0` — це код, а `errorDescription` не
+  рядком не рахується. Перевірка токена рахунку в relay діє за тим самим правилом.
+  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з одним із цих
+  полів поруч — ще й `*monobank.APIError`.
   - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
-    `acquiring`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
+    `acquiring`, і лише для `errCode`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
     `errText`, номер трасування, `null`, порожній рядок, а також список чи обʼєкт, де немає нічого
     іншого, даними не вважаються. `PollInvoice` після 200 з кодом `TMR` опитує далі.
-  - **Разом із помилкою може прийти результат, не `nil`:** якщо поруч з `errCode` є ID створеного,
+  - **Разом із помилкою може прийти результат, не `nil`:** якщо поруч є ID створеного,
     його не втрачено. Так роблять `PreparePayment`, `CreateSalaryRegistry` і
     `SubmitSalaryRegistryBatch` у `business`; `Auth`, `AuthWithOptions` і `SignatureCreate` у
     `corporate`; `CreateOrder` і `CreateQRCartWithResponse` в `installment`; `CreatePayment` і
     `CancelPayment` у `personal`; створення в `openbanking`; записи в `acquiring`, зокрема
     `MonoPayKeyImport`. Після інших помилок результат такий, як раніше.
-  - Власний запит через `Client.Do` дає таку помилку, якщо модель не може показати код. Може її
-    структура з полем, що має JSON-імʼя `errCode`, `map`, `any`, тип із власним `UnmarshalJSON`,
-    `*json.RawMessage`, `*[]byte` і `io.Writer`: для них помилка — лише `errCode` без даних поруч.
+  - Власний запит через `Client.Do` дає таку помилку, якщо модель не може показати це поле. Може
+    структура з полем, що має таке JSON-імʼя, `map`, `any`, тип із власним `UnmarshalJSON`,
+    `*json.RawMessage`, `*[]byte` і `io.Writer`: для них помилка — лише відповідь без даних поруч.
 - `acquiring.PaymentDirectResponse.ErrCode` — код невдалої оплати у відповіді `PaymentDirect` і
   `WalletPayment`. У специфікації цих відповідей його немає (#633).
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,

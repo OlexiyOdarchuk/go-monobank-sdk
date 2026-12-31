@@ -424,24 +424,39 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 	for name, tc := range map[string]struct {
 		next []string
 		want []string
+		cut  []string // the rows of the first page at its last second, the hold if nil
 	}{
-		"closed": {[]string{at(`{"id":"H","time":%d,"amount":-900,"status":"DONE"}`)}, []string{"W 1", "H -1000"}},
-		"closed, another beside": {[]string{at(`{"id":"N","time":%d,"amount":5}`), at(`{"id":"H","time":%d,"amount":-900}`)},
-			[]string{"W 1", "H -1000", "N 5"}},
-		"closed, reversed": {[]string{at(`{"id":"H","time":%d,"amount":900,"reverse":true}`), at(`{"id":"H","time":%d,"amount":-900}`)},
-			[]string{"W 1", "H -1000", "H 900"}},
-		"not closed, another of the id first": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), at(hold)},
-			[]string{"W 1", "H -1000", "H -900"}},
-		"closed, two of the id": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), at(`{"id":"H","time":%d,"amount":-800}`)},
-			[]string{"W 1", "H -1000", "H -800"}},
-		"a later one": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), fmt.Sprintf(`{"id":"H","time":%d,"amount":-800}`, t0+3)},
-			[]string{"W 1", "H -1000", "H -800"}},
-		"no id": {[]string{at(`{"id":" ","time":%d,"amount":-900}`)}, []string{"W 1", "H -1000", "  -900"}},
+		"closed": {next: []string{at(`{"id":"H","time":%d,"amount":-900,"status":"DONE"}`)}, want: []string{"W 1", "H -1000"}},
+		"closed, another beside": {next: []string{at(`{"id":"N","time":%d,"amount":5}`), at(`{"id":"H","time":%d,"amount":-900}`)},
+			want: []string{"W 1", "H -1000", "N 5"}},
+		"closed, reversed": {next: []string{at(`{"id":"H","time":%d,"amount":900,"reverse":true}`), at(`{"id":"H","time":%d,"amount":-900}`)},
+			want: []string{"W 1", "H -1000", "H 900"}},
+		"not closed, another of the id first": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), at(hold)},
+			want: []string{"W 1", "H -1000", "H -900"}},
+		"closed, two of the id": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), at(`{"id":"H","time":%d,"amount":-800}`)},
+			want: []string{"W 1", "H -1000", "H -800"}},
+		"a later one": {next: []string{at(`{"id":"H","time":%d,"amount":-900}`), fmt.Sprintf(`{"id":"H","time":%d,"amount":-800}`, t0+3)},
+			want: []string{"W 1", "H -1000", "H -800"}},
+		"one the same, another new": {next: []string{at(hold), at(`{"id":"H","time":%d,"amount":-900}`)}, want: []string{"W 1", "H -1000", "H -900"}},
+		"two at the cut, one closed": {
+			cut:  []string{at(hold), at(`{"id":"H","time":%d,"amount":-800}`)},
+			next: []string{at(hold), at(`{"id":"H","time":%d,"amount":-900}`)},
+			want: []string{"W 1", "H -1000", "H -800"},
+		},
+		"two without an id": {
+			cut:  []string{at(`{"time":%d,"amount":-800}`)},
+			next: []string{at(`{"time":%d,"amount":-900}`)},
+			want: []string{"W 1", " -800", " -900"},
+		},
+		"no id": {next: []string{at(`{"id":" ","time":%d,"amount":-900}`)}, want: []string{"W 1", "H -1000", "  -900"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.cut == nil {
+				tc.cut = []string{at(hold)}
+			}
 			calls := 0
 			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				rows := []string{fmt.Sprintf(`{"id":"W","time":%d,"amount":1}`, t0), at(hold)}
+				rows := append([]string{fmt.Sprintf(`{"id":"W","time":%d,"amount":1}`, t0)}, tc.cut...)
 				if calls++; calls > 1 {
 					rows = tc.next
 				}
@@ -457,7 +472,7 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 				_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
 			})
 			var got []string
-			for op, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
+			for op, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), len(tc.cut)+1) {
 				require.NoError(t, err)
 				got = append(got, fmt.Sprintf("%s %d", op.ID, op.Amount.Minor))
 			}

@@ -499,12 +499,12 @@ func (o object) withCode(err error) error {
 
 // failure returns what the fields that came say of an error.
 func (o object) failure() lenient.Failure {
-	body, err := json.Marshal(o)
-	if err != nil {
-		return lenient.Failure{} // a value that is not whole
+	f := lenient.Failure{ErrCode: strings.TrimSpace(o.text("errCode")), ErrorCode: strings.TrimSpace(o.text("errorCode"))}
+	if bytes.HasPrefix(o.field("errorDescription"), []byte(`"`)) {
+		f.ErrorDescription = strings.TrimSpace(o.text("errorDescription"))
 	}
 
-	return lenient.ReadFailure(body)
+	return f
 }
 
 // needAny returns an error if none of names has a value that can be read.

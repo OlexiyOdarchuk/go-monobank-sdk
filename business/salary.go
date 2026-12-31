@@ -82,8 +82,8 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // same key, which cannot create a second registry but may bring the same
 // answer.
 //
-// An answer with an errorCode or an errCode is an error, and so is one with a
-// field of another type than the spec's, except CreateTimestamp: a number there
+// An answer with an errCode, an errorCode or an errorDescription is an error,
+// and so is one with a field of another type than the spec's, except CreateTimestamp: a number there
 // is kept as text and anything else is left out. If the answer has the id too,
 // the result comes with the error: something may have been created.
 //
@@ -245,8 +245,8 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // [Client.FinalizeSalaryRegistry] and
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 //
-// An answer with an errorCode or an errCode is an error, and so is one with a
-// field of another type than the spec's, except CreateTimestamp: a number there
+// An answer with an errCode, an errorCode or an errorDescription is an error,
+// and so is one with a field of another type than the spec's, except CreateTimestamp: a number there
 // is kept as text and anything else is left out. If the answer has the id too,
 // the result comes with the error: something may have been created.
 //

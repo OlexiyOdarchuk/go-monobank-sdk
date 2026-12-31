@@ -162,10 +162,8 @@ func (w *statementWalk) given(page StatementItems) []bool {
 	}
 	changed := make(map[statementKey]int)
 	for key, n := range w.seen {
-		if !blank(key.item.ID) {
-			key.item.Amount = money.Money{}
-			changed[key] += n
-		}
+		key.item.Amount = money.Money{}
+		changed[key] += n
 	}
 	for i, item := range page {
 		if out[i] || blank(item.ID) {
