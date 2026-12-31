@@ -86,6 +86,12 @@
 // An answer without an id, a link or a status that the call is made for is an
 // error wrapping monobank.ErrEmptyResponse. After a create call it says that
 // the request may have been created.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent. It also matches the error of the call
+// for a bad request, such as [ErrInvalidSignatureRequest], where there is one.
+// Text that goes only into a header, such as a requestID in most calls, is sent
+// as it is.
 package corporate
 
 import (
@@ -97,6 +103,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -184,6 +191,9 @@ func (c *Client) Close() error { return c.c.Close() }
 // attempt, after the limiter wait, so each attempt carries a fresh
 // X-Time; signing once here would send retries with the first one.
 func (c *Client) do(req *http.Request, a auth.Authorizer, v any, statuses ...int) error {
+	if err := reqtext.URL(req.URL, "corporate", nil); err != nil {
+		return err
+	}
 	signed := c.c
 	monobank.WithAuth(a)(&signed)
 

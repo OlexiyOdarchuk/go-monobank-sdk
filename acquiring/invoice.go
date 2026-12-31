@@ -3,7 +3,6 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
@@ -203,9 +203,9 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: CancelRequest.Amount must not be negative", ErrInvalidAmount)
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/cancel", bytes.NewReader(body))
@@ -254,9 +254,9 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if err := requirePositiveAmount("FinalizeRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/finalize", bytes.NewReader(body))
@@ -388,9 +388,9 @@ func requirePositiveAmount(field string, amount int64) error {
 // invoiceID, and reads the answer into out. Both callers move money, so it
 // is sent once.
 func moveMoney[T any](ctx context.Context, c *Client, path string, in any, out *T, invoiceID string) (*T, error) {
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
@@ -416,9 +416,9 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if blankID(invoiceID) {
 		return emptyID("invoiceID")
 	}
-	body, err := json.Marshal(RemoveRequest{InvoiceID: invoiceID})
+	body, err := reqtext.Marshal(RemoveRequest{InvoiceID: invoiceID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/remove", bytes.NewReader(body))
@@ -522,6 +522,10 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		"/api/merchant/invoice/receipt?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
+	}
+	// Also in send, but there it would get the note.
+	if err := reqtext.URL(req.URL, "acquiring", ErrInvalidRequest); err != nil {
+		return nil, err
 	}
 	const mayBeSent = "the letter may have been sent"
 	a, err := c.send(req)
@@ -650,9 +654,9 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err := checkSyncPayment(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/sync-payment", bytes.NewReader(body))

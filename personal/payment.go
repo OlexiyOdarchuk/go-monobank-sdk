@@ -21,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -679,9 +680,9 @@ func checkStatus(seen *undocopt.Answer, p *PaymentStatus) error {
 // postPayment sends in as JSON. read marks a call that changes nothing, so
 // that the client retries it as it retries a GET.
 func (c *Client) postPayment(ctx context.Context, path string, read bool, in, out any) error {
-	data, err := json.Marshal(in)
+	data, err := reqtext.Marshal(in, "personal", nil)
 	if err != nil {
-		return fmt.Errorf("marshal payment: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(limitkey.With(ctx, path), http.MethodPost, path, bytes.NewReader(data))
 	if err != nil {

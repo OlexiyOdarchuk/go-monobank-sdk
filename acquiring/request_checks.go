@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // Limits of merchantPaymInfo in the spec (v2412). maxLength counts
@@ -64,6 +66,8 @@ var (
 	// ErrInvalidRequest is returned for a request that breaks another rule
 	// of the spec, before it is sent. The text says which:
 	//
+	//   - any call: text that is not UTF-8, for example in windows-1251, in the
+	//     body or the query;
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
 	//     AToken, no Currency or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
@@ -239,7 +243,7 @@ func checkPage(from, to time.Time, limit, page int) error {
 // [BasketItem.Total] drops. Any other request is what encoding/json makes
 // of in.
 func marshalOrder(in any, info *MerchantPaymInfo) ([]byte, error) {
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil || info == nil || !slices.ContainsFunc(info.BasketOrder, isFreeLine) {
 		return body, err
 	}
@@ -257,14 +261,14 @@ func marshalOrder(in any, info *MerchantPaymInfo) ([]byte, error) {
 			lines[i]["total"] = json.RawMessage("0")
 		}
 	}
-	if order["basketOrder"], err = json.Marshal(lines); err != nil {
+	if order["basketOrder"], err = reqtext.Marshal(lines, "acquiring", ErrInvalidRequest); err != nil {
 		return nil, err
 	}
-	if req["merchantPaymInfo"], err = json.Marshal(order); err != nil {
+	if req["merchantPaymInfo"], err = reqtext.Marshal(order, "acquiring", ErrInvalidRequest); err != nil {
 		return nil, err
 	}
 
-	return json.Marshal(req)
+	return reqtext.Marshal(req, "acquiring", ErrInvalidRequest)
 }
 
 func isFreeLine(line BasketItem) bool {

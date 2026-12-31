@@ -123,7 +123,7 @@ func documentProblem(d *Document) string {
 }
 
 // ErrInvalidCompanyName is returned by [Client.Rename] for a name that is
-// empty, blank or longer than 200 characters. Nothing is sent.
+// empty, blank, longer than 200 characters or not UTF-8. Nothing is sent.
 var ErrInvalidCompanyName = errors.New("corporate: the company name must have 1 to 200 characters")
 
 // maxCompanyNameLength is maxLength of name in RenameCompanyRequest.

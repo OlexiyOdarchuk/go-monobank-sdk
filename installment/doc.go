@@ -60,4 +60,7 @@
 // The SDK models them as [Money], an exact count of kopecks:
 // [NewMoney](2499, 99) or [MoneyFromKopecks](249999) both send
 // 2499.99.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent.
 package installment

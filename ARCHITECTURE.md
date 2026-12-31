@@ -43,6 +43,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
+internal/reqtext       JSON of a request; refuses text that is not UTF-8     -
 internal/errcode       which success is an error for its errCode      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
@@ -180,6 +181,15 @@ request. The caller chooses the response type according to the grant. For `MonoI
 200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
 `MonoIDInfo` holds identity documents and addresses, keeping them out of
 `bank.ClientInfo`. Its log and formatted views hide all fields.
+
+`encoding/json` writes a byte that is not UTF-8 as U+FFFD without an error, so a name in
+windows-1251 would reach the bank changed, and two references could become equal. Every request
+body is therefore encoded by `reqtext.Marshal`, which refuses such text at any depth and names the
+field, never the value. Valid text costs a search of the encoded bytes; the walk through the value
+starts only when there is a U+FFFD, and lets through one that the caller wrote. The path and the
+query are checked in each package's `do`. A test calls every method with bad text in every field,
+and another one looks for an encoder that is not `reqtext`. Text in a header is not checked: it is
+sent byte for byte.
 
 ## Retries and rate limits
 

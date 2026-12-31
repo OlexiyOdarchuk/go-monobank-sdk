@@ -32,6 +32,9 @@
 // limit is exact and does not depend on summer time. The SDK uses
 // 31-day windows ([bank.MaxStatementWindow]) as a margin. For wider
 // ranges use [Client.TransactionsRange] — it paginates transparently.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent.
 package personal
 
 import (
@@ -54,6 +57,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
@@ -478,9 +482,9 @@ func (c *Client) DeleteWebHook(ctx context.Context) error {
 // postWebHook sends uri as is; an empty one removes the webhook. A nil
 // filter is left out of the body.
 func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMessage) error {
-	body, err := json.Marshal(webhookRequest{WebHookURL: uri, Filter: filter})
+	body, err := reqtext.Marshal(webhookRequest{WebHookURL: uri, Filter: filter}, "personal", ErrInvalidWebHook)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/webhook", bytes.NewReader(body))
 	if err != nil {
@@ -492,6 +496,9 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 // do is [monobank.Client.Do] of this package: an errCode in the answer is an
 // error whatever stands beside it, see package errcode.
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	if err := reqtext.URL(req.URL, "personal", nil); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errcode.Strict(req.Context()))
 
 	return c.c.Do(req, v, statuses...)
