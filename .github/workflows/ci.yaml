@@ -165,8 +165,9 @@ jobs:
       - run: |
           # The ten slowest come first, so that each part gets two of them: the
           # five slowest, then the next five from the fastest to the slowest.
-          slow=$(go list . ./internal/undoc ./acquiring ./business ./webhook/relay \
-            ./corporate ./installment ./internal/statement ./webhook ./internal/bodyread)
+          # The order is of a measurement of 2026-12-31.
+          slow=$(go list ./webhook/relay ./webhook ./business ./internal/undoc ./acquiring \
+            . ./corporate ./internal/bodyread ./internal/statement ./installment)
           all=$(go list ./...)
           rest=$(grep -vxF "$slow" <<<"$all")
           part=$(awk 'NR % 5 == ${{ matrix.part }}' <<<"$slow"$'\n'"$rest")
