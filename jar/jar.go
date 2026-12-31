@@ -421,7 +421,13 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	*s = SendInfo(aux.rawSendInfo)
+	*s = aux.sendInfo()
+
+	return nil
+}
+
+func (aux *sendAnswer) sendInfo() (s SendInfo) {
+	s = SendInfo(aux.rawSendInfo)
 	if aux.JarAmount != nil {
 		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
 	}
@@ -435,7 +441,8 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	case strings.TrimSpace(aux.ExtJarID) != "":
 		s.LongJarID = aux.ExtJarID
 	}
-	return nil
+
+	return s
 }
 
 // sentCurrency reads a currency sent as a JSON string or number, and
@@ -906,19 +913,22 @@ func (c *Client) byShortID(
 	if err := errCodeIn200(respBody); err != nil {
 		return nil, err
 	}
-	var out SendInfo
+	// Not into a SendInfo: an error names the field by the type it is read into.
+	var answer sendAnswer
 	c.answered(seen, resp, http.MethodPost, shortIDPath, body, attempt)
-	err = jsonfield.Unmarshal(respBody, &out)
-	seen.Decoded(new(sendAnswer), respBody, err)
+	err = jsonfield.Unmarshal(respBody, &answer)
+	seen.Decoded(&answer, respBody, err)
 	if err != nil {
 		return nil, undecoded(err, respBody)
 	}
 	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {
 		return nil, seen.Missing("extJarId", err)
 	}
+	out := answer.sendInfo()
 	if out.LongJarID == "" && requireJarField(respBody, "extJarId", "longJarId") == nil { // one came, and it is blank
 		return nil, seen.Missing("extJarId", fmt.Errorf("jar: response has no extJarId: %w", parseAPIError(http.StatusOK, respBody)))
 	}
+
 	return &out, nil
 }
 

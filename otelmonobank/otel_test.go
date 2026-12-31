@@ -24,6 +24,7 @@ import (
 
 type recordedSpan struct {
 	name   string
+	kind   trace.SpanKind
 	attrs  []attribute.KeyValue
 	err    error
 	status struct {
@@ -48,6 +49,7 @@ func (t *recordingTracer) Start(ctx context.Context, name string, opts ...trace.
 	// Витягнути attributes, передані як WithAttributes(...) у Start.
 	cfg := trace.NewSpanStartConfig(opts...)
 	s.attrs = append(s.attrs, cfg.Attributes()...)
+	s.kind = cfg.SpanKind()
 	if p, ok := trace.SpanFromContext(ctx).(*recordingSpan); ok {
 		s.parent = p.rec
 	}
@@ -116,7 +118,8 @@ func TestWithTracer_recordsRequestAndResponse(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Contains(t, spans[0].name, "monobank HTTP GET")
 	assert.True(t, spans[0].ended, "span має бути закритий через End()")
-	assert.Equal(t, codes.Ok, spans[0].status.code)
+	assert.Equal(t, codes.Unset, spans[0].status.code, "success is for the application to state")
+	assert.Equal(t, trace.SpanKindClient, spans[0].kind)
 
 	// Атрибути.
 	attrs := map[string]attribute.Value{}
@@ -167,6 +170,27 @@ func TestWithTracer_recordsHTTPError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.True(t, spans[0].ended)
 	assert.Equal(t, codes.Error, spans[0].status.code, "4xx → status Error")
+}
+
+// A refusal in a 200 is in the body, which the hook may not read: its span is
+// left as that of any 200. The call returns the error.
+func TestWithTracer_refusalInA200(t *testing.T) {
+	tr := &recordingTracer{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"errCode":"X","errText":"y"}`))
+	}))
+	defer srv.Close()
+
+	c := monobank.New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()), otelmonobank.WithTracer(tr))
+	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
+	var refused *monobank.APIError
+	require.ErrorAs(t, c.Do(req, nil), &refused)
+
+	spans := tr.recorded()
+	require.Len(t, spans, 1)
+	assert.True(t, spans[0].ended)
+	assert.Equal(t, codes.Unset, spans[0].status.code)
+	assert.Empty(t, spans[0].status.desc)
 }
 
 func TestWithTracer_perRetry(t *testing.T) {

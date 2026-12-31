@@ -66,7 +66,7 @@ func TestWithTracer_clientTimeoutEndsSpan(t *testing.T) {
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
 	assert.True(t, spans[0].ended, "span must end when the client has a Timeout")
-	assert.Equal(t, codes.Ok, spans[0].status.code)
+	assert.Equal(t, codes.Unset, spans[0].status.code)
 }
 
 // A doer that answers with a request other than the one it was given
@@ -89,7 +89,7 @@ func TestWithTracer_doerReturnsOtherRequestEndsSpan(t *testing.T) {
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
 	assert.True(t, spans[0].ended)
-	assert.Equal(t, codes.Ok, spans[0].status.code)
+	assert.Equal(t, codes.Unset, spans[0].status.code)
 }
 
 func TestWithTracer_transportErrorEndsSpan(t *testing.T) {
@@ -173,7 +173,7 @@ func TestWithTracer_concurrentTransportErrorStaysWithItsSpan(t *testing.T) {
 	require.Error(t, a.err)
 	assert.Equal(t, "boom", a.err.Error())
 	assert.True(t, b.ended, "span of the successful request must end")
-	assert.Equal(t, codes.Ok, b.status.code)
+	assert.Equal(t, codes.Unset, b.status.code)
 	assert.NoError(t, b.err, "the error of /a must not land on the span of /b")
 }
 
@@ -205,7 +205,7 @@ func TestWithTracer_followedRedirectEndsSpan(t *testing.T) {
 	spans := tr.recorded()
 	require.Len(t, spans, 1)
 	assert.True(t, spans[0].ended)
-	assert.Equal(t, codes.Ok, spans[0].status.code)
+	assert.Equal(t, codes.Unset, spans[0].status.code)
 }
 
 // gate makes a fake doer answer each path when the test says so.
@@ -266,7 +266,7 @@ func assertOK(t *testing.T, tr *recordingTracer, target string) {
 	t.Helper()
 	s := spanByTarget(t, tr.recorded(), target)
 	assert.True(t, s.ended, target)
-	assert.Equal(t, codes.Ok, s.status.code, target)
+	assert.Equal(t, codes.Unset, s.status.code, target)
 	assert.NoError(t, s.err, target)
 }
 
@@ -426,7 +426,7 @@ func TestWithTracer_spanInRequestContext(t *testing.T) {
 		assert.Same(t, spans[i], rs.rec)
 	}
 	assert.Equal(t, codes.Error, spans[0].status.code)
-	assert.Equal(t, codes.Ok, spans[1].status.code)
+	assert.Equal(t, codes.Unset, spans[1].status.code)
 }
 
 // Two WithTracer options on one client: each tracer ends its own spans,
@@ -452,7 +452,7 @@ func TestWithTracer_twoTracersOnOneClient(t *testing.T) {
 		require.Len(t, spans, 2)
 		for _, s := range spans {
 			assert.True(t, s.ended)
-			assert.Equal(t, codes.Ok, s.status.code)
+			assert.Equal(t, codes.Unset, s.status.code)
 		}
 	}
 }
