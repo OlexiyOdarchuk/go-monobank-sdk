@@ -419,7 +419,7 @@ func validExpected(raw json.RawMessage, kind Kind, names Names) (enum bool, path
 }
 
 // validGot checks got: the type, and for an unknown value its class and
-// length, except that a sensitive field has neither.
+// length, except that a sensitive field has neither and is always a string.
 func validGot(raw json.RawMessage, kind Kind, enum bool, path string) error {
 	var m map[string]json.RawMessage
 	keys := []string{"type"}
@@ -433,6 +433,9 @@ func validGot(raw json.RawMessage, kind Kind, enum bool, path string) error {
 	t, err := str(m["type"])
 	if jt, ok := parseTypes(t); err != nil || !ok || !jt.single() {
 		return errors.New("type not one type")
+	}
+	if sensitivePath(path) && t != String.String() {
+		return errors.New("the type of a sensitive field")
 	}
 	if described {
 		class, err := str(m["class"])
@@ -535,6 +538,13 @@ func validShape(raw json.RawMessage, names Names) error {
 						return errors.New("a key that is not a name")
 					}
 					keys[k] = true
+					if index(sensitiveNames, k) >= 0 {
+						if tok, err := dec.Token(); err != nil || tok != String.String() {
+							return errors.New("the type of a sensitive field")
+						}
+
+						continue
+					}
 					if err := walk(depth + 1); err != nil {
 						return err
 					}

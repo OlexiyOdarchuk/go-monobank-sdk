@@ -14,7 +14,6 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 // ErrWebhookUnparsed is wrapped by the error
@@ -126,22 +125,9 @@ func (u UnparsedWebhook) issue() *undoc.IssueFields {
 	return f
 }
 
-// webhookModels describes the event's types to internal/undoc: those with a
-// decoder of their own read the keys of their own tags, and money.Money
-// reads one integer.
-var webhookModels = sync.OnceValue(func() *undoc.Registry {
-	r := undoc.NewRegistry()
-	for _, t := range []reflect.Type{reflect.TypeFor[InvoiceStatusResponse](), reflect.TypeFor[CancelOp]()} {
-		r.Keys(t, t)
-	}
-	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
-
-	return r
-})
-
 // webhookKeys are the keys a report shows: any other key may be data.
 var webhookKeys = sync.OnceValue(func() undoc.Names {
-	return webhookModels().Names(reflect.TypeFor[InvoiceStatusResponse]())
+	return undocumented().Models.Names(reflect.TypeFor[InvoiceStatusResponse]())
 })
 
 // isWebhookPath reports whether path is made of keys a report shows, and is
@@ -165,7 +151,7 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 		if !json.Valid(body) {
 			return nil, "the body is not JSON"
 		}
-		if m, ok := webhookModels().Mismatch(body, reflect.TypeFor[InvoiceStatusResponse]()); ok {
+		if m, ok := undocumented().Models.Mismatch(body, reflect.TypeFor[InvoiceStatusResponse]()); ok {
 			return nil, m.Text()
 		}
 

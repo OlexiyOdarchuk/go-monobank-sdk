@@ -431,6 +431,7 @@ func TestNew_rejectsInsecureBaseURL(t *testing.T) {
 func TestNew_allowsLoopbackHTTP(t *testing.T) {
 	for _, u := range []string{
 		"http://localhost:8080",
+		"http://LOCALHOST",
 		"http://127.0.0.1:9000",
 		"http://[::1]:8080",
 	} {

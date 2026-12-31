@@ -93,6 +93,11 @@ func (rep *Report) Reason() string {
 			if rep.inMap {
 				where = "a value in " + path
 			}
+			if sensitivePath(path) {
+				b.WriteString(", and " + where + " was a value, which the SDK could not read")
+
+				break
+			}
 			b.WriteString(", and " + where + " was " + rep.got.article() + " where the SDK expects " +
 				rep.expected.article())
 		}

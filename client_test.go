@@ -363,7 +363,7 @@ func TestWithBaseURL_rejectsInsecureForNonLoopback(t *testing.T) {
 
 // localhost / 127.0.0.1 / [::1] пропускаються без помилки (для httptest).
 func TestWithBaseURL_allowsLoopback(t *testing.T) {
-	cases := []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"}
+	cases := []string{"http://localhost:8080", "http://LOCALHOST", "http://LocalHost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"}
 	for _, uri := range cases {
 		t.Run(uri, func(t *testing.T) {
 			c := New(WithBaseURL(uri))

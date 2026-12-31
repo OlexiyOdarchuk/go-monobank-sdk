@@ -836,6 +836,8 @@ func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
 		adminSecret + " ", " " + adminSecret, adminSecret + "\t", "\t" + adminSecret, adminSecret + "\n", adminSecret + "\r\n", adminSecret + "\r",
 		adminSecret + "\x00", adminSecret + "\x7f" + adminSecret, adminSecret + "\x1f" + adminSecret, adminSecret + "\n" + adminSecret,
 		strings.Repeat(" ", 32),
+		// What a client of the SDK refuses as its token (package auth).
+		"адмін-секрет із літерами поза ASCII 012345", "\u00a0" + adminSecret + "\u00a0",
 	} {
 		_, err := New(Options{AnyAccount: true, API: &APIOptions{
 			IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(secret),
@@ -847,7 +849,6 @@ func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
 	// These reach the relay as they are, also through net/http.
 	for _, inside := range []string{
 		"admin secret with spaces inside 0123456789", "admin\tsecret with a tab inside 0123456789",
-		"адмін-секрет із літерами поза ASCII 012345", "\u00a0" + adminSecret + "\u00a0",
 	} {
 		srv := httptest.NewServer(newAPIRelay(t, APIOptions{AdminSecret: NewSecret(inside)}).APIHandler())
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/relay/v1/whoami", http.NoBody)
@@ -911,6 +912,8 @@ func TestNewChecksAPIOptions(t *testing.T) {
 		{"no ingress", APIOptions{}},
 		{"ingress not a URL", APIOptions{IngressURL: "relay.example/hook"}},
 		{"short admin secret", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret("short-secret")}},
+		{"admin secret not ASCII", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(strings.Repeat("ї", 40))}},
+		{"admin secret with a line break", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(strings.Repeat("a", 40) + "\n")}},
 		{"admin secret in the key form", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(sampleKey)}},
 		{"account check without client id", APIOptions{IngressURL: "https://r.example/h", AccountCheck: &AccountCheck{}}},
 		{"invalid proxy", APIOptions{IngressURL: "https://r.example/h", TrustedProxies: []netip.Prefix{{}}}},

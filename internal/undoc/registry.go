@@ -29,6 +29,8 @@ type Registry struct {
 	// built. Registering clears it.
 	mu      sync.Mutex
 	schemas map[reflect.Type]*node
+	// plans caches each type's enumPlan the same way.
+	plans map[reflect.Type]*enumPlan
 }
 
 // NewRegistry is an empty Registry.
@@ -41,10 +43,10 @@ func NewRegistry() *Registry {
 	}
 }
 
-// changed drops the cached schemas after a registration.
+// changed drops the cached schemas and plans after a registration.
 func (r *Registry) changed() {
 	r.mu.Lock()
-	r.schemas = nil
+	r.schemas, r.plans = nil, nil
 	r.mu.Unlock()
 }
 
@@ -76,14 +78,25 @@ func SensitiveEnum[T ~string](r *Registry, values ...T) {
 }
 
 // EnumHit is the value of the enum t at path, which [Registry.EnumKnown]
-// does not know. Nothing of the value is kept when t is a [SensitiveEnum],
-// or when the field has a name in sensitiveNames, marked or not.
-func (r *Registry) EnumHit(t reflect.Type, path Path, value string) EnumHit {
-	if _, ok := r.sensitive[t]; ok {
-		return EnumHit{path: path, withheld: true}
+// does not know. got is the one JSON type the value came as: [String], or
+// [Integer] when the model reads a number as text, with value then the
+// number as it was written. Nothing of the value is kept, nor its type,
+// when t is a [SensitiveEnum], or when the field has a name in
+// sensitiveNames, marked or not.
+func (r *Registry) EnumHit(t reflect.Type, path Path, value string, got JSONType) EnumHit {
+	if r.withheld(t, path.String()) {
+		return withheldHit(path)
 	}
 
-	return newEnumHit(path, value)
+	return newEnumHit(path, value, got)
+}
+
+// withheld reports whether nothing may be said about a value of the enum t
+// at path.
+func (r *Registry) withheld(t reflect.Type, path string) bool {
+	_, ok := r.sensitive[t]
+
+	return ok || sensitivePath(path)
 }
 
 // EnumTypes lists the registered enum types.
@@ -155,6 +168,8 @@ type node struct {
 	// structs' fields in their place.
 	fields []field
 	byName map[string]int
+	// raw is a struct with the same names whose values are not decoded.
+	raw reflect.Type
 	// elem is the value of a map or the element of a list.
 	elem *node
 }
@@ -286,6 +301,11 @@ func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*no
 		n.byName[k] = len(n.fields)
 		n.fields = append(n.fields, f)
 	}
+	names := make([]string, len(n.fields))
+	for i, f := range n.fields {
+		names[i] = f.name
+	}
+	n.raw = rawStruct(names...)
 }
 
 // candidate is a field encoding/json may decode into, by its name.
@@ -297,13 +317,13 @@ type candidate struct {
 	quoted bool
 }
 
-// collect is the fields of the struct t that encoding/json decodes into,
-// by its rules: embedded structs without a tag are promoted, a
+// candidates are the fields of the struct t that encoding/json decodes
+// into, by its rules: embedded structs without a tag are promoted, a
 // shallower field hides a deeper one of the same name, and of several
 // at one depth the single tagged one wins, else none. A winner without
 // a json tag is left out, so its key shows as "?": the allowlist is
 // the models' tags. The fields are in encoding/json's order.
-func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+func candidates(t reflect.Type) []candidate {
 	type level struct {
 		typ   reflect.Type
 		index []int
@@ -379,11 +399,15 @@ func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field 
 		}
 	}
 	slices.SortFunc(all, func(a, b candidate) int { return slices.Compare(a.index, b.index) })
+
+	return slices.DeleteFunc(all, func(c candidate) bool { return !c.tagged })
+}
+
+// collect is the schema of each of the [candidates] of t.
+func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+	all := candidates(t)
 	out := make([]field, 0, len(all))
 	for _, c := range all {
-		if !c.tagged {
-			continue
-		}
 		n := r.build(c.f.Type, memo)
 		if c.quoted {
 			n = &node{kind: leafNode, jt: String, typ: n.typ, quoted: true}

@@ -93,7 +93,7 @@ func FuzzReport(f *testing.F) {
 			Status: 100 + int(status)%500, Answer: 200,
 			BodyType: rt, Body: body,
 		}
-		hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), value)
+		hit := undoc.NewEnumHitAs(undoc.PathOf("accounts", "[]", "type"), value, []undoc.JSONType{undoc.String, undoc.Integer}[status%2])
 		field := undoc.NewFieldHit(undoc.PathOf("accounts", "[]"), undoc.Object)
 		var rep *undoc.Report
 		switch k {

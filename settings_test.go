@@ -8,11 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 )
 
 // The rules are those of installment.New (#600): a scheme, a host and a port
@@ -94,6 +98,7 @@ func TestDo_targetWithItsOwnHost(t *testing.T) {
 		"//s3cret@other.example/x":     false,
 		"https://other.example/s3cret": false,
 		"mailto:s3cret":                false,
+		"//u@/x":                       false,
 	} {
 		t.Run(target, func(t *testing.T) {
 			var host string
@@ -163,6 +168,17 @@ func TestDo_answerIsOneValue(t *testing.T) {
 			assert.NotContains(t, err.Error(), "s3cret")
 			assert.Equal(t, want == "null", errors.Is(err, ErrEmptyResponse))
 		})
+	}
+	// A connection that breaks after the whole value takes nothing back.
+	for _, body := range []string{`{"a":1}`, `{"a":1} `} {
+		c := New(WithRetry(1, 0, 0), WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			cut := io.MultiReader(strings.NewReader(body), iotest.ErrReader(io.ErrUnexpectedEOF))
+
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(cut), Request: r}, nil
+		})))
+		var m model
+		require.NoError(t, getInto(t, c, "/x", &m))
+		assert.Equal(t, 1, m.A)
 	}
 	// The caller who takes the JSON itself gets the null.
 	var raw json.RawMessage
@@ -346,4 +362,30 @@ func TestDo_decodingErrorSaysWhere(t *testing.T) {
 		require.ErrorContains(t, err, want, body)
 		assert.NotContains(t, err.Error(), "s3cret", body)
 	}
+}
+
+// encoding/json cuts what the bank wrote as the text does.
+func TestAPIError_longDescriptionInJSON(t *testing.T) {
+	for n, want := range map[int]string{512: strings.Repeat("ї", 512), 513: strings.Repeat("ї", 512) + "…"} {
+		e := &APIError{Method: "GET", URL: "https://bank.example/x", StatusCode: 400, ErrorDescription: strings.Repeat("ї", n)}
+		b, err := json.Marshal(e)
+		require.NoError(t, err)
+		var got struct{ ErrorDescription string }
+		require.NoError(t, json.Unmarshal(b, &got))
+		assert.Equal(t, want, got.ErrorDescription)
+		assert.Contains(t, e.Error(), want)
+		assert.Contains(t, e.LogValue().String(), want)
+	}
+}
+
+// A request made without a constructor may have no Header.
+func TestDo_tokenOnARequestWithoutHeader(t *testing.T) {
+	var got string
+	c := New(WithAuth(auth.NewPersonal("token")), WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Get("X-Token")
+
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	})))
+	require.NoError(t, c.Do(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/x"}}, nil))
+	assert.Equal(t, "token", got)
 }

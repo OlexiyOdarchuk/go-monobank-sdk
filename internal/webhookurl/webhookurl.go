@@ -196,7 +196,7 @@ func notInHost(r rune) bool {
 
 // isLoopback uses the same definition as monobank.WithBaseURL.
 func isLoopback(host string) bool {
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return true
 	}
 	ip := net.ParseIP(host)

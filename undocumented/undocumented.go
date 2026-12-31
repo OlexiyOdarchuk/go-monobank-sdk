@@ -48,8 +48,10 @@ type Config struct {
 	// Autoreport is the application's consent to send each report (names
 	// and JSON types only, no values; [Report.JSON] is the exact payload) to
 	// https://monobank.ishawyha.dev/report/v1, the server of the SDK's
-	// maintainer, not of the bank. It opens or updates a public issue. Off
-	// by default.
+	// maintainer, not of the bank. The server stores the report, and once an
+	// hour it opens public issues from the stored reports, at most five new
+	// ones a day, or updates those there are. An issue counts the days on
+	// which the behaviour was seen, not the reports. Off by default.
 	//
 	// A report is sent once per process, in the background, at most two at a
 	// time and 20 an hour, each within 5 seconds. A report over a limit is
