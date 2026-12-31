@@ -16,7 +16,7 @@ func TestAnswerTypesAreMasked(t *testing.T) {
 	for _, v := range []any{
 		accountAnswer{Account: acc},
 		balancePointAnswer{BalancePoint: BalancePoint{Date: "MARK"}},
-		statementRow{item: item},
+		statementRow{StatementItem: item},
 		statementKey{item: item, debit: StatementUltimateDebit{Name: "MARK"}},
 		contactsAnswer{Contacts: Contacts{{ID: "MARK"}}},
 		uploadAnswer{BatchPayslipResponse: BatchPayslipResponse{Period: "MARK"}},

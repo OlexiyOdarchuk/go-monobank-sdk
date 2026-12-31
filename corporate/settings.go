@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
@@ -85,6 +86,7 @@ func (s Settings) Format(f fmt.State, verb rune) {
 // requires, is an error wrapping monobank.ErrEmptyResponse.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/settings", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -93,7 +95,7 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if err := requireField("id", out.ID); err != nil {
+	if err := requireField(seen, "id", out.ID); err != nil {
 		return nil, err
 	}
 	return &out, nil

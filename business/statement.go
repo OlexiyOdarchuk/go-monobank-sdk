@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Statement returns operations on account within [from, to]
@@ -72,6 +74,7 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 		uri += "?" + s
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -83,9 +86,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	out := make(StatementItems, len(rows))
 	for i := range rows {
 		if !rows[i].hasAmount {
-			return nil, noFieldError(inRow("amount", i))
+			return nil, seen.Missing("[].amount", noFieldError(inRow("amount", i)))
 		}
-		out[i] = rows[i].item
+		out[i] = rows[i].StatementItem
 	}
 
 	return out, nil
@@ -157,6 +160,7 @@ func (c *Client) Operation(ctx context.Context, id, externalReference string) (*
 	}
 	uri := "/ext/v1/statement?" + q.Encode()
 
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -165,12 +169,12 @@ func (c *Client) Operation(ctx context.Context, id, externalReference string) (*
 	if err := c.c.Do(req, &row, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if blank(row.item.ID) {
-		return nil, noFieldError("id")
+	if blank(row.ID) {
+		return nil, seen.Missing("id", noFieldError("id"))
 	}
 	if !row.hasAmount {
-		return nil, noFieldError("amount")
+		return nil, seen.Missing("amount", noFieldError("amount"))
 	}
 
-	return &row.item, nil
+	return &row.StatementItem, nil
 }

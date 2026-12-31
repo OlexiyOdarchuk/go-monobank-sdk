@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Accounts returns every account of the company, one row per account
@@ -17,6 +18,7 @@ import (
 // 1: a balance nobody sent is not returned as 0.
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ext/v1/accounts", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -29,7 +31,7 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	for i, row := range rows {
 		acc, missing := row.account()
 		if missing != "" {
-			return nil, noFieldError(inRow(missing, i))
+			return nil, seen.Missing("[]."+missing, noFieldError(inRow(missing, i)))
 		}
 		out[i] = acc
 	}
@@ -50,6 +52,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 		return nil, err
 	}
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban)
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -60,7 +63,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	}
 	out, missing := answer.account()
 	if missing != "" {
-		return nil, noFieldError(missing)
+		return nil, seen.Missing(missing, noFieldError(missing))
 	}
 
 	return &out, nil
@@ -90,6 +93,7 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 	q.Set("dateTo", dateTo)
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban) + "/balances?" + q.Encode()
 
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -101,7 +105,7 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 	out := make([]BalancePoint, len(rows))
 	for i, row := range rows {
 		if !row.Balance.set {
-			return nil, noFieldError(inRow("balance", i))
+			return nil, seen.Missing("[].balance", noFieldError(inRow("balance", i)))
 		}
 		out[i] = row.BalancePoint
 		out[i].Balance = row.Balance.value

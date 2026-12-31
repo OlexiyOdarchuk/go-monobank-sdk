@@ -36,10 +36,10 @@ type Package struct {
 // kept. Package monobank sets it when it is initialized.
 var Of func(client any) *func() *Package
 
-// Set makes p the Package of client. p is called with the first answer that
+// Install makes p the Package of client. p is called with the first answer that
 // needs it, so a program that makes a client and no call does not pay for
 // the models. A client without a Package makes no reports.
-func Set(client any, p func() *Package) { *Of(client) = p }
+func Install(client any, p func() *Package) { *Of(client) = p }
 
 // Changed gives which of the base URL and the HTTP client of client, a
 // *monobank.Client, are not those it would have by itself; baseURL is that of
@@ -50,6 +50,10 @@ var Changed func(client any, baseURL string) undoc.Options
 // one the bank's key can come from without the application in between.
 // Package bank sets it when it is initialized.
 var BankKeys func(keys any) (changed undoc.Options, ok bool)
+
+// BankModels describes the types of package bank, which several APIs answer
+// with, in r. Package bank sets it when it is initialized.
+var BankModels func(r *undoc.Registry)
 
 // Via is what a receiver whose keys are the bank's reports with.
 func Via(keys any) undoc.Via {

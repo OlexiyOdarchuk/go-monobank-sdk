@@ -54,6 +54,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
@@ -142,7 +143,10 @@ func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.St
 //	info, err := cli.ClientInfo(ctx)
 func New(token string, opts ...monobank.Option) *Client {
 	base := []monobank.Option{monobank.WithAuth(auth.NewPersonal(token))}
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	c := &Client{c: monobank.New(append(base, opts...)...)}
+	undocopt.Install(&c.c, undocumented)
+
+	return c
 }
 
 // Close releases the client's background resources (see
@@ -156,6 +160,7 @@ func (c *Client) Close() error { return c.c.Close() }
 // beside it holds what could be read.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -167,7 +172,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	// Here and not in bank.ClientInfo: the corporate API leaves clientId
 	// out under some permissions.
 	if strings.TrimSpace(out.ID) == "" {
-		return &out, nofield.Error("personal: the response has no clientId")
+		return &out, seen.Missing("clientId", nofield.Error("personal: the response has no clientId"))
 	}
 
 	return &out, nil

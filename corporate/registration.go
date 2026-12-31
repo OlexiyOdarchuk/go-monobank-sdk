@@ -11,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // RegistrationState is the state of a corporate-API registration
@@ -335,10 +336,11 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	}
 	const what = "the application"
 	var out RegistrationResponse
-	if err := c.create(req, withoutKeyID{c.authMaker.New("")}, what, &out); err != nil {
+	seen, err := c.create(req, withoutKeyID{c.authMaker.New("")}, what, &out)
+	if err != nil {
 		return nil, err
 	}
-	if err := requireField("status", string(out.Status)); err != nil {
+	if err := requireField(seen, "status", string(out.Status)); err != nil {
 		return nil, mayExist(what, err)
 	}
 	if out.Status == RegistrationFailed {
@@ -367,15 +369,16 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // keyId after the approval.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	var out RegistrationStatusResponse
 	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, readpost.Mark, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("status", string(out.Status)); err != nil {
+	if err := requireField(seen, "status", string(out.Status)); err != nil {
 		return nil, err
 	}
 	if out.Status == RegistrationApproved {
-		if err := requireField("keyId", out.KeyID); err != nil {
+		if err := requireField(seen, "keyId", out.KeyID); err != nil {
 			return nil, err
 		}
 	}
@@ -401,11 +404,12 @@ type RegistrationCancelResponse struct {
 // already be canceled; [Client.RegistrationStatus] shows its state.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
 func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
+	ctx, seen := undocopt.Watch(ctx)
 	var out RegistrationCancelResponse
 	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, nil, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("status", string(out.Status)); err != nil {
+	if err := requireField(seen, "status", string(out.Status)); err != nil {
 		return nil, fmt.Errorf("corporate: the application may have been canceled: %w", err)
 	}
 	return &out, nil

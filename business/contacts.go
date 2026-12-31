@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrNilRequest is returned from endpoints when a nil body
@@ -247,6 +248,7 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := checkUUID("id", id); err != nil {
 		return nil, err
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/salary-contacts/"+url.PathEscape(id), http.NoBody)
 	if err != nil {
@@ -257,7 +259,7 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 		return nil, err
 	}
 	if blank(out.ID) {
-		return nil, noFieldError("id")
+		return nil, seen.Missing("id", noFieldError("id"))
 	}
 
 	return &out, nil

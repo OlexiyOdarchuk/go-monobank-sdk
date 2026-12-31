@@ -282,7 +282,7 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 		return n
 	}
 	pt := reflect.PointerTo(t)
-	if as, ok := reflect.Zero(pt).Interface().(readsAs); ok {
+	if as, ok := reflect.New(t).Interface().(readsAs); ok {
 		*n = *r.build(as.ReadsAs(), memo)
 		n.typ, n.own = t, true
 
