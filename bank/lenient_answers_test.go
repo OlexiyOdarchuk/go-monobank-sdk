@@ -63,11 +63,22 @@ func TestTransaction_staysStrict(t *testing.T) {
 	}
 }
 
-func TestDrainWindow_zeroFrom(t *testing.T) {
-	cont, err := DrainWindow(time.Time{}, time.Unix(1, 0), func(time.Time, time.Time) (Transactions, error) {
-		t.Error("nothing must be fetched")
-		return nil, nil
-	}, func(Transaction) bool { return true })
-	require.ErrorIs(t, err, ErrInvalidTimeRange)
-	assert.True(t, cont)
+func TestDrainWindow_unsetFrom(t *testing.T) {
+	drain := func(from time.Time) (fetched int, err error) {
+		cont, err := DrainWindow(from, time.Unix(5, 0), func(time.Time, time.Time) (Transactions, error) {
+			fetched++
+			return nil, nil
+		}, func(Transaction) bool { return true })
+		assert.True(t, cont)
+		return fetched, err
+	}
+	for _, from := range []time.Time{{}, time.Unix(-1, 0), time.Unix(0, 0), time.Unix(0, 999_999_999)} {
+		fetched, err := drain(from)
+		require.ErrorIs(t, err, ErrInvalidTimeRange)
+		require.ErrorContains(t, err, "1970-01-01")
+		assert.Zero(t, fetched)
+	}
+	fetched, err := drain(time.Unix(1, 0))
+	require.NoError(t, err)
+	assert.Equal(t, 1, fetched)
 }

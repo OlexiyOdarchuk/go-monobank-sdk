@@ -26,7 +26,7 @@ import (
 //
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
-// [Client.TransactionsRange]; if from is zero or to is before it, the
+// [Client.TransactionsRange]; if from is not after 1970-01-01 UTC or to is before from, the
 // iterator yields one error, which matches [bank.ErrInvalidTimeRange], and
 // stops. An error for rows that cannot be read,
 // [bank.ErrStatementRowsUnreadable], is the last thing it yields.

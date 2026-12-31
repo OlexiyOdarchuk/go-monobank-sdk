@@ -224,8 +224,8 @@ func TestEveryWrite_answers(t *testing.T) {
 			empty = ok // the spec gives its 200 no body
 		}
 		page := unusable
-		if strings.HasPrefix(name, "business.") && status == http.StatusOK {
-			page = noted // no JSON (decision of 2026-12-31 in #663)
+		if pkg, _, _ := strings.Cut(name, "."); slices.Contains([]string{"business", "personal", "corporate"}, pkg) && status == http.StatusOK {
+			page = noted // no JSON (decisions of 2026-12-31 in #663 and #666)
 		}
 		for kind, tc := range map[string]struct {
 			list []reply

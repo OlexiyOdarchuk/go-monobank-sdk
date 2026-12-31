@@ -68,7 +68,8 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 
 // DrainWindow yields every transaction in [from, to], working around
 // the [StatementMaxRows]-per-response cap. Both bounds are inclusive and
-// taken in whole Unix seconds. An earlier to and a zero from return [ErrInvalidTimeRange]
+// taken in whole Unix seconds. An earlier to and a from not after 1970-01-01 UTC
+// (an unset one) return [ErrInvalidTimeRange]
 // without calling fetch or yield. The window must fit one request (see [MaxStatementWindow]).
 //
 // The bank keeps the newest rows of a window when it cuts a response,
@@ -108,8 +109,8 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // an error for the same reason: its place in the window is unknown. The
 // rows of earlier pages were passed on before it.
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
-	if from.IsZero() {
-		return true, fmt.Errorf("%w: from is the zero time", ErrInvalidTimeRange)
+	if from.Unix() <= 0 {
+		return true, fmt.Errorf("%w: from (%s) is not after 1970-01-01 UTC, so it looks unset; no account has rows that old", ErrInvalidTimeRange, from.UTC().Format(time.DateOnly))
 	}
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {

@@ -36,8 +36,8 @@ const futureSlack = int64(time.Hour / time.Second)
 // past that hour leaves nothing to ask for and is
 // [bank.ErrInvalidTimeRange] too.
 //
-// A zero from is [bank.ErrInvalidTimeRange]: it is an unset one, and the walk
-// down to the year 1 would end with an error after thousands of requests.
+// A from that [CheckFrom] refuses is [bank.ErrInvalidTimeRange]: the walk down
+// to it would end with an error after hundreds of requests.
 //
 // It returns cont=false when yield stopped the iteration, and the
 // first error of a fetch, wrapped with the window it failed in. A stand-in for
@@ -67,11 +67,21 @@ func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFet
 	return true, errors.Join(refused, err)
 }
 
+// CheckFrom refuses a from that is not later than 1970-01-01 UTC, in the whole
+// seconds that are sent: it is the zero time or a Unix time that was not set.
+func CheckFrom(from time.Time) error {
+	if from.Unix() <= 0 {
+		return fmt.Errorf("%w: from (%s) is not after 1970-01-01 UTC, so it looks unset; no account has rows that old", bank.ErrInvalidTimeRange, from.UTC().Format(time.DateOnly))
+	}
+
+	return nil
+}
+
 func walk(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
 	yield func(bank.Transaction) bool) (cont bool, err error) {
 
-	if from.IsZero() {
-		return true, fmt.Errorf("%w: from is the zero time", bank.ErrInvalidTimeRange)
+	if err := CheckFrom(from); err != nil {
+		return true, err
 	}
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {

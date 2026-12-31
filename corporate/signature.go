@@ -363,7 +363,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 			return &out, err
 		}
 	}
-	if out.RequestID != requestID {
+	if strings.TrimSpace(out.RequestID) != requestID {
 		seen.Drop()
 
 		return nil, errors.New("corporate: the response is about another request")

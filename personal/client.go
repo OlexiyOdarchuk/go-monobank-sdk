@@ -49,7 +49,6 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ack"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -192,11 +191,12 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 const maxStatementPeriod = 2_682_000
 
 // checkPeriod refuses a period that the bank does not serve in one call, in
-// the whole seconds that are sent, and a from that was not set. A zero to is
+// the whole seconds that are sent, and a from that was not set (see
+// [statement.CheckFrom]). A zero to is
 // the bank's clock, so only the bank can check that one.
 func checkPeriod(from, to time.Time) error {
-	if from.IsZero() {
-		return fmt.Errorf("%w: from is the zero time", bank.ErrInvalidTimeRange)
+	if err := statement.CheckFrom(from); err != nil {
+		return err
 	}
 	if to.IsZero() {
 		return nil
@@ -225,7 +225,7 @@ func checkPeriod(from, to time.Time) error {
 // [Client.TransactionsRange] to read all pages, even for a short but
 // busy period. Rate limit: 1 call per 60 s per token.
 //
-// A zero from, and a to that is not after from in whole seconds or is more than
+// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not after from in whole seconds or is more than
 // 2682000 s after it, is an error matching [bank.ErrInvalidTimeRange], and
 // nothing is sent. A period with a zero to is not checked: it ends by the
 // bank's clock.
@@ -286,7 +286,7 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
 // dropped, and to equal to from returns the transactions of that
-// second. If from is zero or to is before it (with a zero to, if from is in
+// second. If from is not after 1970-01-01 UTC or to is before from (with a zero to, if from is in
 // the future), the error matches [bank.ErrInvalidTimeRange] and nothing is
 // fetched.
 //
@@ -519,7 +519,15 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	return ack.Do(func(body any) error { return c.do(req, body, http.StatusOK, http.StatusNoContent) })
+	// Into a RawMessage only a body without any value is ErrEmptyResponse. Any
+	// whole JSON value is a success, and anything else, such as a page of a
+	// proxy, an error that says that the operation may have been done.
+	err = c.do(req, new(json.RawMessage), http.StatusOK, http.StatusNoContent)
+	if errors.Is(err, monobank.ErrEmptyResponse) {
+		return nil
+	}
+
+	return err
 }
 
 // do is [monobank.Client.Do] of this package: an errCode, an errorCode or an

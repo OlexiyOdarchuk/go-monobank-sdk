@@ -169,6 +169,10 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // an answer without renameRequest, which is an error wrapping
 // monobank.ErrEmptyResponse. Another field of an unexpected JSON type reads
 // as absent.
+//
+// A nil error means only that the bank took the call. The request in the answer can be one
+// that was declined, not canceled, so check
+// [RenameRequestView.Status] of the result.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
 	ctx, seen := undocopt.Watch(ctx)

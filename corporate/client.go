@@ -93,6 +93,7 @@
 package corporate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -100,7 +101,6 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/ack"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
@@ -185,9 +185,17 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 // [monobank.Client.Close]).
 func (c *Client) Close() error { return c.c.Close() }
 
-// doneBy sends a write from whose answer nothing is needed, see package ack.
+// doneBy sends a write from whose answer nothing is needed. An empty body or
+// any whole JSON value is a success, and anything else, such as a page of a
+// proxy, an error that says that the operation may have been done.
 func (c *Client) doneBy(req *http.Request, a auth.Authorizer) error {
-	return ack.Do(func(body any) error { return c.do(req, a, body, http.StatusOK, http.StatusNoContent) })
+	// Into a RawMessage only a body without any value is ErrEmptyResponse.
+	err := c.do(req, a, new(json.RawMessage), http.StatusOK, http.StatusNoContent)
+	if errors.Is(err, monobank.ErrEmptyResponse) {
+		return nil
+	}
+
+	return err
 }
 
 // do dispatches req through a copy of the base client that signs with

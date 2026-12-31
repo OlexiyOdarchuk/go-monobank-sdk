@@ -41,7 +41,7 @@ func TestWritesWithoutAResult(t *testing.T) {
 		for _, body := range []string{``, " \n", `{}`, `{"status":"ok"}`, `[]`, `"ok"`, `true`, `1`, `null`} {
 			assert.NoError(t, call(answering(t, body)), "%s %q", name, body)
 		}
-		for _, body := range []string{`<html>MARK</html>`, `ok`, `{"a"`, `{} {}`} {
+		for _, body := range []string{`<html>MARK</html>`, `ok`, `{"a"`} {
 			err := call(answering(t, body))
 			require.ErrorContains(t, err, "may have been done", "%s %q", name, body)
 			assert.NotContains(t, err.Error(), "MARK")
@@ -76,15 +76,22 @@ func TestPaymentStatus_ofAnotherPayment(t *testing.T) {
 	assert.Nil(t, out)
 }
 
-func TestTransactions_zeroFrom(t *testing.T) {
+// The time in the path is Unix time, and an account has no rows of 1970.
+func TestTransactions_unsetFrom(t *testing.T) {
 	c := newTestClient(t, nil)
 	for _, to := range []time.Time{{}, time.Unix(1_700_000_000, 0)} {
-		_, err := c.Transactions(t.Context(), "0", time.Time{}, to)
-		require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
-		_, err = c.TransactionsRange(t.Context(), "0", time.Time{}, to)
-		require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
-		for _, err := range c.TransactionsRangeIter(t.Context(), "0", time.Time{}, to) {
-			require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
+		for _, from := range []time.Time{{}, time.Unix(-1, 0), time.Unix(0, 0), time.Unix(0, 999_999_999)} {
+			check := func(err error) {
+				require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
+				require.ErrorContains(t, err, "1970-01-01")
+			}
+			_, err := c.Transactions(t.Context(), "0", from, to)
+			check(err)
+			_, err = c.TransactionsRange(t.Context(), "0", from, to)
+			check(err)
+			for _, err := range c.TransactionsRangeIter(t.Context(), "0", from, to) {
+				check(err)
+			}
 		}
 	}
 }

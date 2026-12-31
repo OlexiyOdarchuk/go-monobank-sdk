@@ -76,7 +76,7 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 // uses the current time ("if not exist, will be using current
 // time").
 //
-// A zero from, and a to that is not after from in whole seconds or is more than 2682000 s
+// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not after from in whole seconds or is more than 2682000 s
 // after it, is an error matching [bank.ErrInvalidTimeRange], and nothing is
 // sent. A period with a zero to is not checked: it ends by the bank's clock.
 //
@@ -152,7 +152,7 @@ func (c *Client) statementPage(ctx context.Context, requestID, accountID string,
 // A zero to means "until now", as in [Client.Transactions]. Both bounds
 // are inclusive and counted in whole Unix seconds, as the API counts
 // them: fractions of a second are dropped, and to equal to from returns
-// the transactions of that second. If from is zero or to is before it (with a
+// the transactions of that second. If from is not after 1970-01-01 UTC or to is before from (with a
 // zero to, if from is in the future), the error matches
 // [bank.ErrInvalidTimeRange] and nothing is fetched.
 //

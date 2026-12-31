@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -42,7 +44,8 @@ func (r GrantRevokeResponse) Format(f fmt.State, verb rune) { redact.Format(f, v
 // "grant is not active" and report work that was done as a failure.
 // After a timeout or a 5xx the grant may already be revoked. So it may after an
 // answer without requestId, which is an error wrapping
-// monobank.ErrEmptyResponse: look for the grant with [Client.Grants]. An
+// monobank.ErrEmptyResponse, and after one about another request, which is an
+// error without a result: look for the grant with [Client.Grants]. An
 // ExpiresAt of an unexpected JSON type reads as absent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants~1revoke/post
 //
@@ -68,6 +71,11 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return &out, fmt.Errorf("%w; the access may have been revoked, look for it in Grants", err)
+	}
+	if strings.TrimSpace(out.RequestID) != requestID {
+		seen.Drop()
+
+		return nil, errors.New("corporate: the response is about another request; the operation may have been done, look for the access in Grants")
 	}
 
 	return &out, nil

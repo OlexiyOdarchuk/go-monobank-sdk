@@ -29,6 +29,10 @@ import (
 // monobank.ErrEmptyResponse: [Client.GetSettings] shows the request in
 // [Settings.RenameRequest]. Another field of an unexpected JSON type reads as
 // absent.
+//
+// A nil error means only that the bank took the call. The request in the answer can be one
+// that was declined, so check
+// [RenameRequestView.Status] of the result.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
 	if err := checkCompanyName(name); err != nil {
