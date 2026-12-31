@@ -232,12 +232,11 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 // replayCases are requests that differ in what net/http looks at when
 // it decides to send one again: the method, an idempotency header and
 // the body. replayed is what the transport does with the request
-// without the mark, which pins down the rules DisableReplay relies on.
-// A marked request must reach the server once in every case.
+// without the mark. A marked request must reach the server once in every case.
 var replayCases = []struct {
 	name     string
 	method   string
-	header   string // an idempotency header to set, if any
+	header   string // an idempotency header to set, if any: its name, or "name:" for an empty value
 	body     string
 	replayed bool // net/http sends the unmarked request again
 	framed   bool // the mark changes how the body-less request is framed
@@ -246,10 +245,13 @@ var replayCases = []struct {
 	{"HEAD", http.MethodHead, "", "", true, false},
 	{"OPTIONS", http.MethodOptions, "", "", true, false},
 	{"DELETE", http.MethodDelete, "", "", false, false},
-	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", true, false},
+	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", false, false},
+	{"DELETE with an empty Idempotency-Key", http.MethodDelete, "Idempotency-Key:", "", false, false},
+	{"DELETE with an empty X-Idempotency-Key", http.MethodDelete, "X-Idempotency-Key:", "", false, false},
+	{"PUT with an empty Idempotency-Key and a body", http.MethodPut, "Idempotency-Key:", `{"a":1}`, false, false},
 	{"POST with a body", http.MethodPost, "", `{"a":1}`, false, false},
-	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, true, false},
-	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, true, false},
+	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, false, false},
+	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, false, false},
 	{"POST, no body", http.MethodPost, "", "", false, false},
 	{"POST with Idempotency-Key, no body", http.MethodPost, "Idempotency-Key", "", true, true},
 }
@@ -266,7 +268,9 @@ func replayRequest(t *testing.T, method, header, body string, marked bool) *http
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "/target", rd)
 	require.NoError(t, err)
-	if header != "" {
+	if name, empty := strings.CutSuffix(header, ":"); empty {
+		req.Header.Set(name, "")
+	} else if header != "" {
 		req.Header.Set(header, "k1")
 	}
 
@@ -299,8 +303,7 @@ func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 	}
 }
 
-// Without the mark net/http replays exactly the requests it deems
-// replayable. A mark that changed any other request would show here.
+// Without the mark net/http replays what replayCases say.
 func TestClient_Do_unmarkedRequestReplayRules(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {

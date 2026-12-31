@@ -1411,9 +1411,12 @@ if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
   environment. The queue is in memory.
 - Only events of the owner's accounts and jars (from client-info through
   `Owner`, at most once a minute) and of the ids in `Accounts` are
-  forwarded; `AnyAccount` forwards all. When client-info cannot be read,
-  the event gets 200 but is not forwarded, and the bank will not repeat
-  it: to miss nothing, list the owner's ids in `Accounts`. Give `Owner` a
+  forwarded; `AnyAccount` forwards all. An event of a known account is
+  forwarded however late it is. When it cannot be told whose account it is
+  (client-info could not be read, 3 s have passed, or the last read was less
+  than a minute ago), the event gets 200 but is not forwarded, the bank will
+  not repeat it, and `OnError` gets a report. To miss nothing, list the
+  owner's ids in `Accounts`. Give `Owner` a
   client of its own, without a rate limiter shared with your program.
 - The bank's redelivery after a failed `OnEvent` is not forwarded again
   (a record in memory and, optionally, in `Options.Record`).
@@ -1447,7 +1450,7 @@ key directly from the bank.
 slots. A key defaults to one slot. Use `/relay/v1/targets` to list, filter,
 pause or delete targets. Both the key scope and the target filter apply.
 A failed attempt after 24 hours of continuous failures removes a registered
-target. The state file holds the targets' full URLs: keep it as a secret.
+target, if at least three events could not be delivered to it in that time. The state file holds the targets' full URLs: keep it as a secret.
 
 Once the ingress is live, `r.AdoptExisting(ctx, bankClient)` registers
 the previous webhook and switches the bank to the relay. An application
@@ -1758,6 +1761,10 @@ body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
 req := signer.Request(t, "POST", "/webhook", body) // X-Sign set
 h.ServeHTTP(rec, req)                              // signature verifies against the real key
 ```
+
+`monobanktest.NewPersonalWebhookSigner(t)` signs the webhooks of the personal and
+corporate APIs the same way (`X-Sign` and `X-Key-Id`). Its key is served by
+`srv.WithPersonalWebhookKey(signer)`, or pass the `signer` itself as the handler's `Keys`.
 
 ### `otelmonobank` — OpenTelemetry
 

@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -234,6 +235,77 @@ func TestBackoff_respectsMax(t *testing.T) {
 	// attempt=10 with base=1s would be 1024s; max caps it at 5s.
 	got := Backoff(time.Second, 5*time.Second, 10)
 	assert.LessOrEqual(t, got, 5*time.Second)
+}
+
+// A date is measured from the Date of the same answer, whatever the local clock
+// shows: both are of the bank's clock. Only without a readable Date does the
+// local one count.
+func TestParseHint_dateOfTheAnswer(t *testing.T) {
+	bank := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return bank.Add(d).Format(http.TimeFormat) }
+	const minute = time.Minute
+	for name, now := range map[string]time.Time{
+		"same clock":    bank,
+		"5 min behind":  bank.Add(-5 * minute),
+		"5 min ahead":   bank.Add(5 * minute),
+		"clock at 1970": time.Unix(0, 0),
+		"clock in 2100": time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		for what, tc := range map[string]struct {
+			retryAfter, date string
+			want             time.Duration
+		}{
+			"later":                {at(90 * time.Second), at(0), 90 * time.Second},
+			"the same second":      {at(0), at(0), 0},
+			"before Date":          {at(-minute), at(0), 0},
+			"Date in another form": {at(minute), bank.Add(30 * time.Second).Format(time.ANSIC), 30 * time.Second},
+			"over the cap":         {at(48 * time.Hour), at(0), MaxHint},
+			"far over the cap":     {"Fri, 31 Dec 9999 23:59:59 GMT", "Mon, 01 Jan 0001 00:00:00 GMT", MaxHint},
+			"seconds":              {"7", at(0), 7 * time.Second},
+		} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				assert.Equal(t, tc.want, parseHint(http.Header{"Retry-After": {tc.retryAfter}, "Date": {tc.date}}, now))
+			})
+		}
+		for _, date := range []string{"", "yesterday"} {
+			t.Run(name+"/Date "+date, func(t *testing.T) {
+				h := http.Header{"Date": {date}}
+				h.Set("Retry-After", now.UTC().Add(minute).Format(http.TimeFormat))
+				assert.Equal(t, minute, parseHint(h, now))
+				h.Set("Retry-After", now.UTC().Add(-minute).Format(http.TimeFormat))
+				assert.Zero(t, parseHint(h, now))
+			})
+		}
+	}
+}
+
+// A next attempt that could not be prepared keeps the failure before it.
+func TestRun_notPrepared(t *testing.T) {
+	down, stop := errors.New("down"), errors.New("stop")
+	p := Policy{MaxAttempts: 3, Sleep: func(context.Context, time.Duration) error { return nil }}
+	n := 0
+	err := p.Run(t.Context(), func() error {
+		if n++; n == 2 {
+			return NotPrepared(stop)
+		}
+
+		return &Transient{RetryAfter: NoHint, Cause: down}
+	})
+	require.EqualError(t, err, "stop while preparing to retry: down")
+	require.ErrorIs(t, err, down)
+	require.ErrorIs(t, err, stop)
+	assert.Equal(t, stop, p.Run(t.Context(), func() error { return NotPrepared(stop) }), "the first attempt")
+
+	// A wait that failed inside says so itself.
+	n = 0
+	err = p.Run(t.Context(), func() error {
+		if n++; n == 2 {
+			return NotPrepared(fmt.Errorf("sign: %w", &Final{Err: stop}))
+		}
+
+		return &Transient{RetryAfter: NoHint, Cause: down}
+	})
+	require.EqualError(t, err, "stop while waiting to retry: down")
 }
 
 func FuzzParseHint(f *testing.F) {

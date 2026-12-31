@@ -163,6 +163,10 @@ func TestInvoiceDelivery(t *testing.T) {
 }
 ```
 
+To test a receiver of personal or corporate webhooks, sign the body with
+`monobanktest.NewPersonalWebhookSigner`: give the signer to the handler as its `Keys` and
+pass the result of `monobanktest.PersonalWebhookSigner.Request` to `ServeHTTP`.
+
 One personal webhook can serve several programs through the package `webhook/relay`: its
 `New` builds the relay for the `Relay` field of `webhook.Options`. With `APIOptions` the
 relay has an HTTP API (`APIHandler`), where programs register their webhooks with a relay

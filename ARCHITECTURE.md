@@ -124,7 +124,9 @@ port outside 1..65535 (`internal/baseurl`): `jar.New` and `installment.New` retu
 the others return it from every request. `Client.Do` takes a path on that URL and refuses a
 target with a host of its own. An `X-Token` that is blank, has a space at either end or a
 character a header cannot carry is refused before the first request. No client follows
-redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
+redirects, because the APIs do not redirect: a 3xx answer is an error. `http.Client` would fail
+on a `Location` that cannot be parsed and lose the answer, so `internal/transport` drops such a
+header on the way. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
 
@@ -215,7 +217,7 @@ asked for, none was got and nothing was written (`notsent.Connection`). A call t
 is sent once, and any other write, is repeated after a failed connection only with the
 standard transport, because another one may not report its connections: an `*http.Client`
 whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
-caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
+caller's (`notsent.Reports`, asked for each attempt; decision of 2026-12-30). A protocol added with
 `RegisterProtocol` cannot be seen from outside.
 Such an attempt, like one answered with 429 or another refusal, does not count as carried out
 where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
@@ -272,8 +274,13 @@ or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx 
 `Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
-not begun either. That error, and the one of a context that ends or a rate limiter that
-fails before a retry, wraps both the reason and the last failure. `POST` and
+not begun either. That error, and the one of a context that ends, a rate limiter that
+fails or an attempt that cannot be prepared (the authorizer, the body, a header) before a retry,
+wraps both the reason and the last failure. A `Retry-After` date is measured from the `Date` of the
+same answer, however far that is from the local clock, so a device whose clock stands at 1970 waits
+right too; the local clock counts only without a `Date` that can be read (agreed with monobank-rs).
+The text of a failure of the transport is cut like the bank's,
+after 512 characters (`redact.Cut`). `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. Three POSTs only read and are retried like a `GET`:
@@ -317,15 +324,14 @@ how. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
-The rule for `POST` and `PATCH` holds below the client too: one that has no
-`Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
-by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
+A write is repeated only by the SDK's own retries, and every attempt is counted. For that it
+goes through `noretry.DisableReplay`, at the same
 cost; `installment`, whose API has no idempotency key, does this for each request it sends,
-reads included: their repeats are counted by its own retries (see below). Without a body
-it goes through `noretry.Guard`, marked or not, which leaves the
+reads included: their repeats are counted by its own retries (see below). Where that would
+change the request on the wire it goes through `noretry.Guard`, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
-caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
+caller's `RoundTripper` adds makes a body-less `POST` repeatable there. The
 clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
 `ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
 below).
@@ -510,6 +516,10 @@ one.
   client, so concurrent calls do not mix. The root client takes this and the
   other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
   hook runs, so they do not apply to a request that a hook makes with it.
+- Each attempt of `Client.Do` has a request of its own, a clone of the call's: what a request hook
+  changed, a context with a time limit too, is not in the next attempt, and the caller's request
+  stays as it was. Only the headers of the `auth.Authorizer` stay for the call, because an
+  authorizer may set an id once (`openbanking.RequestIDAuth`). (Decision of 2026-12-31.)
 - The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
@@ -1102,8 +1112,7 @@ bank delivers the event again. `Forward` marks those two errors with `relayseal.
 which the handler finds with `errors.As`; the type is internal, so the public API did not
 grow for it, and the store's error and the context error stay reachable through
 `errors.Is`. A signed body `Parse` refuses is given to `Forward` too
-and then to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
-account rule) until 3 s after the delivery arrived at most, checks its own record of
+and then to `OnUnparsed`. `Forward` never waits for a target: it asks the account rule (below), checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
 monobank support (December 2026) said a transaction id is unique across the client's
 accounts, so the id alone identifies a transaction, and the account stays in the key
@@ -1121,6 +1130,19 @@ again. Only the lock of the event's record key is held then, which nothing but a
 event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
 it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
 after a failed `OnEvent`, is not queued again.
+
+The account rule (`accounts.go`) keeps the owner's ids from client-info, and the last 1024
+ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held
+for a look or a change only. An account in either set is answered at once, whatever the
+context or the time and also while a read is in progress. For another account the event
+waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
+read starts with less than 500 ms of that left, because it would most likely fail and would
+use up the one read a minute. What a read lists is added to the known ids: an id never
+changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
+one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
+one of an account known to be someone else's is silent. While the relay is stopping, the
+former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
+owner's clientId from the same place, under the same limit.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -1186,7 +1208,9 @@ them: IPv4 outside
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
-on every connection. The table of answers and error codes is in the package
+on every connection. It checks all addresses of the host before it dials any, then tries
+them in the resolver's order, the next one when one fails or has not answered for 300 ms
+(`targetDialer.race`); the first connection wins, and the whole takes 5 s at most. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
 string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
 characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
@@ -1251,7 +1275,12 @@ key's scope and the target's filter; that is asked again before each attempt, so
 after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
-`AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
+`AllowPrivateTargets` relaxes. Such a target is removed when it has had no success for
+`FailureTTL` and at least three events were given up for it since it began to fail
+(`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
+The count is in memory only; the state file has the time. An event counts when it is given
+up, not at a failed attempt, so a short outage after a quiet day does not remove a target
+whose retries would succeed. Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
@@ -1360,7 +1389,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at eight `go` statements.
+The SDK starts goroutines in four packages, at nine `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1386,6 +1415,9 @@ The SDK starts goroutines in four packages, at eight `go` statements.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
   target. Each makes one POST with a 5 s timeout and exits after recording delivery,
   requeueing the job or reporting a drop.
+- `targetDialer.race`, while a target registered over HTTP or adopted is being connected to,
+  starts one goroutine per address tried. It returns only when all have ended: the first
+  connection made cancels the others, and one made all the same is closed.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API

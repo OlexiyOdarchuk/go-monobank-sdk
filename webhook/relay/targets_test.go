@@ -180,15 +180,15 @@ func TestDynamicDelivery(t *testing.T) {
 		h := r.APIHandler()
 		require.Equal(t, 200, call(t, h, "POST", pathWebhook, key, `{"webHookUrl":"https://tickets.example/hook","filter":{"direction":"credit"}}`).Code)
 		require.Equal(t, 200, call(t, h, "POST", pathWebhook, key, hookBody).Code)
-		for i, s := range []string{stmt("other", "1", 10), stmt("jar", "2", -10), stmt("jar", "3", 1), stmt("jar", "4", 5)} {
-			if i == 3 {
+		for i, s := range []string{stmt("other", "1", 10), stmt("jar", "2", -10), stmt("jar", "3", 1), stmt("jar", "4", 5), stmt("jar", "5", 5)} {
+			if i == 4 {
 				time.Sleep(24*time.Hour + time.Second)
 			}
 			body = s
 			require.NoError(t, r.Forward(t.Context(), delivery(t, s)))
 			synctest.Wait()
 		}
-		assert.Equal(t, 2, posts)
+		assert.Equal(t, 3, posts)
 		assert.Empty(t, r.Targets())
 		shutdownNow(t, r)
 	})
@@ -854,15 +854,18 @@ func FuzzTargetBody(f *testing.F) {
 }
 
 // failingTarget is a relay with a state file and one key whose target has
-// failed once, and is not tried again. status is what the target answers.
+// lost three events, so that one more failure after FailureTTL removes it.
+// status is what the target answers.
 func failingTarget(t *testing.T) (r *Relay, key string, status *outcome) {
 	t.Helper()
 	r, key, _, w := heldKeyTarget(t, 1)
 	w.letGo()
 	status = &outcome{kind: refused, reason: "HTTP 400"}
 	r.send = func(context.Context, *target, *forward) outcome { return *status }
-	require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "first", 1))))
-	synctest.Wait()
+	for _, id := range []string{"first", "lost 2", "lost 3"} {
+		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", id, 1))))
+		synctest.Wait()
+	}
 	require.NotNil(t, savedTargets(t, r)[0].FailingSince)
 
 	return r, key, status
