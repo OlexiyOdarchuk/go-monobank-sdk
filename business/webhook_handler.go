@@ -230,6 +230,7 @@ func (o WebhookHandlerOptions) LogValue() slog.Value {
 		slog.Bool("dedupSet", o.Dedup != nil),
 		slog.Bool("dedupContextSet", o.DedupContext != nil),
 		slog.Bool("dedupClaimSet", o.DedupClaim != nil),
+		slog.Bool("dedupTokenSet", o.DedupToken != nil),
 	)
 }
 

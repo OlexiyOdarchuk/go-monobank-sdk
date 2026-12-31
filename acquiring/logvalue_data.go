@@ -272,6 +272,7 @@ func (r PaymentDirectResponse) LogValue() slog.Value {
 		slog.String("tdsUrl", redact.URL(r.TDSUrl)),
 		slog.String("status", string(r.Status)),
 		slog.String("failureReason", r.FailureReason),
+		slog.String("errCode", r.ErrCode),
 		slog.String("amount", r.Amount.String()),
 		slog.String("ccy", r.Currency.String()),
 		slog.String("createdDate", r.CreatedDate),
