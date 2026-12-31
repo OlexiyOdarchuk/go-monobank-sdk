@@ -84,7 +84,7 @@
 //
 //   - 3 s have passed since it arrived, which a slow body or a wait for the
 //     bank's key may have taken already: the relay waits no longer. It
-//     starts no read with less than 500 ms of the 3 s left;
+//     starts no read with less than 100 ms of the 3 s left;
 //   - client-info could not be read;
 //   - client-info was read less than a minute ago, and the account was not in
 //     it, or that read failed. It may be a jar made since.
@@ -100,6 +100,9 @@
 // account is refused with 503 instead, for the next instance, and not
 // reported. An id once listed stays the owner's, also when a later
 // client-info lacks it.
+//
+// A read may take 5 s and goes on when its event no longer waits: a late
+// answer serves the events that come after it.
 //
 // The reads share the token's limit of one client-info call a minute: if
 // your program read client-info less than a minute ago, the relay's read is
@@ -136,7 +139,8 @@
 // A relay starts goroutines: a target with deliveries queued or due has
 // one goroutine that sends them, and one more per delivery in flight; while
 // a target registered over HTTP or adopted is being connected to, there is
-// one per address tried, and all end with the connection; a
+// one per address tried, and all end with the connection; a read of the
+// owner's client-info has one, for 5 s at most, and Shutdown cancels it; a
 // target with nothing to send has none, so an idle relay has none of its
 // own (the idle keep-alive connections of its HTTP client have net/http
 // goroutines until Shutdown closes them). [Relay.Shutdown] stops them:

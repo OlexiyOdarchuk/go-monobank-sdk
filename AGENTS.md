@@ -52,7 +52,8 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. It stays alive while its nonempty queue is held for a removal or a revocation being saved. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.targetDialer.race` | One per address of a target registered over HTTP that is tried, at most 5 s. All end before `race` returns: the first connection cancels the others, and one made all the same is closed. |
-| `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
+| `webhook/relay.owner.begin` | `read` reads the owner's client-info, at most one at a time and one a minute, and keeps the answer also when the event that asked no longer waits. Its context ends after 5 s or at `Shutdown`, which waits for it; it can outlive that only if `Options.Owner` ignores its context. |
+| `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts and a read of client-info finish. |
 | `internal/undoc.publish` | `deliver` sends one report of undocumented API behaviour (at most 5 s) and calls `OnReport`, then exits; at most two at a time. None starts unless the application set `Autoreport` or `OnReport`. |
 | `internal/undoc.Sighting.Answered` | Builds the report of one verified webhook delivery and logs its warn, after the answer is known, then exits. At most one at a time; what another delivery shows meanwhile is dropped. A logger that never returns keeps it. |
 | `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |

@@ -22,8 +22,6 @@ import (
 const (
 	reportAccounts = "relay: the owner's accounts could not be read from client-info; " +
 		"events of accounts not known yet are not relayed until a later read: down"
-	reportAccountsSlow = "relay: reading the owner's accounts from client-info took too long; " +
-		"events of accounts not known yet are not relayed until a later read"
 	reportClientID = "relay: the owner's clientId could not be read from client-info; " +
 		"account tokens cannot be checked until a later read"
 	reportMismatch = "relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
@@ -283,10 +281,11 @@ func TestOwnerReportsKeepTheirOrderAndText(t *testing.T) {
 		down := info.answer
 		info.answer = func(ctx context.Context) (*bank.ClientInfo, error) { <-ctx.Done(); return nil, ctx.Err() }
 		event()
-		want += reportAccountsSlow + "\n"
+		want += reportLate + "\n"
 		assert.Equal(t, want, log.text())
 
 		time.Sleep(clientInfoInterval)
+		synctest.Wait() // for -race: the read has ended
 		info.answer = down
 		check()
 		want += reportClientID + "\n"

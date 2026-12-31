@@ -1106,12 +1106,16 @@ The account rule (`accounts.go`) keeps the owner's ids from client-info, and the
 ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held
 for a look or a change only. An account in either set is answered at once, whatever the
 context or the time and also while a read is in progress. For another account the event
-waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
-read starts with less than 500 ms of that left, because it would most likely fail and would
-use up the one read a minute. What a read lists is added to the known ids: an id never
-changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
-one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
-one of an account known to be someone else's is silent. While the relay is stopping, the
+starts a read or joins the one in progress (`ownerRead`, one at a time), and waits for it
+until 3 s after the event arrived. An event with less than 100 ms of that left starts none.
+The read has a goroutine and a limit of its own (5 s), because the next one is a minute away:
+an answer that comes after its event has given up updates the ids all the same. What a read
+lists is added to the known ids: an id never changes owner, so an answer without it takes
+nothing away. What it does not list is someone else's only for events that arrived before the
+read began; a later one may be of a jar made since. An event whose account stays unknown (the
+time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
+one report to `OnError`, without the id; one of an account known to be someone else's is
+silent. While the relay is stopping, the
 former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
 owner's clientId from the same place, under the same limit.
 
@@ -1360,7 +1364,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at nine `go` statements.
+The SDK starts goroutines in four packages, at ten `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1389,8 +1393,12 @@ The SDK starts goroutines in four packages, at nine `go` statements.
 - `targetDialer.race`, while a target registered over HTTP or adopted is being connected to,
   starts one goroutine per address tried. It returns only when all have ended: the first
   connection made cancels the others, and one made all the same is closed.
+- `owner.begin` starts `read` for a read of the owner's client-info, at most one at a time
+  and one a minute. It exits when `Options.Owner` returns; its context ends after 5 s, or
+  when `Relay.Shutdown` cancels it. A panic of `Options.Owner` is recovered there and counts
+  as a failed read.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
-  when all workers and attempts have finished.
+  when all workers and attempts and a read of client-info have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
   behaviour, only when the application set `Autoreport` or `OnReport`. It sends the report
   (at most 5 s) and calls `OnReport`, and exits. At most two run at a time and 20 start in an

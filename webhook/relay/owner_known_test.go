@@ -97,6 +97,7 @@ func TestKnownAccountDoesNotWaitForARead(t *testing.T) {
 		require.NoError(t, problem)
 		assert.Zero(t, time.Since(start))
 		<-reading
+		shutdownNow(t, r)
 	})
 }
 
@@ -155,9 +156,10 @@ func TestEventThatWaitedForAReadInVainIsReported(t *testing.T) {
 		go func() { assert.NoError(t, r.Forward(context.Background(), delivery(t, stmt("jar", "1", 1)))) }()
 		synctest.Wait()
 		assert.False(t, relayed(t, r, l, stmt("jar", "2", 1)))
-		assert.Equal(t, reportLate+"\n", log.text())
+		synctest.Wait()
+		assert.Equal(t, reportLate+"\n"+reportLate+"\n", log.text(), "one for each event")
 		time.Sleep(3 * time.Second)
-		assert.Equal(t, 2, log.count(), "one for each event")
+		assert.Equal(t, 2, log.count())
 	})
 }
 
@@ -242,10 +244,9 @@ func TestKnownAccountStaysKnownWhenALaterListLacksIt(t *testing.T) {
 	})
 }
 
-// A read needs 500 ms of the event's time: one with less left would most
-// likely fail, and use up the read of the minute.
+// An event starts a read with 100 ms left at least.
 func TestNoClientInfoReadWithLittleTimeLeft(t *testing.T) {
-	for left, reads := range map[time.Duration]int32{500 * time.Millisecond: 1, 499 * time.Millisecond: 0} {
+	for left, reads := range map[time.Duration]int32{100 * time.Millisecond: 1, 99 * time.Millisecond: 0} {
 		t.Run(left.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				info := &fakeInfo{answer: ownerInfo}

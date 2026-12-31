@@ -191,7 +191,7 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, r.Forward(context.Background(), d))
 		assert.Equal(t, time.Second, time.Since(start))
-		assert.Contains(t, log.text(), "took too long")
+		assert.Equal(t, reportLate+"\n", log.text())
 
 		// A second delivery waiting for the first one's read stops waiting
 		// 3 s after it arrived too.
@@ -209,6 +209,7 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 		assert.Equal(t, 3*time.Second, time.Since(start))
 		<-done
 		assert.Zero(t, l.count())
+		shutdownNow(t, r)
 	})
 }
 

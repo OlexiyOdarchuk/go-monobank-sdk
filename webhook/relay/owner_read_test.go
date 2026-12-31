@@ -1,0 +1,231 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+)
+
+// slowInfo answers after d, unless its context ends first.
+func slowInfo(d time.Duration) *fakeInfo {
+	return &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+		select {
+		case <-time.After(d):
+			return ownerInfo(ctx)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+}
+
+// The event that asked waits for 3 s and is reported. The answer comes a
+// second later and serves the next events without another read: it tells
+// whose account that was, the owner's or not.
+func TestReadOutlivesItsEvent(t *testing.T) {
+	for account, owned := range map[string]bool{"card": true, "theirs": false} {
+		t.Run(account, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				info := slowInfo(4 * time.Second)
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				start := time.Now()
+				assert.False(t, relayed(t, r, l, stmt(account, "1", 1)))
+				assert.Equal(t, 3*time.Second, time.Since(start))
+				assert.Equal(t, reportLate+"\n", log.text())
+				time.Sleep(1500 * time.Millisecond)
+				assert.Equal(t, owned, relayed(t, r, l, stmt(account, "2", 1)))
+				assert.True(t, relayed(t, r, l, stmt("jar", "3", 1)))
+				assert.Equal(t, int32(1), info.reads.Load())
+				assert.Equal(t, 1, log.count())
+			})
+		})
+	}
+}
+
+// Nor does the read end with the context of the event.
+func TestReadOutlivesTheContextOfItsEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := slowInfo(time.Second)
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		require.NoError(t, r.Forward(ctx, delivery(t, stmt("card", "1", 1))))
+		assert.Equal(t, reportLate+"\n", log.text())
+		time.Sleep(time.Second)
+		assert.True(t, relayed(t, r, l, stmt("card", "2", 1)))
+		assert.Equal(t, int32(1), info.reads.Load())
+	})
+}
+
+// An event that comes during a read waits for it, and no longer than 3 s
+// from its own arrival.
+func TestLaterEventWaitsForTheReadInProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := slowInfo(4 * time.Second)
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		go func() { assert.NoError(t, r.Forward(context.Background(), delivery(t, stmt("card", "1", 1)))) }()
+		time.Sleep(2 * time.Second)
+		start := time.Now()
+		assert.True(t, relayed(t, r, l, stmt("card", "2", 1)))
+		assert.Equal(t, 2*time.Second, time.Since(start))
+		assert.Equal(t, int32(1), info.reads.Load())
+		assert.Equal(t, reportLate+"\n", log.text(), "the first event")
+	})
+}
+
+// A list that was asked for before an event arrived says nothing about its
+// account, which may be a jar made since; one asked for after it does.
+func TestReadSettlesOnlyAccountsOfEventsThatCameBeforeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := slowInfo(time.Second)
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		forward := func(account string, arrived time.Time) {
+			d := delivery(t, stmt(account, "1", 1))
+			d.Arrived = arrived
+			go func() { assert.NoError(t, r.Forward(context.Background(), d)) }()
+		}
+		before := time.Now().Add(-time.Second)
+		forward("first", before)
+		synctest.Wait()
+		forward("before", before) // a slow body
+		time.Sleep(500 * time.Millisecond)
+		forward("after", time.Now())
+		time.Sleep(time.Second)
+		assert.Equal(t, reportNotDue+"\n", log.text(), "only the event that came after")
+		for _, account := range []string{"first", "before"} {
+			assert.False(t, relayed(t, r, l, stmt(account, "2", 1)))
+		}
+		assert.Equal(t, 1, log.count())
+		assert.False(t, relayed(t, r, l, stmt("after", "2", 1)))
+		assert.Equal(t, 2, log.count())
+		assert.Equal(t, int32(1), info.reads.Load())
+	})
+}
+
+// A read is given up after 5 s, and the next is due a minute after it began.
+func TestReadIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ended := make(chan time.Time, 1)
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			<-ctx.Done()
+			ended <- time.Now()
+
+			return nil, ctx.Err()
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		r := newRelay(t, Options{Owner: info}, l)
+		start := time.Now()
+		assert.False(t, relayed(t, r, l, stmt("card", "1", 1)))
+		assert.Equal(t, 5*time.Second, (<-ended).Sub(start))
+		info.answer = ownerInfo
+		time.Sleep(time.Until(start.Add(time.Minute - time.Millisecond)))
+		assert.False(t, relayed(t, r, l, stmt("card", "2", 1)))
+		time.Sleep(time.Millisecond)
+		assert.True(t, relayed(t, r, l, stmt("card", "3", 1)))
+		assert.Equal(t, int32(2), info.reads.Load())
+	})
+}
+
+// Shutdown ends the read at once, whether its event still waits or not, and
+// returns after its goroutine: the bubble would fail for one left behind.
+func TestShutdownCancelsTheRead(t *testing.T) {
+	for name, after := range map[string]time.Duration{"the event waits": time.Second, "the event is gone": 3500 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var readEnded time.Time
+				info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+					<-ctx.Done()
+					readEnded = time.Now() // -race: Shutdown has to wait for this
+
+					return nil, ctx.Err()
+				}}
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				got := make(chan error, 1)
+				go func() { got <- r.Forward(context.Background(), delivery(t, stmt("card", "1", 1))) }()
+				time.Sleep(after)
+				start := time.Now()
+				require.NoError(t, r.Shutdown(t.Context()))
+				assert.Equal(t, start, readEnded)
+				assert.Equal(t, start, time.Now())
+				if after < accountsWait {
+					require.ErrorIs(t, <-got, webhook.ErrShuttingDown)
+					assert.Empty(t, log.text())
+				} else {
+					require.NoError(t, <-got)
+				}
+
+				time.Sleep(time.Hour)
+				require.ErrorIs(t, r.Forward(t.Context(), delivery(t, stmt("card", "2", 1))), webhook.ErrShuttingDown)
+				assert.Equal(t, int32(1), info.reads.Load(), "no read starts after Shutdown")
+			})
+		})
+	}
+}
+
+// The read for the account-token check too, also when the relay passes on
+// every account and the owner is there for the check only.
+func TestShutdownCancelsTheReadOfTheAccountCheck(t *testing.T) {
+	for _, anyAccount := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var ended bool
+			info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+				<-ctx.Done()
+				ended = true
+
+				return nil, ctx.Err()
+			}}
+			var log errs
+			r := newRelay(t, Options{Owner: info, AnyAccount: anyAccount, OnError: log.add, API: &APIOptions{
+				IngressURL: "https://relay.example/mono/hook",
+				AccountCheck: &AccountCheck{
+					Options: []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}})},
+				},
+			}}, &attemptLog{answer: answerWith(ok200)})
+			code := make(chan int, 1)
+			go func() { code <- checkToken(r, ownerToken).Code }()
+			time.Sleep(500 * time.Millisecond)
+			require.Equal(t, int32(1), info.reads.Load())
+			start := time.Now()
+			require.NoError(t, r.Shutdown(t.Context()))
+			assert.True(t, ended)
+			assert.Equal(t, start, time.Now())
+			assert.Equal(t, http.StatusServiceUnavailable, <-code)
+			assert.Empty(t, log.text(), "the end of the relay is no failure of the read")
+		})
+	}
+}
+
+// The read has a goroutine of its own, where a panic would end the program.
+func TestPanicOfTheOwnersReaderIsAFailedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) { panic(errors.New("boom")) }}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", 1)))
+		assert.Contains(t, log.text(), "could not be read from client-info")
+		assert.Contains(t, log.text(), "panicked: boom")
+		time.Sleep(time.Minute)
+		info.answer = ownerInfo
+		assert.True(t, relayed(t, r, l, stmt("card", "2", 1)))
+	})
+}

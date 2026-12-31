@@ -1278,7 +1278,7 @@ func TestOwnerReadForTheCheckIsBounded(t *testing.T) {
 
 			return nil, ctx.Err()
 		}}
-		o := &owner{reader: info, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
+		o := newOwner(info)
 		start := time.Now()
 		_, ok, problem := o.clientID(context.Background())
 		assert.False(t, ok)
