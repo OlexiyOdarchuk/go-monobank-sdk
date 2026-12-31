@@ -145,7 +145,8 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // by it. The invoice is not whole then, so the error has no [monobank.RowError].
 // Without
 // a readable ID, status, amount or currency the error comes with whatever
-// was read.
+// was read. An errCode without an invoiceId is a refusal of the bank, a
+// [*monobank.APIError].
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--status
 //
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
@@ -161,7 +162,13 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice, fieldCancelList)
+	out, err := fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice, fieldCancelList)
+	// Without the ID an errCode is a refusal. The state beside it is not lost.
+	if o := beside(err); o.text(fieldStatus) != "" && blankID(o.text(fieldInvoiceID)) {
+		out, _ = readInvoice(o)
+	}
+
+	return out, err
 }
 
 // CancelInvoice refunds a paid invoice in full. For an amount your code

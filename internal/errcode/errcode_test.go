@@ -37,7 +37,7 @@ func TestMark_Refused(t *testing.T) {
 		ErrorDescription string `json:"errorDescription"`
 	}
 	const (
-		alone, beside = `{"%":"X"}`, `{"%":"X","id":"a"}`
+		alone, beside = `{"%":"X"}`, `{"%":"X","invoiceId":"a"}`
 		all           = "errCode errorCode errorDescription"
 	)
 	for name, tc := range map[string]struct {

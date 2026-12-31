@@ -1076,3 +1076,25 @@ func TestLostRows_nameTheID(t *testing.T) {
 		assert.NotContains(t, err.Error(), "MARK", name)
 	}
 }
+
+// What came beside the code of a refusal is not lost, and a poll ends with it,
+// as before the answer without an invoiceId was a refusal (#711).
+func TestInvoiceStatus_stateBesideARefusal(t *testing.T) {
+	for body, want := range map[string]*acquiring.InvoiceStatusResponse{
+		`{"errCode":"Q7"}`:                                            nil,
+		`{"errCode":"Q7","failureReason":"r"}`:                        nil,
+		`{"errCode":"Q7","status":"failure","failureReason":"r"}`:     {Status: acquiring.InvoiceFailure, FailureReason: "r", ErrCode: "Q7"},
+		`{"errCode":"Q7","status":"processing","amount":1,"ccy":980}`: {Status: acquiring.InvoiceProcessing, Amount: money.New(1, 980), FinalAmount: money.New(0, 980), Currency: 980, ErrCode: "Q7"},
+	} {
+		got, err := answering(body).InvoiceStatus(t.Context(), "a")
+		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
+		assert.Equal(t, want, got, body)
+		polled, err := answering(body).PollInvoice(t.Context(), "a", acquiring.PollOptions{})
+		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
+		assert.Equal(t, want, polled, body)
+	}
+	// An error of another field comes alone, whatever the invoice.
+	got, err := answering(`{"errorDescription":"no","invoiceId":"a","status":"failure","amount":1,"ccy":980}`).InvoiceStatus(t.Context(), "a")
+	require.Error(t, err)
+	assert.Nil(t, got)
+}

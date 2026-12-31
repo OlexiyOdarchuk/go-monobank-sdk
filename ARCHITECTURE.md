@@ -282,10 +282,12 @@ nothing; any other value does, 0 too. The text of the error has a string or a nu
 of a value of another type only the name of the field. `internal/errcode` has the rule
 and the marks of a call: each package sends its requests with `Strict`, and `Data` is for the four
 answers in which the `errCode` tells why a payment failed (`InvoiceStatus`, `SyncPayment`,
-`PaymentDirect` and `WalletPayment` in `acquiring`). There an `errCode` is an error only with nothing
-else beside it, which `lenient.Refusal` finds out: `errText`, a trace id, `null`, a blank string, and
-a list or an object with nothing but these in it do not count; the other two fields are always one.
-In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an error only with
+`PaymentDirect` and `WalletPayment` in `acquiring`). There one `errCode` is an error if the
+`invoiceId` did not come, whatever else did (`lenient.CodeWithout`), and a repeated one if nothing is
+beside it but what describes an error, which `lenient.Refusal` finds out: `errText`, `message`, a trace
+id, `null`, a blank string, and a list or an object with nothing but these in it do not count. The other
+two fields are always one (decision of 2026-12-31, as in monobank-rs). A state beside such an `errCode`
+is returned with the error. In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an error only with
 nothing beside it too; one that it cannot show always is, and a decoding error names the first field
 there is. An error status that the caller expects is the caller's to read.
 
@@ -583,8 +585,8 @@ one.
   are empty, it is the error of the repeated field. The last filled value may be neither a text nor a
   number: then the refusal has no code (as in monobank-rs). Where the errCode is data (`InvoiceStatus`,
   `PollInvoice`, `SyncPayment`, `PaymentDirect`, `WalletPayment`), it is always the error of the
-  repeated field, except in an answer with nothing but a repeated filled errCode, which is a refusal
-  there too. In a row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
+  repeated field, except in an answer with nothing but a repeated filled errCode and what describes an
+  error, which is a refusal there too. In a row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
   merchant's own data (decision of 2026-12-31). A type with its own decoder names what it reads by
   `ReadsAs` or `ChecksRepeats`, or is reviewed in `decoders_test.go`. After a write the error says
   that it may have been done, and the result with the id comes beside it if the id came once. A

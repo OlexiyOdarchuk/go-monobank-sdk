@@ -128,6 +128,30 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
+// The rule of #711 for the answers about an invoice.
+func TestCodeWithout(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"errCode":"X"}`: true, `{"a":{"id":"i"},"ERRCODE":0}`: true, `{"errCode":true,"a":1}`: true, `{"errCode":"X","id":null}`: true,
+		`{"ID":" ","errCode":"X"}`: true, `{"errCode":"X","id":[{}]}`: true, `{"errCode":"X","a":1,"a":2}`: true,
+		`{"errCode":"X","id":"i"}`: false, `{"errCode":"X","Id":"i"}`: false, `{"errCode":"X","id":0}`: false, `{"errCode":"X","id":{"a":1}}`: false,
+		`{"errCode":"X","id":"","id":""}`: false, `{"errCode":"X","id":"","id":"i"}`: false,
+		`{"errCode":"X","errCode":""}`: false, `{"errCode":"","errcode":"X"}`: false, `{"errCode":""}`: false, `{"a":1}`: false, `{"errorCode":"X"}`: false,
+		`{"errCode":"X"`: false, `{"errCode":"X"} {}`: false, `[{"errCode":"X"}]`: false, `null`: false, ``: false,
+	} {
+		assert.Equal(t, want, CodeWithout([]byte(body), "id"), body)
+	}
+}
+
+func TestRefusal_moreNames(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"errCode":"X","message":"m"}`: true, `{"Message":{"a":1},"errCode":"X","errCode":"Y"}`: true,
+		`{"errCode":"X","message":"m","a":1}`: false, `{"message":"m"}`: false,
+	} {
+		assert.Equal(t, want, Refusal([]byte(body), "message"), body)
+		assert.False(t, Refusal([]byte(body)), body)
+	}
+}
+
 // A nesting that encoding/json does not read is no answer, and must not
 // exhaust the stack.
 func TestRefusal_depth(t *testing.T) {

@@ -160,16 +160,10 @@ func checkErrCodeInSuccess(t *testing.T) {
 		if !strings.HasPrefix(name, "jar.") { // a stricter rule of its own
 			err, code := ask(`{"errCode":"Q7","other":1}`)
 			require.Error(t, err, name)
-			if data {
-				assert.Empty(t, code, name)
-				assert.Contains(t, err.Error(), ", but errCode Q7", name)
-			} else {
-				assert.Equal(t, "Q7", code, "%s: %v", name, err)
-			}
-			if err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`); !data {
-				require.Error(t, err, name)
-				assert.Equal(t, "Q7", code, "%s: %v", name, err)
-			}
+			assert.Equal(t, "Q7", code, "%s: %v", name, err)
+			err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`)
+			require.Error(t, err, name)
+			assert.Equal(t, "Q7", code, "%s: %v", name, err)
 			if !notAnObject[name] {
 				err, _ = ask("{" + good + "}")
 				require.NoError(t, err, name)

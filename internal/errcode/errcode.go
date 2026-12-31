@@ -43,9 +43,13 @@ func Of(ctx context.Context) Mark {
 	return m
 }
 
-// Data marks a call whose answer has the errCode as data: the code of a failed
-// payment. The other fields are an error there too. [Strict] then changes
-// nothing.
+// invoiceID is the field that the errCode is data beside, see [Data].
+const invoiceID = "invoiceId"
+
+// Data marks a call whose answer has the errCode as data: the code of the failed
+// payment of an invoice. It is an error there without the invoiceId, and, when it
+// came twice, with nothing beside it but what describes an error. The other
+// fields are an error there too. [Strict] then changes nothing.
 func Data(ctx context.Context) context.Context { return with(ctx, data) }
 
 // Strict marks a call of the SDK for which any of the fields is an error,
@@ -88,6 +92,10 @@ func (m Mark) Refused(body []byte, v any, success bool) bool {
 			return true
 		}
 		kept = true
+	}
+
+	if m == data {
+		return kept && (lenient.CodeWithout(body, invoiceID) || lenient.Refusal(body, "message"))
 	}
 
 	return kept && lenient.Refusal(body)
