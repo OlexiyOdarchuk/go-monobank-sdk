@@ -539,7 +539,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 			err = o.need(bad, "file")
 		}
 	}
-	report(a, &out, err)
+	err = report(a, &out, err)
 	if email != "" {
 		err = withNote(err, mayBeSent)
 	}

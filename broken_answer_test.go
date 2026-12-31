@@ -445,6 +445,20 @@ func TestDo_errCodeInSuccess(t *testing.T) {
 	require.NoError(t, do(http.MethodGet, io.Discard), "a writer that does not show what it got")
 }
 
+// A read without a result misses nothing in an answer that broke off, but a
+// refusal that came whole is one.
+func TestBrokenAnswer_refusalOfARead(t *testing.T) {
+	get := callClass{method: http.MethodGet}
+	for body, refused := range map[string]bool{`{"errCode":"X"}`: true, `{"errCode":"X"`: false, `{}`: false, ``: false} {
+		bank, calls := brokenBank(t, 9, body, true)
+		err := get.client(bank).Do(get.request(t, t.Context()), nil)
+		var answer *APIError
+		assert.Equal(t, refused, errors.As(err, &answer), "%q: %v", body, err)
+		assert.Equal(t, refused, err != nil, "%q: %v", body, err)
+		assert.Equal(t, int32(1), calls.Load())
+	}
+}
+
 // An answer over the limit is not asked for again: it would be as long.
 func TestBrokenAnswer_tooLarge(t *testing.T) {
 	for _, cc := range callClasses {

@@ -181,16 +181,14 @@ func (c *Client) posTransactionCancel(
 	}
 	o, err := parseAnswer(a.body, a.cut)
 	if len(o) == 0 && err != nil {
-		report[POSTransactionCancelResponse](a, nil, err)
-
-		return nil, mayBeDone(in.RRN, err)
+		return nil, mayBeDone(in.RRN, report[POSTransactionCancelResponse](a, nil, err))
 	}
 	o.asText("tranId")
 	out, bad := decode[POSTransactionCancelResponse](o)
 	if err == nil {
 		err = o.need(bad, fieldStatus)
 	}
-	report(a, &out, err)
+	err = report(a, &out, err)
 
 	return &out, mayBeDone(in.RRN, err)
 }

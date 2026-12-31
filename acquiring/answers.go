@@ -16,6 +16,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -174,17 +175,28 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 }
 
 // report looks for undocumented behaviour in a, of which the call made out,
-// of the type that has the names of the body, or err. An answer that broke
-// off is passed over, and so is an errCode that explains why the call cannot
-// use it.
-func report[T any](a answer, out *T, err error) {
-	if err != nil && (len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) || lenient.ErrCode(a.body) != "") {
-		return
+// of the type that has the names of the body, or err. An answer that broke off
+// is passed over. An errCode explains why the call cannot use the answer:
+// there is nothing to report then, and the returned err names it.
+func report[T any](a answer, out *T, err error) error {
+	if err != nil {
+		if len(bytes.TrimSpace(a.body)) == 0 || a.cut != nil && !jsonfield.Whole(a.body) {
+			return err
+		}
+		if code := lenient.ErrCode(a.body); code != "" {
+			if strings.Contains(err.Error(), "errCode "+banktext.Escape(banktext.Code(code))) {
+				return err
+			}
+
+			return errcode.In(a.body, err)
+		}
 	}
 	if out == nil {
 		out = new(T)
 	}
 	a.seen.Decoded(out, a.body, err)
+
+	return err
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
@@ -223,9 +235,8 @@ func fetch[T any](c *Client, req *http.Request, make func(object) (*T, error)) (
 	if err == nil {
 		out, err = make(o)
 	}
-	report(a, out, err)
 
-	return out, err
+	return out, report(a, out, err)
 }
 
 // parseAnswer reads body as one JSON object with nothing after it. If that
@@ -491,9 +502,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 	o, err := parseAnswer(a.body, a.cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
-		report(a, out, err)
-
-		return nil, mayBeDone(id, err)
+		return nil, mayBeDone(id, report(a, out, err))
 	}
 	got, bad := decode[T](o)
 	*out = got
@@ -503,7 +512,7 @@ func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
 		err = more.check()
 	}
-	report(a, out, err)
+	err = report(a, out, err)
 
 	return out, mayBeDone(id, err)
 }
@@ -525,7 +534,8 @@ func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*
 
 // list returns the elements of the list name. A list that the spec does
 // not require may be absent; null is an empty one, as the spec says of the
-// T2P terminals. But an errCode in place of the list is not "no rows".
+// T2P terminals. But with an errCode "no rows" is an error, and so is any list
+// that the spec does not require: a refusal need not lack it.
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
@@ -535,7 +545,17 @@ func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 
 		return nil, nil
 	}
-	var rows []json.RawMessage
+	rows, err := o.rows(name)
+	if code := o.errCode(); err == nil && code != "" && (!required || len(rows) == 0) {
+		err = incomplete("the answer has errCode " + code)
+	}
+
+	return rows, err
+}
+
+// rows returns the elements of the list name, which the answer has.
+func (o object) rows(name string) (rows []json.RawMessage, err error) {
+	raw := o.field(name)
 	if err := jsonfield.Unmarshal(raw, &rows); err != nil {
 		return nil, (&answerError{text: "acquiring: the answer has a " + name + " that is not a list", causes: []error{err}}).at(name, false)
 	}
@@ -653,7 +673,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 	if o.field(fieldCancelList) == nil {
 		return nil, nil
 	}
-	entries, err := o.list(fieldCancelList, false)
+	entries, err := o.rows(fieldCancelList) // the errCode of an invoice is data
 	if err != nil {
 		return nil, err
 	}

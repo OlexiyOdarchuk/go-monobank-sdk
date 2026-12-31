@@ -42,6 +42,7 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
+internal/errcode       the errCode of a success: refusals, error texts      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
@@ -219,11 +220,14 @@ adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
 A whole success with a non-empty `errCode` and nothing in its other keys is a refusal of any
 call, read or write, in every package (#633, agreed with monobank-rs on 2026-12-31).
-`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, an empty list and
-an empty object do not count. `Client.Do` returns it as an `APIError` with the status of the
+`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, and a list or an
+object with nothing but these in it do not count. `Client.Do` returns it as an `APIError` with the status of the
 answer, `installment` as `ErrIncompleteResponse` with the code in the text. With a value in
-another key the model reads the answer; a method that returns only an error has none, so there an
-`errCode` is enough. `jar` is stricter: any `errCode` in a 200 is an error.
+another key the model reads the answer, and if a field that must be there is missing, the error
+names the `errCode`. An answer without a required field that has an `errCode` is an error: such a
+method marks its call with `errcode.WithoutRequiredField`, and the lists that acquiring does not
+require do the same check in `object.list`. A method that returns only an error reads nothing, so
+there an `errCode` is enough too. `jar` is stricter: any non-empty `errCode` in a 200 is an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -1410,10 +1414,10 @@ looks at the last attempt of a call, after the retries and the hooks: `Refused` 
 not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls `Decoded` or
 `Missing` on it. `acquiring` reads every body itself, field by field, and gives `Decoded` the
 result: its error is an `undoc.FieldError`, which names the field the call could not use, so the
-report is about that one and not about an optional field that is odd too. An answer that cannot
-be used and has an `errCode` is not looked at. A missing field gives one warn for each endpoint and field; the payload has no
+report is about that one and not about an optional field that is odd too. A missing field gives one warn for each endpoint and field; the payload has no
 form for it, so it is neither sent nor given to `OnReport`. A body that broke off or was not read to
-its end is passed over. Nothing of this changes the result of a call, its error, its retries or what
+its end is passed over. So is a missing or unreadable field in an answer with an `errCode`, which
+explains it: `Missing` and `Named` add the code to the error instead. No report changes the result of a call, its error, its retries or what
 the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in `internal/undoc` compares
 them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.

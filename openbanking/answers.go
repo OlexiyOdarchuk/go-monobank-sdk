@@ -206,11 +206,11 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 	err := jsonfield.Unmarshal(value, out)
 	a.seen.Decoded(out, value, err)
 	if err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return a.seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	var fields map[string]json.RawMessage
 	if err := jsonfield.Unmarshal(value, &fields); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return a.seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	for _, name := range required {
 		if !hasField(fields, name) {

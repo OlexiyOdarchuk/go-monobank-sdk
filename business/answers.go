@@ -165,7 +165,7 @@ func readPayslipAnswer[T any, P payslipResult[T]](seen *undocopt.Answer, body []
 	err := jsonfield.Unmarshal(answer, &wrap)
 	seen.Decoded(&wrap, answer, err)
 	if err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+		return nil, seen.Named(fmt.Errorf("decode response: %w", err))
 	}
 	if wrap.Result == nil {
 		return nil, seen.Missing("result", noFieldError("result"))
@@ -378,7 +378,9 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 	return item, r.Amount != nil, nil
 }
 
-// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
-// with a success and without the id of what it made.
-var errNoIDOfWrite = fmt.Errorf(
-	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))
+// noIDOfWrite is the error of a call with an Idempotency-Key that the bank
+// answered with a success and without the id of what it made.
+func noIDOfWrite(seen *undocopt.Answer) error {
+	return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key",
+		seen.Missing("id", noFieldError("id")))
+}
