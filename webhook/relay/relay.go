@@ -413,8 +413,9 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // Forward queues a verified delivery for every target that wants it, and
 // for every relay key that pulls and whose scope lets it through, once per
 // event. The handler calls it; see [webhook.Relay]. It returns at
-// once and never waits for a target; it may wait for client-info until
-// 3 s after d.Arrived, and for Record.
+// once and never waits for a target; it may wait for client-info and for a
+// concurrent delivery of the same event until 3 s after d.Arrived, and for
+// Record.
 //
 // Who gets the event is decided when it is queued, after these waits: while
 // another URL takes the place of a target's, the event is queued for
@@ -427,8 +428,8 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // not recorded, so a later delivery of it is relayed to those who want it
 // then. It returns an error wrapping
 // [webhook.ErrShuttingDown] once Shutdown has been called, the error of
-// Record.Has, and the end of ctx while it waits for a concurrent delivery
-// of the same event. The handler answers 503, a temporary failure, to each
+// Record.Has, and the end of ctx or of the 3 s while it waits for a
+// concurrent delivery of the same event. The handler answers 503, a temporary failure, to each
 // of them and 500 to any other error.
 func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	if d == nil || (r.api == nil && len(r.targets) == 0) {
@@ -457,10 +458,10 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return webhook.ErrShuttingDown
 	}
 	key := recordKey(d)
-	unlock, err := r.recordLocks.Lock(ctx, key)
+	unlock, err := r.recordLocks.LockWithin(ctx, key, lockWait(d.Arrived))
 	if err != nil {
-		// Only ctx ending returns here, while another delivery of the
-		// same event holds the key. It is temporary, as a failing store
+		// Another delivery of the same event holds the key, and ctx or the
+		// time for the wait has ended. It is temporary, as a failing store
 		// is: the handler answers 503, and the bank's repeat finds the
 		// key free.
 		return &relayseal.Temporary{Err: fmt.Errorf("relay: wait for a concurrent delivery of the same event: %w", err)}
@@ -519,6 +520,18 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 
 	return nil
+}
+
+// lockWait is how long Forward waits for a concurrent delivery of the same
+// event: until 3 s after this one arrived, like the wait for client-info. ctx
+// alone is no limit for it: the handler's lasts for EventTimeout, 30 s by
+// default, and the bank hangs up after 5 s.
+func lockWait(arrived time.Time) time.Duration {
+	if arrived.IsZero() {
+		return keylock.Limit
+	}
+
+	return keylock.Limit - max(time.Since(arrived), 0)
 }
 
 // matchAnswers are the answers of the targets' Match about one event. They

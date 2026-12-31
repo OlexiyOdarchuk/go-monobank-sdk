@@ -10,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
@@ -336,6 +337,8 @@ type WebhookHandler struct {
 	// OnEvent and the Dedup record run as a unit, and two states of an
 	// invoice do not run at once.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -463,6 +466,25 @@ func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
 	return h.keys.Get()
 }
 
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts longer than EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *WebhookHandler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "acquiring")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
@@ -540,6 +562,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 		return
 	}
 
+	defer h.running.Begin()()
 	h.handle(w, r, body)
 }
 
@@ -623,7 +646,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 	run func(ctx context.Context) error,
 ) {
 	dedup := h.dedup
-	unlock, err := h.inflight.Lock(r.Context(), lockKey)
+	unlock, err := h.inflight.LockWithin(r.Context(), lockKey, keylock.Limit)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same invoice: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)

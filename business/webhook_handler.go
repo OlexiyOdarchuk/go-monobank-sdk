@@ -14,6 +14,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -326,6 +327,8 @@ type webhookReceiver struct {
 	// the function and the record run as a unit, and PENDING and DONE of one
 	// payment do not run at once.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -462,6 +465,29 @@ func webhookRefused(err error) *webhookProblem {
 	return &webhookProblem{rejection.status, strings.TrimPrefix(rejection.kind.Error(), "business: "), err}
 }
 
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts longer than EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *WebhookHandler) WaitForHandlers(ctx context.Context) error {
+	if h.receiver == nil {
+		return nil // a WebhookHandler{} processes nothing
+	}
+
+	return h.receiver().running.Wait(ctx, "business")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var bodyTimeout time.Duration
@@ -511,6 +537,7 @@ func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webh
 
 		return problem
 	}
+	defer rc.running.Begin()()
 	seen := lookAtWebhook(webhookDelivery(r.Header, body), event, unparsed)
 	switch {
 	case unparsed != nil:
@@ -622,7 +649,7 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 func (rc *webhookReceiver) deliver(
 	r *http.Request, lockKey, key, name string, run func(ctx context.Context) error,
 ) *webhookProblem {
-	unlock, err := rc.inflight.Lock(r.Context(), lockKey)
+	unlock, err := rc.inflight.LockWithin(r.Context(), lockKey, keylock.Limit)
 	if err != nil {
 		return &webhookProblem{
 			http.StatusServiceUnavailable, "another delivery of the payment is in progress",

@@ -10,6 +10,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
@@ -489,6 +490,8 @@ type Handler struct {
 	// inflight serializes deliveries that share a transaction id, so
 	// the Dedup check, OnEvent and the Dedup record run as a unit.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -658,6 +661,26 @@ func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
 	return h.opts.Keys.ServerKey(keyfetch.With(ctx))
 }
 
+// WaitForHandlers waits until the deliveries this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. With a relay, call its
+// Shutdown last. Give both a context that lasts longer than EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *Handler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "webhook")
+}
+
 // ServeHTTP implements http.Handler — the full webhook-ingest logic:
 // GET confirmation, POST with verification + parsing + dedup +
 // OnEvent.
@@ -784,6 +807,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread
 		return
 	}
 
+	defer h.running.Begin()()
 	h.handle(w, r, h.read(body), body, arrived)
 }
 
@@ -1010,7 +1034,7 @@ func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http
 		return
 	}
 
-	unlock, err := h.inflight.Lock(r.Context(), id)
+	unlock, err := h.inflight.LockWithin(r.Context(), id, keylock.Limit)
 	if err != nil {
 		h.reportError(fmt.Errorf("wait for a concurrent delivery of the same event: %w", err))
 		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)

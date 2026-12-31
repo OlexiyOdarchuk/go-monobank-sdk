@@ -10,7 +10,9 @@ package keylock
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 )
 
 // Map is a set of per-key locks. The zero value is ready to use. A Map
@@ -32,11 +34,29 @@ type entry struct {
 	refs int           // holders plus waiters; the entry is dropped at 0
 }
 
+// Limit is how long a webhook delivery waits for another one of the same
+// event, as long as for the bank's key: the bank hangs up after 5 s, and by
+// then the answer has to be there.
+const Limit = 3 * time.Second
+
+// ErrLimit is the error of a wait that took [Limit].
+var ErrLimit = errors.New("the other one still runs after 3 s")
+
 // Lock acquires the lock for key, waiting until it is free or ctx
 // ends. On success it returns a function that releases the lock; it is
 // safe to call more than once and meant to be deferred, so the lock is
 // released even if the caller panics.
 func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
+	return l.lock(ctx, key, nil)
+}
+
+// LockWithin is Lock that also stops waiting after limit, with [ErrLimit].
+// With a limit of 0 or less it takes only a free lock.
+func (l *Map) LockWithin(ctx context.Context, key string, limit time.Duration) (unlock func(), err error) {
+	return l.lock(ctx, key, &limit)
+}
+
+func (l *Map) lock(ctx context.Context, key string, limit *time.Duration) (unlock func(), err error) {
 	if l.OnLock != nil {
 		l.OnLock(key)
 	}
@@ -58,12 +78,10 @@ func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
 		if l.OnWait != nil {
 			l.OnWait(key)
 		}
-		select {
-		case e.sem <- struct{}{}:
-		case <-ctx.Done():
+		if err := e.wait(ctx, limit); err != nil {
 			l.release(key, e)
 
-			return nil, ctx.Err()
+			return nil, err
 		}
 	}
 
@@ -75,6 +93,24 @@ func (l *Map) Lock(ctx context.Context, key string) (unlock func(), err error) {
 			l.release(key, e)
 		})
 	}, nil
+}
+
+// wait takes the token, or gives up when ctx ends or after limit.
+func (e *entry) wait(ctx context.Context, limit *time.Duration) error {
+	var over <-chan time.Time // never, without a limit
+	if limit != nil {
+		timer := time.NewTimer(*limit)
+		defer timer.Stop()
+		over = timer.C
+	}
+	select {
+	case e.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-over:
+		return ErrLimit
+	}
 }
 
 // Len returns the number of keys currently held or waited for.

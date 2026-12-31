@@ -9,6 +9,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 )
@@ -288,6 +289,8 @@ type CallbackHandler struct {
 	// callback does not run OnEvent alongside the first, and the
 	// deduper's check, OnEvent and its record run as a unit.
 	inflight keylock.Map
+	// running counts the verified deliveries, for WaitForHandlers.
+	running inprogress.Counter
 	// memory is the set of the deduper when that is a MemoryDeduper.
 	memory *memdedup.Set
 }
@@ -368,6 +371,25 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 	return h, nil
 }
 
+// WaitForHandlers waits until the callbacks this handler is processing are
+// finished or ctx ends. Call it when the program stops, after
+// http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
+// whose connection the bank has closed, and the program would end while
+// OnEvent runs. Give both a context that lasts longer than EventTimeout.
+//
+// A delivery counts from the moment its signature is verified until
+// OnEvent has returned, or panicked, and the result is recorded; one that
+// waits for another counts too. WaitForHandlers stops nothing: a delivery
+// that arrives meanwhile is processed and waited for as well. A report of
+// undocumented API behaviour (see package undocumented) is not a delivery and
+// is not waited for.
+//
+// If ctx ends first, the error wraps ctx.Err() and says how many deliveries
+// are still being processed.
+func (h *CallbackHandler) WaitForHandlers(ctx context.Context) error {
+	return h.running.Wait(ctx, "installment")
+}
+
 // ServeHTTP implements http.Handler.
 func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
@@ -415,6 +437,7 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 		return
 	}
 
+	defer h.running.Begin()()
 	info, err := ParseCallback(body)
 	if err != nil {
 		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
@@ -441,7 +464,7 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 // does not cancel: once a callback holds the key, a dropped connection
 // cannot leave it claimed but neither completed nor released.
 func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *OrderStateInfo) {
-	unlock, err := h.inflight.Lock(r.Context(), info.OrderID)
+	unlock, err := h.inflight.LockWithin(r.Context(), info.OrderID, keylock.Limit)
 	if err != nil {
 		h.reportError(fmt.Errorf("installment: wait for another callback of the same order: %w", err))
 		http.Error(w, "concurrent callback in progress", http.StatusServiceUnavailable)
