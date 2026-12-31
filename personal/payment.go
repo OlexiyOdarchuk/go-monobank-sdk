@@ -630,6 +630,7 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 	if err := checkStatus(seen, &out); err != nil {
 		return &out, err
 	}
+	seen.Currencies(ccy.Outside, "ccy")
 
 	return &out, nil
 }
@@ -699,6 +700,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	if err := checkStatus(seen, &out); err != nil {
 		return &out, maybeCancelled(err)
 	}
+	seen.Currencies(ccy.Outside, "ccy")
 
 	return &out, nil
 }

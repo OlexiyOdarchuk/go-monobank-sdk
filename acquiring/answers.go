@@ -301,6 +301,7 @@ func report[T any](a answer, out *T, err error) {
 		out = new(T)
 	}
 	a.seen.Decoded(out, a.body, err)
+	a.seen.Currencies(ccy.Outside, fieldCurrency, fieldCancelList+"[]."+fieldCurrency)
 	a.seen.Done()
 }
 
@@ -626,9 +627,18 @@ func checkCurrency(raw json.RawMessage) error {
 	return nil
 }
 
+// withoutOddCurrency removes a ccy that is a number outside 1 to 999, where the
+// answer may come without one: it names no currency. The types themselves
+// refuse it, as webhooks decode them. [report] tells of it.
+func (o object) withoutOddCurrency() {
+	if ccy.Outside(o.field(fieldCurrency)) {
+		o.drop(fieldCurrency)
+	}
+}
+
 // optionalCurrency returns an error for a ccy that is there and is no
 // currency code. One that is null, blank or 0 is no currency, as if none had
-// come.
+// come; see [object.withoutOddCurrency] for a number out of the range.
 func (o object) optionalCurrency() error {
 	var c wireCurrency
 	raw := o.field(fieldCurrency)
@@ -690,24 +700,26 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
-		*out, _ = decode[T](o)
+		_, lost := decodeWrite(o, out)
 		err = noteRefusal(err, operation(cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))))
 		if !slices.ContainsFunc(needs, func(name string) bool { return o.field(name) != nil && !blank(o.field(name)) }) &&
 			(o == nil || !errcode.DataBeside(req.Context(), refusedBody(err))) {
 			return nil, err
 		}
+		if lost != nil {
+			err = notsent.OpenError(both(err, lost))
+		}
 
 		return out, err
 	}
-	o, err := parseAnswer[T](a.body, a.cut)
+	o, err := parseAnswer[T](a.body, a.cut, fieldCancelList)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
 	if len(o) == 0 && err != nil {
 		report(a, out, err)
 
 		return nil, mayBeDone(id, err)
 	}
-	got, bad := decode[T](o)
-	*out = got
+	bad, lost := decodeWrite(o, out)
 	if err == nil {
 		err = asked.check(a.body, o)
 	}
@@ -717,9 +729,30 @@ func readWrite[T any](c *Client, req *http.Request, out *T, asked askedFor, need
 	if more, ok := any(out).(interface{ check() error }); ok && err == nil {
 		err = more.check()
 	}
+	if err == nil {
+		err = lost
+	}
 	report(a, out, err)
 
 	return out, mayBeDone(id, err)
+}
+
+// decodeWrite is [decode] into out, the answer to a write. The refunds of an
+// invoice are read one by one, as [readInvoice] does: by them a merchant decides
+// whether to refund again, so lost is the error of those that cannot be used.
+func decodeWrite[T any](o object, out *T) (bad map[string]error, lost error) {
+	inv, ok := any(out).(*InvoiceStatusResponse)
+	if !ok {
+		*out, bad = decode[T](o)
+
+		return bad, nil
+	}
+	refunds, lost := readRefunds(o, "extRef", readCancelOp)
+	o.drop(fieldCancelList)
+	*inv, bad = decode[InvoiceStatusResponse](o)
+	inv.CancelList = refunds
+
+	return bad, lost
 }
 
 // readObject sends a read about asked and reads its answer into out, of which it needs
@@ -878,8 +911,9 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 
 // readCancelOp needs the status. The spec does not require the amount and
 // the currency of an entry; when they are there, they have to be readable. A
-// currency that is blank or 0 is none.
+// currency that is blank, 0 or a number outside 1 to 999 is none.
 func readCancelOp(o object) (CancelOp, error) {
+	o.withoutOddCurrency()
 	out, bad := decode[CancelOp](o)
 	if err := o.need(bad, fieldStatus); err != nil {
 		return out, err

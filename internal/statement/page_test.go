@@ -196,7 +196,11 @@ func TestRange_unreadableRowsProperty(t *testing.T) {
 	spoil := []string{`{"id":"%s","time":%d,"amount":"x"}`, `{"id":"%s","time":%d}`, `{"id":["%s"],"time":%d,"amount":1}`,
 		`{"id":"%s","time":"%d","amount":1}`, `["%s",%d]`}
 	paged, untimed := 0, 0
-	for seed := range uint64(200) {
+	seeds := 200
+	if testing.Short() {
+		seeds = 40 // the stress run repeats the test
+	}
+	for seed := range uint64(seeds) {
 		rnd := rand.New(rand.NewPCG(seed, 0x677))
 		b := newFakeBank(seed, pageOrder(seed%3))
 		s := t0
@@ -252,6 +256,6 @@ func TestRange_unreadableRowsProperty(t *testing.T) {
 			paged++
 		}
 	}
-	assert.Greater(t, paged, 50)
-	assert.Greater(t, untimed, 50)
+	assert.Greater(t, paged, seeds/4)
+	assert.Greater(t, untimed, seeds/4)
 }

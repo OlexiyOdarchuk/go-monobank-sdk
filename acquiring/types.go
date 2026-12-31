@@ -71,7 +71,8 @@ type QRList struct {
 
 // QRDetails is the response to /api/merchant/qr/details. The spec requires
 // only ShortQrID. A Currency of 0 means that the bank named none: its ccy
-// was absent, null, blank or 0.
+// was absent, null, blank, 0 or, in an answer to [Client.QRDetails], a number
+// outside 1 to 999.
 type QRDetails struct {
 	ShortQrID string        `json:"shortQrId"`
 	InvoiceID string        `json:"invoiceId,omitempty"`
@@ -468,7 +469,8 @@ const (
 // does not require Amount and Currency here: when both are zero, the bank
 // did not say how much was returned, which is not the same as nothing. A
 // Currency of 0 means that the bank named none: its ccy was absent, null,
-// blank or 0.
+// blank, 0 or, in the answer to a call, a number outside 1 to 999. A webhook
+// with such a number is an event that cannot be read.
 type CancelOp struct {
 	Status       ProcessingStatus `json:"status"`
 	Amount       money.Money      `json:"amount,omitempty"`

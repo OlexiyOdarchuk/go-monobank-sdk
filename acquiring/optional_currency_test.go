@@ -148,11 +148,21 @@ func TestCurrency_optional(t *testing.T) {
 	}
 }
 
-// Whether the currency is needed or not, a value that is no code is an error.
+// A value that is no code is an error, but where the currency is not needed a
+// number outside 1 to 999 is no currency, and the report names the field.
 func TestCurrency_notACode(t *testing.T) {
-	for _, calls := range []map[string]currencyOf{neededCurrencies(), optionalCurrencies()} {
+	for optional, calls := range map[bool]map[string]currencyOf{false: neededCurrencies(), true: optionalCurrencies()} {
 		for name, tt := range calls {
 			for ccy, got := range badCurrency {
+				if optional && got == "integer" {
+					code, _, reports, err := tt.seen(t, `,"ccy":`+ccy)
+					require.NoError(t, err, "%s, %s", name, ccy)
+					assert.Zero(t, code, "%s, %s", name, ccy)
+					require.Len(t, reports, 1, "%s, %s", name, ccy)
+					assert.Contains(t, reports[0], `"path":"`+tt.path+`"`, "%s, %s", name, ccy)
+
+					continue
+				}
 				_, _, reports, err := tt.seen(t, `,"ccy":`+ccy)
 				require.Error(t, err, "%s, %s", name, ccy)
 				require.Len(t, reports, 1, "%s, %s", name, ccy)

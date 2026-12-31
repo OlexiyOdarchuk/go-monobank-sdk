@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -201,6 +202,56 @@ func (e unreadable) Error() string { return "the field " + string(e) + " cannot 
 
 // FieldAt is for [undoc.FieldError].
 func (e unreadable) FieldAt() (path string, missing bool) { return string(e), false }
+
+// Currencies adds the currency codes at paths, spelled as "cancelList[].ccy",
+// that the call read as no currency to the fields that were left out. outside
+// says which values are such, see package ccy. A path that the type of the answer
+// does not have is passed over. Call it after [Answer.Decoded].
+func (a *Answer) Currencies(outside func(json.RawMessage) bool, paths ...string) {
+	if !a.good {
+		return
+	}
+	a.look(func(pkg *Package) {
+		for _, path := range paths {
+			segs := strings.Split(strings.ReplaceAll(path, "[]", ".[]"), ".")
+			if raw := firstAt(a.body, segs, outside); raw != nil && pkg.Models.Has(a.model, segs) {
+				a.dropped = append(a.dropped, lenient.Left{Path: segs, Raw: raw})
+			}
+		}
+	})
+}
+
+// firstAt returns the first value at path in body for which match is true, nil
+// if there is none. One is enough: a report is about a place, not about a row.
+func firstAt(body json.RawMessage, path []string, match func(json.RawMessage) bool) json.RawMessage {
+	if len(path) == 0 {
+		if match(body) {
+			return body
+		}
+
+		return nil
+	}
+	if path[0] == "[]" {
+		var rows []json.RawMessage
+		_ = json.Unmarshal(body, &rows)
+		for _, row := range rows {
+			if raw := firstAt(row, path[1:], match); raw != nil {
+				return raw
+			}
+		}
+
+		return nil
+	}
+	var members map[string]json.RawMessage
+	_ = json.Unmarshal(body, &members)
+	for name, value := range members {
+		if strings.EqualFold(name, path[0]) { // as encoding/json reads it
+			return firstAt(value, path[1:], match)
+		}
+	}
+
+	return nil
+}
 
 // Done reports the optional fields that were left out, and looks for keys of
 // the answer that the model does not have. Every call that keeps an Answer
