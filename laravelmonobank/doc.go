@@ -125,4 +125,41 @@
 // on WAITING_FOR_STORE_CONFIRM hand over the goods once per order id, then
 // call ConfirmOrder, as the godoc of
 // installment.CallbackHandlerOptions.OnEvent says.
+//
+// # Stopping
+//
+// Under Laravel's own server set SERVER_SHUTDOWN_TIMEOUT longer than the
+// webhooks' EventTimeout: its default of 20 s is less than the default
+// EventTimeout of 30 s, so the program would end while OnEvent still runs.
+// An accepted event takes at most EventTimeout and 7 s more (3 s of waiting,
+// 2 s for the deduper's check, 2 s for its record), and 4 s on top with a
+// relay that has a Record store: 37 s or 41 s by default, so 45 is enough.
+//
+// Behind an http.Server of its own the application stops its relay first,
+// if it has one, then the server, then calls [Monobank.WaitForHandlers], and
+// closes the application last:
+//
+//	relayErr := events.Shutdown(relayCtx)
+//	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+//	defer cancel()
+//	err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx), app.Close())
+//
+// Under Laravel's own server the relay is stopped after the server. An
+// application that calls [laravel.App.Serve] does it when Serve has returned,
+// before it closes the application:
+//
+//	err := app.Serve(ctx, ":8080")
+//	relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//	defer cancel()
+//	err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+//
+// [laravel.Run] closes the application itself. Under it call Relay.Shutdown
+// in a [laravel.Tick] with RunOnShutdown and an Every of math.MaxInt64, so
+// that it runs at no other time, and give it a limit of its own, such as
+// 10 s: the tick's context has no deadline, and with a target that is down
+// the stop would take the whole SERVER_SHUTDOWN_TIMEOUT. Laravel does not run
+// the tick at all when the application's own [laravel.Background] work is
+// still running at the end of that timeout; the relay's queue is then lost
+// without a report. Otherwise what the relay could not send is dropped and
+// reported to its OnError.
 package laravelmonobank

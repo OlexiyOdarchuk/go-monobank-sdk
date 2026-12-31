@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -165,7 +166,7 @@ func readPayslipAnswer[T any, P payslipResult[T]](seen *undocopt.Answer, body []
 	err := jsonfield.Unmarshal(answer, &wrap)
 	seen.Decoded(&wrap, answer, err)
 	if err != nil {
-		return nil, seen.Named(fmt.Errorf("decode response: %w", err))
+		return nil, fmt.Errorf("decode response: %w", err)
 	}
 	if wrap.Result == nil {
 		return nil, seen.Missing("result", noFieldError("result"))
@@ -198,12 +199,12 @@ func (c *Client) writePayslips(req *http.Request) (*undocopt.Answer, []byte, err
 	ctx, seen := undocopt.Watch(req.Context())
 	*req = *req.WithContext(ctx)
 	var body answerBody
-	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+	if err := c.do(req, &body, http.StatusOK); err != nil {
 		var refused *monobank.APIError
 		switch {
 		case !body.received:
 			return nil, nil, err
-		case errors.As(err, &refused): // a 200 with an errCode and no data
+		case errors.As(err, &refused): // a 200 with an errCode
 			return nil, nil, payslipOutcomeError{refused}
 		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
 			return nil, nil, payslipOutcomeError{err}
@@ -383,4 +384,12 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 func noIDOfWrite(seen *undocopt.Answer) error {
 	return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key",
 		seen.Missing("id", noFieldError("id")))
+}
+
+// do is [monobank.Client.Do] of this package: an errCode in the answer is an
+// error whatever stands beside it, see package errcode.
+func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	*req = *req.WithContext(errcode.Strict(req.Context()))
+
+	return c.c.Do(req, v, statuses...)
 }

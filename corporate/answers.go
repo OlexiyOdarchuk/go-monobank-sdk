@@ -55,7 +55,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 	err = jsonfield.Unmarshal(answer.body.Bytes(), out)
 	seen.Decoded(out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, mayExist(what, seen.Named(fmt.Errorf("decode response: %w", err)))
+		return nil, mayExist(what, fmt.Errorf("decode response: %w", err))
 	}
 
 	return seen, nil

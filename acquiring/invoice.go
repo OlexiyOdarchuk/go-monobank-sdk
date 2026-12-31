@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -84,6 +85,9 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // After a lost response see "Unknown outcomes" in the package
 // documentation: with QrID a buyer may already be able to pay the lost
 // invoice.
+//
+// An answer with an errCode is an error. If it has the invoiceId or the pageUrl
+// too, the result comes with the error: something may have been created.
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -135,7 +139,7 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	req, err := http.NewRequestWithContext(errcode.Data(ctx), http.MethodGet,
 		"/api/merchant/invoice/status?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -541,7 +545,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		out, bad = decode[ReceiptResponse](o)
 		// The spec does not require the file. With an email the letter is
 		// what was asked for; without one, only the file is.
-		if email == "" || o.errCode() != "" {
+		if email == "" {
 			err = o.need(bad, "file")
 		}
 	}
@@ -599,7 +603,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
+	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/payment-direct", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -655,7 +659,7 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
+	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/sync-payment", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

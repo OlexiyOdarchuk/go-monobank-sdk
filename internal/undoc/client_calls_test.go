@@ -674,16 +674,25 @@ func TestClientCalls_BrokenBody(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		body   string
-	}{{http.StatusOK, `{"clientId":`}, {http.StatusOK, `<html>`}, {http.StatusTeapot, `{"clientId":7}`}} {
+		sent   int
+	}{
+		{http.StatusOK, `{"clientId":`, 3},
+		{http.StatusOK, `<html>`, 1}, // no JSON, whole or not
+		{http.StatusTeapot, `{"clientId":7}`, 1},
+	} {
 		var h answerer
+		sent := 0
 		undoc.ResetForTests()
-		c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(&h)),
+		c := personal.New("t", monobank.WithRetry(3, 1, 1), monobank.WithLogger(slog.New(&h)),
 			monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
+				sent++
+
 				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: brokenBody{strings.NewReader(tc.body)}, Request: r}, nil
 			})))
 		_, err := c.ClientInfo(t.Context())
 		assert.Error(t, err)
 		assert.Empty(t, h.warns, "%d %s", tc.status, tc.body)
+		assert.Equal(t, tc.sent, sent, "%d %s", tc.status, tc.body)
 	}
 }
 

@@ -63,8 +63,8 @@ const space = " \t\r\n"
 // Refusal returns the errCode of a body that is one JSON object with an errCode
 // and nothing else to read, "" for any other. Beside it may be the errText, a
 // trace id, and keys with no value but empty ones at any depth: null, a blank
-// string, and a list or an object of these. It stops at the first key with a value, so a long answer costs
-// nothing.
+// string, and a list or an object of these. It stops at the first key with a
+// value, so a long answer costs nothing.
 func Refusal(body []byte) string {
 	if b := bytes.TrimLeft(body, space); len(b) == 0 || b[0] != '{' {
 		return "" // not decoded: a list or a string may be long

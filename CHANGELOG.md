@@ -466,8 +466,8 @@
 - **Клієнти `bank`, `personal`, `corporate`, `business` та `openbanking` пишуть у лог таке саме
   попередження** про відповідь, яка не декодується, має невідоме значення enum, незадокументований
   статус або не має поля, без якого виклик повертає помилку. Результати викликів, помилки, повтори й
-  хуки не змінилися. Про відсутнє поле є лише попередження, без звіту. Якщо у відповіді є `errCode`, він
-  пояснює відсутнє чи нечитне поле, тож попередження немає, а код є в тексті помилки. `acquiring`, `installment` і
+  хуки не змінилися. Про відсутнє поле є лише попередження, без звіту. Відповідь з `errCode` — помилка
+  сама, тож про відсутнє чи нечитне поле в ній попередження немає. `acquiring`, `installment` і
   `jar` ще не повідомляють (#606).
 - `monobanktest.CaptureReports` передає тесту звіти про незадокументовану поведінку й нічого
   не надсилає (#606).
@@ -510,6 +510,10 @@
   `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
   `Config.BusinessWebhook.OnEvent`. Адресу видачі токенів обслуговує застосунок, приклад у
   README модуля.
+- **`laravelmonobank`: `Monobank.WaitForHandlers(ctx)` (#638)** чекає на події всіх змонтованих
+  вебхуків. Потрібен застосунку за власним `http.Server`, після його `Shutdown`. Під сервером
+  Laravel задайте `SERVER_SHUTDOWN_TIMEOUT=45`: типові 20 с менші за `EventTimeout`.
+- `business.WebhookHandlerOptions` у логах показує, чи задано `DedupToken`.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
@@ -728,23 +732,29 @@
   `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
   теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
   могли надіслати.
-- **Увага: 200 з `errCode` і без даних — помилка кожного виклику, що читає чи змінює (#633).**
-  Наприклад, `{"errCode": "X", "list": []}` — уже не порожня виписка. `errText`, номер трасування,
-  `null`, порожній рядок, а також список чи обʼєкт, де немає нічого іншого, даними не вважаються. Це `*monobank.APIError` зі статусом
-  200 і кодом (`acquiring.Code` теж його дає, але `monobank.ErrEmptyResponse` у ній уже немає), а в
+- **Увага: 200 чи 201 з `errCode` — помилка кожного виклику, навіть якщо у відповіді є все інше
+  (#633).** Раніше такий код губився, а виклик був успішним. Це `*monobank.APIError` зі статусом
+  відповіді й кодом (`acquiring.Code` теж його дає, а `monobank.ErrEmptyResponse` у ній уже немає), в
   `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
-  запису результат після такої відповіді лишається невідомим. Якщо поруч є дані, відповідь
-  читається як раніше, а помилка про відсутнє поле тепер називає `errCode` в усіх пакетах. Для
-  методу, що повертає лише помилку, досить самого `errCode`. Порожній чи `null` `errCode` — не
-  помилка. Те саме для власних запитів через `Client.Do`, також у `*[]byte` і `*bytes.Buffer`.
-  `acquiring.Client.PollInvoice` після 200 з кодом `TMR` опитує далі.
-- **Увага: відповідь без обовʼязкового поля, що має `errCode`, — помилка (#633).** Це
-  `corporate`: `CheckAuthStatus`, `RevokeGrant`, `Rename`, `RenameCancel`, `UpdateCompany`;
-  `business`: `Contacts`, `ContactsAll`, `SearchContacts`, `SearchContactsAll`, `PayslipPDF`;
-  `installment`: `GuaranteeLetterData`, `GuaranteeLetterDataV2`; `openbanking`:
-  `RequestTestCertificate`; `acquiring`: списки, які специфікація не вимагає (`Statement`,
-  `SubscriptionList`, `Terminals`, `Employees` та інші). `SubscriptionPayments` і `Wallet` з
-  `errCode` і без рядків — теж помилка.
+  запису результат після такої відповіді лишається невідомим. Порожній чи `null` `errCode` — не
+  помилка, а `0` — це код. Перевірка токена рахунку в relay діє за тим самим правилом.
+  `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з `errCode` поруч
+  — ще й `*monobank.APIError`.
+  - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
+    `acquiring`. Там код пояснює невдалу оплату, тож це помилка, лише коли поруч немає даних:
+    `errText`, номер трасування, `null`, порожній рядок, а також список чи обʼєкт, де немає нічого
+    іншого, даними не вважаються. `PollInvoice` після 200 з кодом `TMR` опитує далі.
+  - **Разом із помилкою може прийти результат, не `nil`:** якщо поруч з `errCode` є ID створеного,
+    його не втрачено. Так роблять `PreparePayment`, `CreateSalaryRegistry` і
+    `SubmitSalaryRegistryBatch` у `business`; `Auth`, `AuthWithOptions` і `SignatureCreate` у
+    `corporate`; `CreateOrder` і `CreateQRCartWithResponse` в `installment`; `CreatePayment` і
+    `CancelPayment` у `personal`; створення в `openbanking`; записи в `acquiring`, зокрема
+    `MonoPayKeyImport`. Після інших помилок результат такий, як раніше.
+  - Власний запит через `Client.Do` дає таку помилку, якщо модель не може показати код. Може її
+    структура з полем, що має JSON-імʼя `errCode`, `map`, `any`, тип із власним `UnmarshalJSON`,
+    `*json.RawMessage`, `*[]byte` і `io.Writer`: для них помилка — лише `errCode` без даних поруч.
+- `acquiring.PaymentDirectResponse.ErrCode` — код невдалої оплати у відповіді `PaymentDirect` і
+  `WalletPayment`. У специфікації цих відповідей його немає (#633).
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
   `DeleteContactsBatch`, `DeletePayslips` і `DeleteImport` у `business`, `RevokeConsent` і
   `CancelPayment` в `openbanking` SDK повторює, коли зʼєднання розірвалося чи минув тайм-аут спроби,
