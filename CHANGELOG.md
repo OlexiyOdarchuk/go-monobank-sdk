@@ -712,11 +712,17 @@
   `monobank.NotSent` дає `true`, примітки немає. `*monobank.APIError`, `*installment.APIError` і
   `*url.Error` тоді всередині обгортки: діставайте їх через `errors.As`, а не приведенням типу.
   `os.IsTimeout(err)` і `err.(net.Error)` для такої помилки тепер дають `false`: беріть
-  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. `acquiring.Client.Receipt`
-  з адресою пошти так само каже, що лист могли надіслати.
-- **Увага: 200 з `errCode` — помилка й для методів, що повертають лише помилку (#633).** Раніше так
-  робив лише `acquiring`. Порожній чи `null` `errCode`, `{}`, HTML і звичайний текст лишаються
-  успіхом.
+  `errors.As` з `net.Error` або `errors.Is(err, context.DeadlineExceeded)`. Документація методів
+  теж називає 429 відмовою. `acquiring.Client.Receipt` з адресою пошти так само каже, що лист
+  могли надіслати.
+- **Увага: 200 з `errCode` і без даних — помилка кожного виклику, що читає чи змінює (#633).**
+  Наприклад, `{"errCode": "X", "list": []}` — уже не порожня виписка. `errText`, номер трасування,
+  `null`, порожні рядок, список чи обʼєкт даними не вважаються. Це `*monobank.APIError` зі статусом
+  200 і кодом (`acquiring.Code` теж його дає, але `monobank.ErrEmptyResponse` у ній уже немає), а в
+  `installment` — `ErrIncompleteResponse` з кодом у тексті. Якщо поруч є дані, відповідь читається
+  як раніше. Для методу, що повертає лише помилку, досить самого `errCode`. Порожній чи `null`
+  `errCode` — не помилка. Те саме для власних запитів через `Client.Do`, також у `*[]byte` і
+  `*bytes.Buffer`.
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
   `DeleteContactsBatch`, `DeletePayslips` і `DeleteImport` у `business`, `RevokeConsent` і
   `CancelPayment` в `openbanking` SDK повторює, коли зʼєднання розірвалося чи минув тайм-аут спроби,

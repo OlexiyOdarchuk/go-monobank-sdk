@@ -304,7 +304,11 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 				err := tc.call(t.Context(), c)
 				require.ErrorContains(t, err, "INTERNAL_ERROR", form)
 				require.ErrorContains(t, err, mayHaveBeenDone, form)
-				require.ErrorIs(t, err, monobank.ErrEmptyResponse, form)
+				if form == "cut in the middle" {
+					require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+				} else {
+					assert.Equal(t, acquiring.CodeInternalError, acquiring.Code(err), form)
+				}
 				assert.Contains(t, err.Error(), tc.id)
 				assert.NotContains(t, err.Error(), "card-token-y")
 				assert.NotContains(t, err.Error(), "\n")

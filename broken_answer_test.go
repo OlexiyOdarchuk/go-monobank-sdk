@@ -431,8 +431,18 @@ func TestDo_errCodeInSuccess(t *testing.T) {
 	assert.Equal(t, "tr", answer.TraceID)
 	assert.Equal(t, answer.Error()+mayBeDoneNote, err.Error())
 
-	require.NoError(t, do(http.MethodGet, nil))
-	require.NoError(t, do(http.MethodPost, new([]byte)))
+	var text []byte
+	written := bytes.NewBufferString("before ")
+	for _, out := range []any{nil, &text, new(json.RawMessage), new([]int), &struct{ ErrCode string }{}, written} {
+		require.ErrorAs(t, do(http.MethodGet, out), &answer, "%T", out)
+		assert.Equal(t, "LIMIT", answer.ErrorCode)
+		assert.Equal(t, answer.Error(), do(http.MethodGet, out).Error(), "a read changes nothing")
+	}
+	assert.Empty(t, text)
+	assert.Equal(t, "before ", written.String())
+	written.WriteString("something else of the caller's own")
+	assert.JSONEq(t, `{"errCode":"LIMIT","errText":"over the limit"}`, string(answer.Body))
+	require.NoError(t, do(http.MethodGet, io.Discard), "a writer that does not show what it got")
 }
 
 // An answer over the limit is not asked for again: it would be as long.

@@ -512,8 +512,7 @@ func (c Client) StatementPacing() time.Duration {
 // [*APIError].
 //
 // The type of v selects the decoding mode:
-//   - nil — the body is discarded, but a JSON object with an errCode is an
-//     [*APIError] for a request that changes something, whatever the status;
+//   - nil — the body is discarded;
 //   - *[]byte — the raw body bytes are written into v;
 //   - io.Writer — the body is copied to the Writer;
 //   - otherwise — decoded as JSON into v. An empty body is then an
@@ -522,6 +521,13 @@ func (c Client) StatementPacing() time.Duration {
 //     no body pass nil. null is an error wrapping [ErrEmptyResponse] too,
 //     except into a *[json.RawMessage], which gets it as it is. Data after
 //     the value is an error.
+//
+// A JSON object with a non-empty errCode and nothing else is an [*APIError] in
+// every mode, whatever the status: the bank refused the call. An errText, a
+// trace id and keys with null or an empty value beside it do not count. With v
+// == nil nothing reads the other keys, so an errCode is enough. A Writer is
+// checked if it has Bytes() []byte, as [bytes.Buffer] does, and what the call
+// wrote is then taken back.
 //
 // Accept is application/json unless req has one of its own.
 //
@@ -1128,8 +1134,7 @@ type answerError struct {
 	// cut says that the body broke off and that the next attempt can start
 	// anew. A body over the limit is not cut: the next one would be as long.
 	cut bool
-	// refusal is a whole body with an errCode, where the call has no data to
-	// return.
+	// refusal is a whole body with an errCode and no data.
 	refusal []byte
 }
 
@@ -1151,13 +1156,12 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 
 	switch out := v.(type) {
 	case nil:
-		if !write {
-			drain()
-			return nil
+		b, err := io.ReadAll(body)
+		if !write && err != nil {
+			return nil // a read without a result: there is nothing to miss
 		}
 		// The bank says "done" with the whole answer: the part that did not
 		// come could have held an error.
-		b, err := io.ReadAll(body)
 		if err != nil && !jsonfield.Whole(b) {
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
@@ -1170,6 +1174,9 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if err != nil && !(write && jsonfield.Whole(b)) {
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
+		if lenient.Refusal(b) != "" {
+			return &answerError{refusal: b}
+		}
 		*out = b
 		return nil
 	case io.Writer:
@@ -1178,11 +1185,23 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			Len() int
 			Truncate(n int)
 		})
+		had := 0
 		if back != nil {
-			had := back.Len()
+			had = back.Len()
 			p.undo = func() { back.Truncate(had) }
 		}
-		if n, err := io.Copy(out, body); err != nil {
+		n, err := io.Copy(out, body)
+		// A writer that shows what it got is checked as a model is.
+		if got, ok := v.(interface{ Bytes() []byte }); ok {
+			if b := got.Bytes(); had <= len(b) && lenient.Refusal(b[had:]) != "" {
+				b = bytes.Clone(b[had:])
+				if back != nil {
+					back.Truncate(had)
+				}
+				return &answerError{refusal: b}
+			}
+		}
+		if err != nil {
 			again := body.cut() && (n == 0 || back != nil)
 			// A package that takes what came needs no other answer.
 			if part, ok := v.(interface{ WholeAnswer() bool }); ok && part.WholeAnswer() {
@@ -1216,6 +1235,9 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			}
 
 			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: body.cut()}
+		}
+		if lenient.Refusal(value) != "" {
+			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
 			if _, raw := v.(*json.RawMessage); !raw {

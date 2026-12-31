@@ -76,6 +76,17 @@ func (a *createAnswer) ReadFrom(r io.Reader) (int64, error) {
 	return a.body.ReadFrom(r)
 }
 
+// Bytes, Len and Truncate let [monobank.Client.Do] see a refusal in the answer
+// and take it back; the error is then its own.
+func (a *createAnswer) Bytes() []byte { return a.body.Bytes() }
+
+func (a *createAnswer) Len() int { return a.body.Len() }
+
+func (a *createAnswer) Truncate(n int) {
+	a.body.Truncate(n)
+	a.received = false
+}
+
 func (a *createAnswer) Write(p []byte) (int, error) {
 	a.received = true
 

@@ -66,12 +66,26 @@ func undecodable(err error) error {
 // mayBeDone adds to err, of an answer to a write, that the write may have
 // taken effect: the bank did answer 200. id is that of the operation if it
 // is known.
-func mayBeDone(id string, err error) error {
+func mayBeDone(id string, err error) error { return withNote(err, operation(id)) }
+
+// operation is the note of [mayBeDone].
+func operation(id string) string {
 	if id != "" {
 		id = " (" + banktext.Line(id) + ")"
 	}
 
-	return withNote(err, "the operation"+id+" may have been done")
+	return "the operation" + id + " may have been done"
+}
+
+// noteRefusal gives the error of a 200 with an errCode and no data the note of
+// this package in place of the client's own. Any other error stays as it is.
+func noteRefusal(err error, note string) error {
+	var refused *monobank.APIError
+	if errors.As(err, &refused) && refused.StatusCode == http.StatusOK {
+		return withNote(refused, note)
+	}
+
+	return err
 }
 
 func withNote(err error, note string) error {
@@ -133,7 +147,7 @@ func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err err
 func (c *Client) sendWrite(req *http.Request, id string) error {
 	body, cut, err := c.send(req, http.StatusNoContent)
 	if err != nil {
-		return err
+		return noteRefusal(err, operation(id))
 	}
 	if jsonfield.Whole(body) {
 		cut = nil
@@ -410,7 +424,7 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...string) (*T, error) {
 	body, cut, err := c.send(req)
 	if err != nil {
-		return nil, err
+		return nil, noteRefusal(err, operation(id))
 	}
 	o, err := parseAnswer(body, cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))

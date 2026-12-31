@@ -92,6 +92,9 @@ func (a *answer) ReadFrom(r io.Reader) (int64, error) {
 	return a.body.ReadFrom(r)
 }
 
+// Bytes lets [monobank.Client.Do] see a refusal in the answer.
+func (a *answer) Bytes() []byte { return a.body.Bytes() }
+
 func (a *answer) Write(p []byte) (int, error) { return a.body.Write(p) }
 
 // Len and Truncate let [monobank.Client.Do] repeat a read whose answer broke
@@ -164,11 +167,16 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	a.watch(req)
 	*req = *req.WithContext(answerheader.Capture(req.Context(), &a.header))
 	sendErr := c.do(req, &a, http.StatusCreated)
-	if !a.received {
+	var refused *monobank.APIError
+	inAnswer := errors.As(sendErr, &refused) && refused.StatusCode == http.StatusCreated
+	if !a.received && !inAnswer {
 		return nil, sendErr
 	}
 	if r, ok := any(&out).(withHeaders); ok {
 		r.setHeaders(a.header)
+	}
+	if inAnswer { // an errCode and no data
+		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}
 	}
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}

@@ -5,6 +5,7 @@
 package lenient
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -54,4 +55,74 @@ func ErrCode(body []byte) string {
 	}
 
 	return strings.TrimSpace(string(answer.ErrCode))
+}
+
+// Refusal returns the errCode of a body that is one JSON object with an errCode
+// and nothing else to read, "" for any other. Beside it may be the errText, a
+// trace id, and keys with null, a blank string, an empty list or an empty
+// object. It stops at the first key with a value, so a long answer costs
+// nothing.
+func Refusal(body []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	var code Text
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		name, _ := key.(string)
+		isCode := strings.EqualFold(name, "errCode")
+		if isCode || strings.EqualFold(name, "errText") || isTraceID(name) {
+			var value json.RawMessage
+			if dec.Decode(&value) != nil {
+				return ""
+			}
+			if isCode {
+				_ = code.UnmarshalJSON(value)
+			}
+
+			continue
+		}
+		if !emptyValue(dec) {
+			return ""
+		}
+	}
+	// The body is short here: it has no other values.
+	if !json.Valid(body) {
+		return ""
+	}
+
+	return strings.TrimSpace(string(code))
+}
+
+// isTraceID reports whether name is traceId in one of its spellings.
+func isTraceID(name string) bool {
+	return strings.EqualFold(strings.NewReplacer("-", "", "_", "").Replace(name), "traceId")
+}
+
+// emptyValue reads the next value of dec and reports whether it holds nothing.
+func emptyValue(dec *json.Decoder) bool {
+	value, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(v) == ""
+	case json.Delim:
+		if dec.More() {
+			return false
+		}
+		_, err := dec.Token() // the closing bracket
+
+		return err == nil
+	default:
+		return false
+	}
 }
