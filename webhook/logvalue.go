@@ -76,3 +76,17 @@ func (h *Handler) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Handler.LogValue] gives slog.
 func (h *Handler) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }
+
+// LogValue implements [slog.LogValuer]: the number of the keys, which are ids
+// of deliveries or operations.
+func (d *MemoryDeduper) LogValue() slog.Value {
+	if d == nil {
+		return slog.GroupValue()
+	}
+
+	return slog.GroupValue(slog.Int("keys", d.set.Len()))
+}
+
+// Format prints, for every verb, the masked view that
+// [MemoryDeduper.LogValue] gives slog.
+func (d *MemoryDeduper) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }

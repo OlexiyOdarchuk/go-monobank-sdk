@@ -2694,14 +2694,17 @@
 ### Fixed
 
 - **`laravelmonobank` відповідає 502 на кожну відповідь банку, яку SDK не зміг використати (#671):**
-  порожню, `null`, не JSON, без обовʼязкового поля, з полем іншого типу чи завелику. Раніше такі
-  давали 500.
+  порожню, `null`, не JSON, обірвану, без обовʼязкового поля, з полем іншого типу, завелику чи
+  виписку, яку не можна прочитати до кінця. Раніше такі давали 500.
 - **Помилка декодування називає поле так, як воно зветься в моделі SDK, і нічого не цитує з
   відповіді (#671),** також для типів, що читають себе самі. Де ключа відповіді в моделі немає, шлях
   закінчується на останньому відомому полі: `a value inside field "…" has another type`.
 - **`webhook.Options`, `webhook.Handler`, `corporate.BankRequestOptions` і
   `corporate.BankRequestHandler` у `fmt` та `slog` показують кількість рахунків, а не їхні ID
   (#671),** як `relay.Options`.
+- **`KeyedLimiter` у `fmt` та `slog` показує кількість ключів, а не самі ключі (#671).** Так само
+  `MemoryDeduper` у `webhook`, `acquiring`, `business` та `installment`, а `acquiring.WebhookHandler`
+  та `installment.CallbackHandler` показують лише свої налаштування.
 - **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
   контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`
   обробників вебхуків і методи `relay.Relay` повертають помилку з текстом `net/http: nil Context` і

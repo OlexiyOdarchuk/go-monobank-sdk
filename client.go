@@ -1060,8 +1060,8 @@ func (c *Client) attempt(
 			return refused
 		}
 		// The answer had an expected status, so the text says which it was.
-		err := fmt.Errorf("%s of %s %s (HTTP %d): %w",
-			failed.doing, req.Method, templateURL(req.URL), resp.StatusCode, failed.cause)
+		err := jsonfield.Unusable(fmt.Errorf("%s of %s %s (HTTP %d): %w",
+			failed.doing, req.Method, templateURL(req.URL), resp.StatusCode, failed.cause))
 		// A caller that gave a writer sees what came and says it in its own words.
 		_, p.told = v.(io.Writer)
 		if failed.cut && r.again && p.ctx.Err() == nil {
@@ -1305,7 +1305,7 @@ func (p *progress) decoded(v any, body []byte, err error) {
 // that do not hold the one JSON value the call was made for.
 var (
 	errNullAnswer    = fmt.Errorf("%w: the answer is null", ErrEmptyResponse)
-	errDataAfterJSON = jsonfield.Unusable(errors.New("data after the JSON value"))
+	errDataAfterJSON = errors.New("data after the JSON value")
 )
 
 // defaultMaxResponseSize is the limit of [WithMaxResponseSize] when the

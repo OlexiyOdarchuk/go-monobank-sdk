@@ -148,6 +148,13 @@ func TestMaskedTypesFormat(t *testing.T) {
 var pointerMasks = map[string]bool{
 	"corporate.BankRequestHandler": true,
 	"webhook.Handler":              true,
+	"acquiring.WebhookHandler":     true,
+	"installment.CallbackHandler":  true,
+	"..KeyedLimiter":               true,
+	"acquiring.MemoryDeduper":      true,
+	"business.MemoryDeduper":       true,
+	"installment.MemoryDeduper":    true,
+	"webhook.MemoryDeduper":        true,
 	"auth.CorpAuthMaker":           true,
 	"webhook/relay.Relay":          true,
 }

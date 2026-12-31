@@ -1771,7 +1771,7 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 ```
 
 Every HTTP call (retries included) becomes its own span with attributes
-`http.method`, `http.url`, `http.status_code`. The span kind is `Client`; the status is `Error`
+`http.method`, `http.url`, `http.target`, `http.status_code`. The span kind is `Client`; the status is `Error`
 for a transport failure and an HTTP status of 400 and above, and otherwise unset (also for a
 refusal of the bank with an `errCode` in a 200, which the call itself returns). Lives in a separate
 sub-module so OTel doesn't get pulled into projects that don't use it.

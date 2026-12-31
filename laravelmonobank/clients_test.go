@@ -7,12 +7,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank"
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	bankapi "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
@@ -193,6 +197,110 @@ func TestAnUnusableAnswerAnswers502(t *testing.T) {
 	}
 }
 
+// The same for the clients and calls that read an answer in another way.
+func TestUnusableAnswersOfOtherCallsAnswer502(t *testing.T) {
+	const second = 1700000000
+	from, to := time.Unix(second-10, 0), time.Unix(second, 0)
+	// page is a full page of a statement, all of it at one second.
+	page := func(rows int, at int64) string {
+		var all []string
+		for i := range rows {
+			all = append(all, fmt.Sprintf(`{"id":"%d","time":%d,"amount":1,"currencyCode":980}`, i, at))
+		}
+
+		return "[" + strings.Join(all, ",") + "]"
+	}
+	statement := func(r *web.Request, m *laravelmonobank.Monobank) error {
+		client, err := m.Personal()
+		if err == nil {
+			_, err = client.TransactionsRange(r, "account", from, to)
+		}
+
+		return err
+	}
+	for name, tc := range map[string]struct {
+		body string
+		cut  bool
+		call func(r *web.Request, m *laravelmonobank.Monobank) error
+	}{
+		"personal, the end of the range is ignored": {body: page(500, second+100), call: statement},
+		"personal, too many rows in one second":     {body: page(500, second-5), call: statement},
+		"personal, cut short":                       {body: page(2, second)[:60], cut: true, call: statement},
+		"business, too many rows in one second": {
+			body: strings.ReplaceAll(page(business.StatementMaxLimit, second-10), "980", `"980"`),
+			call: func(r *web.Request, m *laravelmonobank.Monobank) error {
+				client, err := m.Business()
+				if err != nil {
+					return err
+				}
+				for _, err = range client.StatementAll(r, "UA1", from, to, 100) {
+					if err != nil {
+						return err
+					}
+				}
+
+				return nil
+			},
+		},
+		"business, cut short": {body: `[{"iban":"a"`, cut: true, call: func(r *web.Request, m *laravelmonobank.Monobank) error {
+			client, err := m.Business()
+			if err == nil {
+				_, err = client.Accounts(r)
+			}
+
+			return err
+		}},
+		"acquiring, cut short": {body: `{"key":"a"`, cut: true, call: func(r *web.Request, m *laravelmonobank.Monobank) error {
+			client, err := m.Acquiring()
+			if err == nil {
+				_, err = client.PubKey(r)
+			}
+
+			return err
+		}},
+		"installment, cut short": {body: `{"order_id":"a"`, cut: true, call: func(r *web.Request, m *laravelmonobank.Monobank) error {
+			client, err := m.Installment()
+			if err == nil {
+				_, err = client.OrderState(r, "a")
+			}
+
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.cut { // more is promised than comes
+					w.Header().Set("Content-Length", strconv.Itoa(len(tc.body)+10))
+				}
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			failed := errors.New("the call did not fail")
+			client := newAppWith(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+				route.Get("/call", func(r *web.Request) *web.Response {
+					if err := tc.call(r, laravelmonobank.From(r)); err != nil {
+						failed = err
+					}
+
+					return web.Fail(failed)
+				})
+			}}}, map[string]string{
+				"MONOBANK_PERSONAL_TOKEN": "a", "MONOBANK_ACQUIRING_TOKEN": "b", "MONOBANK_BUSINESS_TOKEN": "c",
+				"MONOBANK_INSTALLMENT_STORE_ID": "d", "MONOBANK_INSTALLMENT_SECRET": "e",
+			}, func(cfg *laravelmonobank.Config) {
+				cfg.ClientOptions = append(cfg.ClientOptions,
+					monobank.WithBaseURL(srv.URL), monobank.WithInsecureBaseURL(true), monobank.WithRetry(1, 0, 0))
+				cfg.InstallmentOptions = append(cfg.InstallmentOptions,
+					installment.WithBaseURL(srv.URL), installment.WithInsecureBaseURL(true), installment.WithRetry(1, 0, 0))
+			})
+
+			if got := client.Get("/call").Status; got != http.StatusBadGateway {
+				t.Errorf("%d for %v", got, failed)
+			}
+		})
+	}
+}
+
 // The errors that say so, one by one, and those that say something else.
 func TestErrorsOfAnUnusableAnswer(t *testing.T) {
 	for _, tc := range []struct {
@@ -204,6 +312,8 @@ func TestErrorsOfAnUnusableAnswer(t *testing.T) {
 		{fmt.Errorf("a: %w", installment.ErrIncompleteResponse), http.StatusBadGateway},
 		{fmt.Errorf("a: %w", installment.ErrResponseTooLarge), http.StatusBadGateway},
 		{fmt.Errorf("a: %w", business.ErrStatementOrder), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", business.ErrStatementOverflow), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", bankapi.ErrStatementOverflow), http.StatusBadGateway},
 		{&json.SyntaxError{}, http.StatusInternalServerError}, // of the application's own JSON
 		{io.ErrUnexpectedEOF, http.StatusInternalServerError},
 	} {

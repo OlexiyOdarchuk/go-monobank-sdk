@@ -10,6 +10,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
@@ -263,14 +264,15 @@ func respondBankError(_ *web.Request, res *web.Response, err error) *web.Respons
 // monobank.APIError, but is checked on its own in case it does not.
 func isBankError(err error) bool {
 	for _, unusable := range []error{
-		monobank.ErrEmptyResponse, monobank.ErrResponseTooLarge, business.ErrStatementOrder,
+		monobank.ErrEmptyResponse, monobank.ErrResponseTooLarge,
+		bank.ErrStatementOverflow, business.ErrStatementOverflow, business.ErrStatementOrder,
 		installment.ErrIncompleteResponse, installment.ErrResponseTooLarge,
 	} {
 		if errors.Is(err, unusable) {
 			return true
 		}
 	}
-	// The errors of decoding have no exported type, only this method. One of
+	// The errors of reading and decoding have no exported type, only this method. One of
 	// encoding/json could be about the application's own JSON.
 	if _, ok := errors.AsType[interface {
 		error
