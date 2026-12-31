@@ -646,7 +646,9 @@ category Cf, `Variation_Selector`, `Other_Default_Ignorable_Code_Point`), a full
 any other outside ASCII that is not a letter, a decimal digit or a mark in the host, but for
 U+00B7, U+3007 and U+30FB, which names have; the digits U+1D7CE to U+1D7FF and U+1FBF0 to
 U+1FBF9 there, which are read as ASCII ones; a number that is not a whole IPv4 address as its
-last label; a segment `.` or `..` in the path, also as `%2e`. Letters that only the UTS #46
+last label; a label with right-to-left letters or Arabic-Indic digits that has a letter of
+another script or does not begin with a right-to-left one (RFC 5893, section 2; the rest of
+that rule is not checked); a segment `.` or `..` in the path, also as `%2e`. Letters that only the UTS #46
 table maps, such as U+2102, still pass; the `xn--` form of a name always does. The relay
 applies the same check to its targets and to `IngressURL`; a target already in its state file
 is held back with a report and does not stop the start. An empty address is refused too,
