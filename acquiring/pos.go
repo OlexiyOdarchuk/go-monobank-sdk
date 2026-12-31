@@ -171,7 +171,7 @@ func (c *Client) posTransactionCancel(
 	if !readBody {
 		return nil, c.sendWrite(req, in.RRN)
 	}
-	resp, cut, err := c.send(req)
+	a, err := c.send(req)
 	if err != nil {
 		o := beside(err)
 		o.asText("tranId")
@@ -183,13 +183,15 @@ func (c *Client) posTransactionCancel(
 
 		return &out, err
 	}
-	if cut == nil && len(bytes.TrimSpace(resp)) == 0 {
+	if a.cut == nil && len(bytes.TrimSpace(a.body)) == 0 {
 		// A 200 says that the refund has been started. An error here could
 		// make the caller refund twice.
 		return &POSTransactionCancelResponse{}, nil
 	}
-	o, err := parseAnswer(resp, cut)
+	o, err := parseAnswer(a.body, a.cut)
 	if len(o) == 0 && err != nil {
+		report[POSTransactionCancelResponse](a, nil, err)
+
 		return nil, mayBeDone(in.RRN, err)
 	}
 	o.asText("tranId")
@@ -197,6 +199,7 @@ func (c *Client) posTransactionCancel(
 	if err == nil {
 		err = o.need(bad, fieldStatus)
 	}
+	report(a, &out, err)
 
 	return &out, mayBeDone(in.RRN, err)
 }
@@ -232,17 +235,16 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	o.asText("cancelRef", "originalTranId", "rrn")
-	out, bad := decode[POSTransactionCancelStatusResponse](o)
-	// The spec requires no field, but without any of these the answer is
-	// not about a refund.
-	if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return fetch(c, req, func(o object) (*POSTransactionCancelStatusResponse, error) {
+		o.asText("cancelRef", "originalTranId", "rrn")
+		out, bad := decode[POSTransactionCancelStatusResponse](o)
+		// The spec requires no field, but without any of these the answer is
+		// not about a refund.
+		if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }

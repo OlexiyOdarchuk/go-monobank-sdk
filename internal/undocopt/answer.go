@@ -47,11 +47,21 @@ func Watch(ctx context.Context) (context.Context, *Answer) {
 	return With(ctx, a), a
 }
 
-// With puts a into ctx; nil takes it out.
-func With(ctx context.Context, a *Answer) context.Context { return context.WithValue(ctx, key{}, a) }
+// With puts a into ctx; nil takes it out. A nil ctx stays nil: net/http refuses
+// it with an error.
+func With(ctx context.Context, a *Answer) context.Context {
+	if ctx == nil {
+		return nil
+	}
+
+	return context.WithValue(ctx, key{}, a)
+}
 
 // From returns the Answer of [Watch], or nil.
 func From(ctx context.Context) *Answer {
+	if ctx == nil {
+		return nil
+	}
 	a, _ := ctx.Value(key{}).(*Answer)
 
 	return a
@@ -76,7 +86,14 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 			error
 			MissingField() string
 		}](err)
+		field, _ := errors.AsType[undoc.FieldError](err)
+		at, lost := "", false
+		if field != nil {
+			at, lost = field.FieldAt()
+		}
 		switch {
+		case lost:
+			a.answer(pkg, undoc.ReturnedDecodeError).Missing(at)
 		case isMissing:
 			a.answer(pkg, undoc.ReturnedDecodeError).Missing(missing.MissingField())
 		case err != nil:

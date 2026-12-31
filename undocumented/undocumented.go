@@ -17,10 +17,11 @@
 // The webhook handlers of webhook, acquiring, corporate
 // (BankRequestHandler), installment and business make reports, and only of a
 // delivery whose signature they verified. Of the clients, those of bank,
-// personal, corporate, business and openbanking make them of the answer to
-// the last attempt of a call, after the call's hooks. The clients of
-// acquiring, installment and jar do not yet. A report changes neither the
-// result of the call nor its error.
+// personal, corporate, business, acquiring and openbanking make them of the
+// answer to the last attempt of a call, after the call's hooks. The clients of
+// installment and jar do not yet. A report changes neither the result of the
+// call nor its error. An answer that the call cannot use and that has the
+// bank's errCode is not reported: the code says why.
 //
 // An answer without a field that the call needs gives the warn only: a report
 // has no form for it, so it is not sent and [Config].OnReport does not get it.
@@ -76,16 +77,18 @@ type Config struct {
 	// Not sent, and the warn then says why: a report from a test binary,
 	// from a program that go run started or that is built for a debugger or
 	// with a sanitizer, with an SDK version that is not a release (a
-	// commit, a pre-release or a replaced module), of a client whose base
-	// URL or HTTP client was changed, of a webhook receiver whose keys do
-	// not come from the SDK's own client, or with a part the server does
-	// not know, such as an endpoint that is not in its list. Production Open
-	// Banking needs a client certificate, so its HTTP client is always a
-	// changed one and its reports are never sent; the warn and OnReport work.
+	// commit, a pre-release or a replaced module), of a client with a base
+	// URL that the application set, even the same one, or with a changed HTTP
+	// client, of a webhook receiver whose keys do not come from the SDK's own
+	// client, of a webhook of business or a callback of installment, or with a
+	// part the server does not know, such as an endpoint that is not in its
+	// list. Production Open Banking needs a client certificate, so its HTTP
+	// client is always a changed one and its reports are never sent; the warn
+	// and OnReport work.
 	//
-	// The webhooks of business and installment are signed with a secret, so
-	// an event that the application signs itself, with a secret of its own,
-	// counts as the bank's: leave Autoreport off in such a test set-up.
+	// The application gives the secrets that business and installment check,
+	// so such an event may be its own and not the bank's. The warn and
+	// OnReport stay.
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the

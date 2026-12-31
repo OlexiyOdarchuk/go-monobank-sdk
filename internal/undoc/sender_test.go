@@ -151,8 +151,9 @@ func TestPublish_Held(t *testing.T) {
 	event := build("v2.4.0", undoc.WebhookStatement, webhook, hit)
 	const (
 		keys    = "the receiver's keys do not come from the SDK's own client"
+		secret  = "the application gives the secret that the receiver checks"
 		release = "the SDK's version is not a release"
-		baseURL = "the client's base URL is changed"
+		baseURL = "the application set the client's base URL"
 		client  = "the client's HTTP client is changed"
 		vocab   = "a part of it is outside the shared vocabulary"
 	)
@@ -186,8 +187,11 @@ func TestPublish_Held(t *testing.T) {
 		"webhook, keys of the SDK's client": {rep: event, keys: true},
 		"webhook, other keys":               {rep: event, why: keys},
 		"webhook, keys of a client with another base URL": {rep: event, keys: true, via: undoc.OptBaseURL, why: baseURL},
-		"unlisted endpoint": {rep: build("v2.4.0", undoc.UnlistedEndpoint, parts, hit), why: vocab},
-		"name not shared":   {rep: build("v2.4.0", whereClientInfo, parts, undoc.NewEnumHit(undoc.PathOf("IvanPetrenko"), "newCard")), why: vocab},
+		"webhook of business":                             {rep: build("v2.4.0", undoc.WebhookBusiness, webhook, hit), keys: true, why: secret},
+		"callback of installment":                         {rep: build("v2.4.0", undoc.WebhookInstallment, webhook, hit), keys: true, why: secret},
+		"webhook of acquiring":                            {rep: build("v2.4.0", undoc.WebhookAcquiring, webhook, hit), keys: true},
+		"unlisted endpoint":                               {rep: build("v2.4.0", undoc.UnlistedEndpoint, parts, hit), why: vocab},
+		"name not shared":                                 {rep: build("v2.4.0", whereClientInfo, parts, undoc.NewEnumHit(undoc.PathOf("IvanPetrenko"), "newCard")), why: vocab},
 		"no type": {rep: registry().Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, unparsed, nil, nil),
 			why: vocab},
 	} {

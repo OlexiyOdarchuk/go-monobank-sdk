@@ -28,7 +28,7 @@ func TestUndocopt_Changed(t *testing.T) {
 	}{
 		"default":           {nil, 0},
 		"other options":     {[]Option{WithRetry(1, 0, 0), WithUserAgentPrefix("x/1")}, 0},
-		"same base URL":     {[]Option{WithBaseURL("https://api.monobank.ua")}, 0},
+		"same base URL":     {[]Option{WithBaseURL("https://api.monobank.ua")}, undoc.OptBaseURL},
 		"base URL":          {[]Option{WithBaseURL("https://example.com")}, undoc.OptBaseURL},
 		"path of it":        {[]Option{WithBaseURL("https://api.monobank.ua/x")}, undoc.OptBaseURL},
 		"insecure base URL": {[]Option{WithInsecureBaseURL(true), WithBaseURL("http://example.com")}, undoc.OptBaseURL | undoc.OptInsecureBaseURL},

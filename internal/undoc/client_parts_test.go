@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
@@ -86,6 +87,10 @@ func TestClientParts_Options(t *testing.T) {
 			_, err := business.New("SECRET", o...).Accounts(t.Context())
 			return err
 		},
+		"acquiring": func(t *testing.T, o ...monobank.Option) error {
+			_, err := acquiring.New("SECRET", o...).InvoiceStatus(t.Context(), callID)
+			return err
+		},
 		"openbanking": func(t *testing.T, o ...monobank.Option) error {
 			_, err := openbanking.New(o...).PaymentStatus(t.Context(), openbanking.CreditTransfers, callID)
 			return err
@@ -151,6 +156,16 @@ func TestClientParts_RequestAndResponse(t *testing.T) {
 			where:    "POST /personal/payment/status",
 			request:  `{"client":"personal","query":[],"body":{"paymentId":"string"},"attempt":1}`,
 			response: `{"paymentId":"string","status":"integer"}`,
+		},
+		"POST of acquiring": {
+			body: `{"invoiceId":5,"pageUrl":"SECRET"}`,
+			call: func(t *testing.T) error {
+				_, err := acquiring.New("SECRET", quiet).CreateInvoice(t.Context(), &acquiring.CreateInvoiceRequest{Amount: 1})
+				return err
+			},
+			where:    "POST /api/merchant/invoice/create",
+			request:  `{"client":"acquiring","query":[],"body":{"amount":"integer"},"attempt":1}`,
+			response: `{"invoiceId":"integer","pageUrl":"string"}`,
 		},
 		"POST of corporate": {
 			body: `{"status":5}`,

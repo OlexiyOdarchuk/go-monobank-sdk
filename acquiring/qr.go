@@ -24,10 +24,8 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []QR
-	err = c.readList(req, &out, fieldList, false)
 
-	return out, err
+	return readList(c, req, fieldList, false, func(rows []QR) *QRList { return &QRList{List: rows} })
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
@@ -47,20 +45,19 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	o, err := c.fetch(req)
-	if err != nil {
-		return nil, err
-	}
-	out, bad := decode[QRDetails](o)
-	if err := o.need(bad, "shortQrId"); err != nil {
-		return nil, err
-	}
-	// Left empty, any of these would say that no amount is set.
-	if err := unreadable(bad, fieldInvoiceID, fieldAmount, fieldCurrency); err != nil {
-		return nil, err
-	}
 
-	return &out, nil
+	return fetch(c, req, func(o object) (*QRDetails, error) {
+		out, bad := decode[QRDetails](o)
+		if err := o.need(bad, "shortQrId"); err != nil {
+			return nil, err
+		}
+		// Left empty, any of these would say that no amount is set.
+		if err := unreadable(bad, fieldInvoiceID, fieldAmount, fieldCurrency); err != nil {
+			return nil, err
+		}
+
+		return &out, nil
+	})
 }
 
 // QRResetAmount removes the payment amount currently set on a QR cash

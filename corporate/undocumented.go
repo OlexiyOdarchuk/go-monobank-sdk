@@ -60,6 +60,12 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 			"POST /personal/corp/update":              reflect.TypeFor[UpdateCompanyRequest](),
 			"POST /personal/corp/webhook":             reflect.TypeFor[webhookRequest](),
 			"POST /personal/signature/create":         reflect.TypeFor[SignatureCreateRequest](),
+			"POST /personal/corp/rename": reflect.TypeFor[struct {
+				Name string `json:"name"`
+			}](),
+			"POST /personal/corp/grants/revoke": reflect.TypeFor[struct {
+				RequestID string `json:"requestId"`
+			}](),
 		},
 	}
 })
@@ -86,6 +92,14 @@ func (*lenientTexts) ReadsAs() reflect.Type { return reflect.TypeFor[[]string]()
 // ReadsAs says which type a report gives.
 func (*lenientTime) ReadsAs() reflect.Type { return reflect.TypeFor[time.Time]() }
 
+// delivered is a verified statement event for the reports.
+func (h *BankRequestHandler) delivered(r *http.Request, body []byte) undoc.Delivery {
+	return undoc.Delivery{
+		Where: undoc.WebhookStatement, Via: undocopt.Via(h.opts.Keys), Models: eventModels(),
+		Header: r.Header, Model: reflect.TypeFor[webhook.Response](), Body: body,
+	}
+}
+
 // look looks at a verified body for undocumented API behaviour. The
 // application gets every body as it came, so nothing else here reads a
 // statement event with the SDK's types. A body without one type has no model.
@@ -99,10 +113,7 @@ func (h *BankRequestHandler) look(r *http.Request, body []byte) *undoc.Sighting 
 	if !ok {
 		return nil
 	}
-	d := undoc.Delivery{
-		Where: undoc.WebhookStatement, Via: undocopt.Via(h.opts.Keys), Models: eventModels(),
-		Header: r.Header, Model: reflect.TypeFor[webhook.Response](), Body: body,
-	}
+	d := h.delivered(r, body)
 	if kind == statementItemType {
 		return d.Raw()
 	}

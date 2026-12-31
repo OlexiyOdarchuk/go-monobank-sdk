@@ -81,7 +81,7 @@ type Client struct {
 //	accs, err := cli.Accounts(ctx)
 func New(token string, opts ...monobank.Option) *Client {
 	base := []monobank.Option{
-		monobank.WithBaseURL(BaseURL),
+		func(c *monobank.Client) { undocopt.SetBaseURL(c, BaseURL) },
 		monobank.WithAuth(heldToken{token: &token}),
 	}
 	c := &Client{c: monobank.New(append(base, opts...)...)}
