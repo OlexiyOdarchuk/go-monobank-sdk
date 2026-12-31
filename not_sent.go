@@ -65,6 +65,7 @@ func NotSent(err error) bool { return notsent.IsNotSent(err) }
 // true is enough then. A method that makes several requests returns the error of
 // one of them, and the answer is about that one. The SDK knows of its own
 // attempts only: if a retry layer of yours repeats requests, a refusal does not
-// close the ones before it. An error of AdoptExisting of package webhook/relay
-// gives false; its text says what to do.
+// close the ones before it. For AdoptExisting of package webhook/relay it is true
+// when the text says that the result is unknown; that error hides its cause, so
+// [NotSent] is false for every error of it.
 func MayHaveBeenDone(err error) bool { return notsent.IsOpen(err) }

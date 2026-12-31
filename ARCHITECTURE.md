@@ -1399,8 +1399,8 @@ its owner set, so options that allow it again bring it back; so does registering
 again once it is allowed, and until then that is refused like a new registration.
 `AdoptExisting` runs one at a time. It undoes the target it added only when the bank
 definitely refused the new webhook (every attempt got a 4xx but 408 and 429) or the client
-did not send the call, and nobody edited the target meanwhile; after anything else the bank
-may have switched, so the target stays and the call can be repeated. "Not sent" is reported
+did not send the call, and nobody edited the target meanwhile; after anything else the target
+stays, since the bank may have switched, and the call can be repeated. "Not sent" is reported
 to a tracker in the call's context (`internal/notsent`) together with the error, so the
 errors stay as they are; it counts only for a returned error that is the reported one,
 compared with `==`, or wraps it alone: a join, or an `Is` method that says "same", does not
@@ -1408,13 +1408,16 @@ count. Without such a report the result is unknown. Those who report: `Client.Do
 attempt got as far as the transport (an option error, an invalid request, the authorizer,
 the rate limiter, also when the context ends in it), and the address and filter checks of
 `personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:
-every error after it stays unknown, a failed DNS lookup or a refused connection included, as
+after every error past it the target stays, a failed DNS lookup or a refused connection included, as
 in monobank-rs. An attempt that got no connection leaves nothing to undo, though, so it does
 not make a later refusal uncertain. The same tracker holds whether an attempt that asks for a change (not a
 `GET`, `HEAD` or `OPTIONS`) ended without such a refusal: `Client.Do` marks it right after
 the transport returns, for each attempt, because the retry loop returns only the last
-outcome. With `WithUnsafeRetries` a 4xx on a retry after a 5xx or a 429 is then an unknown
-result. The tracker does not see what a caller's own `WebhookClient` sends by another path
+outcome. With `WithUnsafeRetries` the target then stays after a 4xx on a retry after a 5xx or a 429.
+Whether the text says that the result is unknown is a narrower question (#702): it follows what the
+client says of the same answers, so that `MayHaveBeenDone`, whose mark `notsent.Openf` adds with the
+text, is true for the 5xx and false for the 429 and for a call without a connection. An error that the
+client did not tell of stays unknown. The tracker does not see what a caller's own `WebhookClient` sends by another path
 or without the ctx, so such a client returns a 4xx `APIError` only when all its attempts
 were refused, and otherwise an error of its own without one. An adoption that is given up
 leaves a target to delete by id, or it gets events once the bank sends them to the relay.

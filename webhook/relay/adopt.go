@@ -38,14 +38,35 @@ type WebhookClient interface {
 }
 
 // refusedByBank reports whether err is an answer that says that the bank
-// did not change its webhook. After anything else, 408, 429 and 5xx
-// included, it may have, unless the client did not send the call (see
-// package notsent). It speaks for the last attempt only: an earlier one is
-// the tracker's to tell.
+// did not change its webhook, so that the target can be undone. After
+// anything else, 408, 429 and 5xx included, the target stays, unless the
+// client did not send the call (see package notsent). It speaks for the last
+// attempt only: an earlier one is the tracker's to tell.
 func refusedByBank(err error) bool {
 	api, ok := errors.AsType[*monobank.APIError](err)
 
 	return ok && notsent.Refusal(api.StatusCode)
+}
+
+// mayHaveBeenSet reports whether the bank may have the new webhook after err,
+// which SetWebHook returned: the client says so of err, or it says nothing
+// that rules it out. ctx is the one that call was made with.
+func mayHaveBeenSet(ctx context.Context, call *notsent.Tracker, err error) bool {
+	// Makes the last attempt an earlier one too: SetWebHook may have made more
+	// calls than the one whose error it returned.
+	notsent.Attempted(ctx, false)
+	if notsent.IsOpen(err) || call.EarlierMayBeDone() {
+		return true
+	}
+	if refusedByBank(err) || notsent.IsNotSent(err) {
+		return false
+	}
+	// An answer that is no [notsent.Refusal], a 429, of an attempt that the
+	// client told of and that it takes for a refusal. Without such an attempt
+	// the answer is of a request that the relay knows nothing of.
+	_, answered := errors.AsType[*monobank.APIError](err)
+
+	return !answered || !call.Unsettled()
 }
 
 // bankError is an error of a call to the bank about its webhook, without
@@ -207,15 +228,18 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // A 4xx counts as a refusal only when every attempt of the call was
 // refused. With [monobank.WithUnsafeRetries] the client may send the call
 // more than once, and when an attempt before the 4xx ended in anything
-// else, such as a 5xx or a 429, that one may have taken effect: the result
-// is unknown. A [WebhookClient] of your own has to pass its ctx on for
+// else, such as a 5xx or a 429, the target stays; after a 5xx the result is
+// unknown. A [WebhookClient] of your own has to pass its ctx on for
 // this, and to follow the rule there for what it sends in another way.
 //
-// After any other error, such as a timeout or a 5xx, the bank may have the
-// new webhook already: the target stays, so that the old URL is not lost,
-// and the error says that the result is unknown. So it is with every error
-// once the request was given to the HTTP client, a refused connection and
-// a ctx that ends then included. After such an error, and when the
+// After any other error the target stays, so that the old URL is not lost.
+// So it is with every error once the request was given to the HTTP client,
+// a refused connection and a ctx that ends then included. When the bank may
+// have the new webhook already, such as after a timeout or a 5xx, the error
+// says that the result is unknown, and [monobank.MayHaveBeenDone] is true for
+// it. It is false for every other error of AdoptExisting: after a 429 to every
+// attempt or without a connection, for example, the target stays but the bank
+// has not switched. After an error with which the target stays, and when the
 // process stops halfway, call AdoptExisting again: it finds out what the
 // bank has, and does what is left. To give the adoption up instead, delete
 // the target whose owner is "adopted" by its id: while its URL is served,
@@ -274,9 +298,14 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 		return nil
 	}
 	why, notSent := call.NotSent(err)
-	if refused := refusedByBank(err) && !call.Unsettled(); !notSent && !refused {
-		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
-			&bankError{cause: err})
+	if !notSent {
+		switch {
+		case mayHaveBeenSet(tracked, call, err):
+			return notsent.Openf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
+				&bankError{cause: err})
+		case !refusedByBank(err) || call.Unsettled():
+			return fmt.Errorf("relay: set the bank's webhook: call AdoptExisting again: %w", &bankError{cause: err})
+		}
 	}
 	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err, notSent: why})
 	if old == "" {
