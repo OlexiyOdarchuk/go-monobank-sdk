@@ -142,6 +142,34 @@ func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	return keys, st.Targets, nil
 }
 
+// openState locks the state file and puts what it holds in memory. Nothing
+// of it is read before the lock is held: the process that has it may still
+// write. Without a lock to be had, the relay works as if alone, with one
+// warning.
+func (a *api) openState() (err error) {
+	a.lock, err = lockStateFile(a.stateFile)
+	if errors.Is(err, ErrStateFileInUse) {
+		return err
+	}
+	if err != nil {
+		a.warnings = append(a.warnings, fmt.Errorf(
+			"%w; it is used without a lock, so nothing keeps out a second process with the same file", fileError(err)))
+	}
+	defer func() {
+		if err != nil {
+			releaseStateFile(a.lock)
+			a.lock = nil
+		}
+	}()
+	keys, stored, err := loadState(a.stateFile)
+	if err != nil {
+		return err
+	}
+	a.keys = keys
+
+	return a.restoreTargets(stored)
+}
+
 func (sk *stateKey) key() (*apiKey, error) {
 	if !validKeyID(sk.ID) {
 		return nil, errors.New("the id is not a key id")
@@ -209,9 +237,14 @@ func (a *api) startChange(ctx context.Context) error {
 	return nil
 }
 
-// waitForChange waits until the change in progress, if any, has ended.
-func (a *api) waitForChange() {
+// endChanges waits until the change in progress, if any, has ended, and
+// gives up the lock of the state file. Shutdown calls it once the workers
+// have ended: a change that gets its turn later sees that the relay is
+// stopping and writes nothing. A second call finds no lock to give up.
+func (a *api) endChanges() {
 	a.changing <- struct{}{}
+	releaseStateFile(a.lock)
+	a.lock = nil
 	<-a.changing
 }
 

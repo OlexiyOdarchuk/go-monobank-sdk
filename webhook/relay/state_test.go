@@ -72,6 +72,7 @@ func TestStateFileKeepsKeysAcrossRestarts(t *testing.T) {
 	_, err = r.IssueKey(ctx, KeyRequest{})
 	require.NoError(t, err)
 
+	crash(r)
 	again, err := stateRelay(t, path, nil)
 	require.NoError(t, err)
 	keys, err := again.Keys()
@@ -93,6 +94,7 @@ func TestStateFileKeepsKeysAcrossRestarts(t *testing.T) {
 		"the key works after a restart")
 
 	require.NoError(t, again.RevokeKey(ctx, issued.Info.ID))
+	crash(again)
 	third, err := stateRelay(t, path, nil)
 	require.NoError(t, err)
 	keys, err = third.Keys()
@@ -470,6 +472,7 @@ func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 	}
 	assert.Equal(t, 6, written[len(written)-1], "the last write holds every key")
 
+	crash(r)
 	again, err := stateRelay(t, r.api.stateFile, nil)
 	require.NoError(t, err)
 	keys, err := again.Keys()

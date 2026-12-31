@@ -545,9 +545,7 @@
 // A URL that the rules now refuse, and an older version took, is no damage:
 // its target is held back, as described under "Targets over HTTP".
 //
-// A change is used once the file has it. After Shutdown has
-// returned the file is not written, so the next process may use it. [New]
-// makes a
+// A change is used once the file has it. [New] makes a
 // state file that others may read 0600, and fails when it cannot, for
 // example because another user owns the file. It also drops the keys that
 // have expired by the system clock: with a clock set far ahead at start,
@@ -555,4 +553,32 @@
 // behind, an expired key works until the clock catches up. Neither the API
 // nor anything it reports carries a credential, a key name, a URL path
 // or a client address.
+//
+// # One process at a time
+//
+// Two processes with one state file would overwrite each other's keys and
+// targets, so [New] locks the file beside it with the same name and ".lock"
+// (flock on Unix, LockFileEx on Windows), and reads the state only then. It
+// tries for 30 s and then fails with [ErrStateFileInUse]; a wrong option
+// fails before the wait. [Relay.Shutdown] gives the lock up after the last
+// write, and the system does when the process ends in any other way. The
+// lock file is empty and is never deleted; one left behind blocks nothing.
+// Two relays of one process follow the same rule.
+//
+// A deployment that stops the old process only once the new one is ready
+// does not work with a state file: the new one waits for the old one, and
+// the old one for the new one. Stop the old process first (in Kubernetes,
+// the strategy Recreate). If the new one starts while the old one is still
+// shutting down, the old one has 30 s for the rest: keep the ctx of
+// Shutdown, and what the program does before it, below that.
+//
+// The lock file has mode 0600. If it exists and this user may not open it,
+// for example because the relay once ran as another user, New fails at once
+// with ErrStateFileInUse: that user's process may have the state file.
+//
+// Where no lock can be had (the lock file cannot be created, or the file
+// system or the system has no such locks, as Solaris, AIX and Plan 9 here),
+// New reports it once to [Options.OnError], and the relay works without:
+// then see to it yourself that one process has the file. Keep the file on a
+// local disk: over a network, a lock may not be seen by other machines.
 package relay
