@@ -2651,6 +2651,9 @@
 
 ### Fixed
 
+- **`webhook.Options`, `webhook.Handler`, `corporate.BankRequestOptions` і
+  `corporate.BankRequestHandler` у `fmt` та `slog` показують кількість рахунків, а не їхні ID
+  (#671),** як `relay.Options`.
 - **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
   контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`
   обробників вебхуків і методи `relay.Relay` повертають помилку з текстом `net/http: nil Context` і

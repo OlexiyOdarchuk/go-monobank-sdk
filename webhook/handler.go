@@ -58,6 +58,9 @@ type KeyProvider interface {
 }
 
 // Options configures [NewHandler].
+//
+// [Options.LogValue] and [Options.Format] show how many
+// accounts there are, not their ids.
 type Options struct {
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// POST that needs the key (or in [Handler.Warm]) to load the
