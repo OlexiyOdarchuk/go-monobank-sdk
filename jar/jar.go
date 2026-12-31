@@ -892,21 +892,20 @@ func errCodeIn200(body []byte) error {
 	return nil
 }
 
-// errCodeField reads errCode as [lenient.Text] does and also records
-// whether the value was of a type that holds no code. encoding/json
-// calls UnmarshalJSON for each occurrence of the key, in any letter
-// case, and each call replaces the last, so the last occurrence decides
-// both, as it does for the code.
+// errCodeField reads errCode as [lenient.Text] does and also notes a value
+// of a type that holds no code. encoding/json calls UnmarshalJSON for each
+// occurrence of the key, in any letter case, and each call replaces both,
+// so the last occurrence decides.
 type errCodeField struct {
 	code       lenient.Text
 	unreadable bool
 }
 
 func (f *errCodeField) UnmarshalJSON(data []byte) error {
-	_ = f.code.UnmarshalJSON(data) // never fails
-	f.unreadable = len(data) > 0 && !(data[0] == '"' || data[0] == '-' || (data[0] >= '0' && data[0] <= '9') || string(data) == "null")
+	// How true, false, an object and an array begin; null is no code.
+	f.unreadable = bytes.ContainsAny(data[:min(len(data), 1)], "tf{[")
 
-	return nil
+	return f.code.UnmarshalJSON(data)
 }
 
 // probeErrCode reads only the errCode of body: the code, a number as the

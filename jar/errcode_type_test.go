@@ -2,6 +2,7 @@ package jar_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,10 +34,10 @@ func endpoints(t *testing.T, fn func(t *testing.T, idField string, call func(c *
 	})
 }
 
-// A number in errCode is a code, kept as the text it was written with,
-// as in acquiring and the shared client: a 200 that carries one is a
-// failure with that code, not a jar. When the key is repeated, in any
-// letter case, the last one decides, as encoding/json does for a string.
+// A number in errCode is a code like a string, kept as the text it was
+// written with, as in acquiring and the shared client: a 200 that carries
+// one is a failure with that code, not a jar. When the key is repeated, in
+// any letter case, the last one decides, as encoding/json does for a string.
 func TestErrCodeNumber(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, code, want string
@@ -51,6 +52,7 @@ func TestErrCodeNumber(t *testing.T) {
 		{"beyond uint64", `{"errCode":18446744073709551617,%q:"x"}`, "18446744073709551617", "jar: 200 18446744073709551617", false},
 		{"exponent", `{"errCode":1e3,%q:"x"}`, "1e3", "jar: 200 1e3", false},
 		{"key in another case", `{"ErrCode":7014,%q:"x"}`, "7014", "jar: 200 7014", false},
+		{"string in lower case", `{"errCode":"try_later",%q:"x"}`, "try_later", "jar: 200 try_later", false},
 		{"with errText", `{"errCode":404,"errText":"not found",%q:"x"}`, "404", "jar: 200 404: not found", false},
 		{"repeated key, number last", `{"errCode":"TMR","errCode":1,%q:"x"}`, "1", "jar: 200 1", false},
 		{"repeated key in another case, number last", `{"errCode":"TMR","ERRCODE":1,%q:"x"}`, "1", "jar: 200 1", false},
@@ -125,7 +127,25 @@ func TestErrCodeNullIsNoCode(t *testing.T) {
 		assert.False(t, found)
 		require.Error(t, err)
 		assert.Equal(t, "jar: response has no jar fields: jar: 200", err.Error())
+
+		// The last occurrence decides here too, as in acquiring.
+		found, err = call(clientFor(t, fmt.Sprintf(`{"errCode":"TMR","errCode":null,%q:"x","amount":1,"currency":980}`, idField)))
+		require.NoError(t, err)
+		assert.True(t, found)
+
+		_, err = call(clientFor(t, fmt.Sprintf(`{"errCode":null,"errCode":7014,%q:"x"}`, idField)))
+		require.EqualError(t, err, "jar: 200 7014")
 	})
+}
+
+// A numeric code is shown as any other: the text in fmt, a string in JSON.
+func TestErrCodeNumberViews(t *testing.T) {
+	var e *jar.APIError
+	require.ErrorAs(t, answerWith(t, http.StatusOK, `{"errCode":7014,"errText":"x"}`), &e)
+	assert.Equal(t, "jar: 200 7014: x", fmt.Sprintf("%+v", e))
+	out, err := json.Marshal(e)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"StatusCode":200,"errCode":"7014","errText":"x","errorDescription":""}`, string(out))
 }
 
 // A normal body, with no errCode at all, decodes as before, and only
