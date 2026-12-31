@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
 // Limits of merchantPaymInfo in the spec (v2412). maxLength counts
@@ -68,8 +70,9 @@ var (
 	//     AToken, no Currency or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
 	//     GooglePay, or no Currency;
-	//   - [Client.SubscriptionCreate]: an Interval that is not a number
-	//     above 0 with one of d, w, m, y;
+	//   - [Client.CreateInvoice]: a negative Currency or Validity;
+	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
+	//     number above 0 with one of d, w, m, y;
 	//   - [Client.SubscriptionEdit]: an Action other than
 	//     [SubscriptionCancel];
 	//   - [Client.SubscriptionList], [Client.SubscriptionPayments] and their
@@ -214,6 +217,19 @@ func checkInterval(interval string) error {
 	digits := strings.Trim(number, "0123456789") == ""
 	if len(interval)-len(number) != 1 || !digits || strings.Trim(number, "0") == "" {
 		return invalid("SubscriptionCreateRequest.Interval must be a number above 0 and one of d, w, m, y, such as 1m")
+	}
+
+	return nil
+}
+
+// checkCurrencyAndValidity refuses a negative currency code and a negative
+// lifetime in request, the name of the type. Zero of either stays off the wire.
+func checkCurrencyAndValidity(request string, ccy currency.Code, validity int64) error {
+	switch {
+	case ccy < 0:
+		return invalid(request + ".Currency must not be negative")
+	case validity < 0:
+		return invalid(request + ".Validity must not be negative")
 	}
 
 	return nil

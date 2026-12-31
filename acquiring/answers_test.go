@@ -259,6 +259,94 @@ func TestMonoPayKeyImport_answerWithoutKeyID(t *testing.T) {
 	}
 }
 
+// Without the id nothing shows which key the call may have added.
+func TestMonoPayKeyImport_keyIDOfABrokenAnswer(t *testing.T) {
+	in := &acquiring.MonoPayKeyImportRequest{KeyValue: "v"}
+	for body, want := range map[string]string{
+		`{"result":{"keyId":"k1"}`:                    "k1",
+		`{"result":{"keyId":"k1"},"x":`:               "k1",
+		`{"result":{"keyId":"k1"`:                     "k1",
+		`{ "result" : { "x" : {"y":1}, "keyId":"k1",`: "k1",
+		`{"result":{"keyId":"k`:                       "",
+		`{"result":{"keyId":`:                         "",
+		`{"result":{`:                                 "",
+		`{"result":[{"keyId":"k1"`:                    "",
+		`{"x":{"keyId":"k1"`:                          "",
+		`{"x":{"result":{"keyId":"k1"}`:               "",
+		`{"result"`:                                   "",
+		``:                                            "",
+	} {
+		for form, c := range map[string]*acquiring.Client{"broken off": breakingOff(t, body), "not whole": answering(body)} {
+			id, err := c.MonoPayKeyImport(t.Context(), in)
+			require.ErrorContains(t, err, mayHaveBeenDone, "%s: %s", form, body)
+			assert.Equal(t, want, id, "%s: %s", form, body)
+			if form == "broken off" {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF, body)
+			}
+		}
+	}
+	// The part of an object that came counts only if a field of it is whole.
+	for body, came := range map[string]bool{`{"paymentInfo":{"rrn":"1"`: true, `{"paymentInfo":{"rrn":`: false, `{"paymentInfo":{`: false} {
+		out, err := breakingOff(t, body).SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
+			Amount: 1, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+		})
+		require.ErrorContains(t, err, mayHaveBeenDone, body)
+		assert.Equal(t, came, out != nil, body)
+	}
+	id, err := answering(`{"result":{"keyId":"k1"}} text`).MonoPayKeyImport(t.Context(), in)
+	require.ErrorContains(t, err, mayHaveBeenDone)
+	assert.Equal(t, "k1", id)
+}
+
+// Zero for an amount that came as text would be a payment of nothing.
+func TestPaymentStates_unreadableStatusOrAmount(t *testing.T) {
+	for name, call := range map[string]func(string) ([]any, error){
+		"T2PPaymentStatus": func(fields string) ([]any, error) {
+			out, err := answering(`{"externalPaymentId":"e"`+fields+`}`).T2PPaymentStatus(t.Context(), "e")
+			if out == nil {
+				return nil, err
+			}
+
+			return []any{string(out.Status), out.Amount.Minor}, err
+		},
+		"POSTransactionCancelStatus": func(fields string) ([]any, error) {
+			out, err := answering(`{"cancelRef":"e"`+fields+`}`).POSTransactionCancelStatus(t.Context(), "e")
+			if out == nil {
+				return nil, err
+			}
+
+			return []any{string(out.Status), out.Amount}, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for fields, field := range map[string]string{
+				`,"status":"success","amount":"3500"`: "amount",
+				`,"status":"success","amount":35.5`:   "amount",
+				`,"status":"success","AMOUNT":{}`:     "amount",
+				`,"status":true,"amount":3500`:        "status",
+				`,"status":5`:                         "status",
+			} {
+				out, err := call(fields)
+				require.ErrorContains(t, err, "the answer has a "+field+" that cannot be read", fields)
+				assert.Nil(t, out, fields)
+				assert.NotContains(t, err.Error(), "35")
+			}
+			for fields, want := range map[string][]any{
+				``:                                {"", int64(0)},
+				`,"status":null,"amount":null`:    {"", int64(0)},
+				`,"amount":3500`:                  {"", int64(3500)},
+				`,"status":"success"`:             {"success", int64(0)},
+				`,"status":"success","amount":0`:  {"success", int64(0)},
+				`,"status":"new_one","amount":-1`: {"new_one", int64(-1)},
+			} {
+				out, err := call(fields)
+				require.NoError(t, err, fields)
+				assert.Equal(t, want, out, fields)
+			}
+		})
+	}
+}
+
 // The id of an operation whose answer is incomplete is what the caller
 // needs to find out what came of it.
 func TestWriteAnswers_errorKeepsTheID(t *testing.T) {

@@ -217,6 +217,15 @@ func TestVerifyWebhookFresh(t *testing.T) {
 		assert.ErrorIs(t, err, acquiring.ErrWebhookNoTimestamp)
 	})
 
+	t.Run("modifiedDate in year 1 is no date", func(t *testing.T) {
+		for _, maxAge := range []time.Duration{0, 5 * time.Minute} {
+			body := []byte(`{"invoiceId":"i-1","modifiedDate":"0001-01-01T00:00:00Z"}`)
+			err := acquiring.VerifyWebhookFresh(&priv.PublicKey, body, signBody(t, priv, body), maxAge)
+			require.ErrorIs(t, err, acquiring.ErrWebhookNoTimestamp)
+			require.NotErrorIs(t, err, acquiring.ErrWebhookStale)
+		}
+	})
+
 	t.Run("tampered body never reaches the timestamp check", func(t *testing.T) {
 		body := makeBody(now.Add(-30 * time.Second))
 		sig := signBody(t, priv, body)

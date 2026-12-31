@@ -26,6 +26,7 @@ func TestWebhookHandler_MaxAge(t *testing.T) {
 		"stale":        {at(2 * time.Hour), ErrWebhookStale, 0},
 		"no date":      {"", ErrWebhookNoTimestamp, 1},
 		"null date":    {`,"modifiedDate":null`, ErrWebhookNoTimestamp, 1},
+		"year 1":       {`,"modifiedDate":"0001-01-01T00:00:00Z"`, ErrWebhookNoTimestamp, 1},
 		"another form": {`,"modifiedDate":"SECRET"`, ErrWebhookNoTimestamp, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
