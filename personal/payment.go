@@ -472,16 +472,17 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 			}
 
 			return nil, err
-		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(jsonfield.WithoutMark(answer.body.Bytes())): // whole JSON is enough
 			return nil, outcomeUnknown(err)
 		}
 	}
-	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
+	body := jsonfield.WithoutMark(answer.body.Bytes())
+	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	err := lenient.Unmarshal(answer.body.Bytes(), &out)
-	seen.Decoded(&out, answer.body.Bytes(), err)
+	err := lenient.Unmarshal(body, &out)
+	seen.Decoded(&out, body, err)
 	if err != nil {
 		err = outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
 		if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" {
@@ -671,16 +672,17 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 			}
 
 			return nil, err
-		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(jsonfield.WithoutMark(answer.body.Bytes())): // whole JSON is enough
 			return nil, maybeCancelled(err)
 		}
 	}
-	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
+	body := jsonfield.WithoutMark(answer.body.Bytes())
+	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	err := lenient.Unmarshal(answer.body.Bytes(), &out)
-	seen.Decoded(&out, answer.body.Bytes(), err)
+	err := lenient.Unmarshal(body, &out)
+	seen.Decoded(&out, body, err)
 	if err != nil {
 		err = maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
 		if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" && !ofAnotherPayment(&out, paymentID) {

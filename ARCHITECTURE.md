@@ -580,14 +580,23 @@ one.
   model has them. An id that `acquiring` compares with the one asked for counts too, also when the
   result has no field for it. If a value of a repeated error field at the top is filled, the answer is
   the bank's refusal, an `APIError` with the last filled one, and the empty ones do not matter; if all
-  are empty, it is the error of the repeated field, as it always is where the errCode is data. In a
-  row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
+  are empty, it is the error of the repeated field. The last filled value may be neither a text nor a
+  number: then the refusal has no code (as in monobank-rs). Where the errCode is data (`InvoiceStatus`,
+  `PollInvoice`, `SyncPayment`, `PaymentDirect`, `WalletPayment`), it is always the error of the
+  repeated field, except in an answer with nothing but a repeated filled errCode, which is a refusal
+  there too. In a row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
   merchant's own data (decision of 2026-12-31). A type with its own decoder names what it reads by
   `ReadsAs` or `ChecksRepeats`, or is reviewed in `decoders_test.go`. After a write the error says
   that it may have been done, and the result with the id comes beside it if the id came once. A
   repeated key that the SDK does not read is no error, and no report is made of either. One cheap pass
   over the bytes tells whether an answer can have such a key at all, so nearly every answer is decoded
   as before. `Client.Do` with a type of the application does not look for them.
+- One byte order mark before the JSON of an answer or of an error body is skipped
+  (`jsonfield.WithoutMark`; RFC 8259, section 8.1), not a second one and not one inside. It is taken
+  away once, where a body enters the JSON readers, so the bytes that a caller gets (`APIError.Body`,
+  `openbanking.AcceptedError.Body`, a file, `*[]byte` of `Client.Do`) are as they came. The body of a
+  webhook keeps it, as the signature covers the bytes, and is then not JSON (decision of 2026-12-31,
+  as in monobank-rs).
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a

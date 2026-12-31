@@ -290,7 +290,7 @@ func readPayslipAnswer[T any, P payslipResult[T]](seen *undocopt.Answer, body []
 	var wrap payslipAnswer[T]
 	// A Decoder, as in monobank.Client.Do.
 	var answer json.RawMessage
-	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&answer); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(jsonfield.WithoutMark(body))).Decode(&answer); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = monobank.ErrEmptyResponse
 		} else {
@@ -342,7 +342,7 @@ func (c *Client) writePayslips(req *http.Request) (*undocopt.Answer, []byte, err
 			return nil, nil, err
 		case errors.As(err, &refused): // a 200 with an error code
 			return nil, nil, payslipOutcomeError{refused}
-		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(jsonfield.WithoutMark(body.Bytes())): // whole JSON is enough
 			return nil, nil, payslipOutcomeError{err}
 		}
 	}

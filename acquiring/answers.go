@@ -132,7 +132,7 @@ func beside(err error) object {
 		return nil
 	}
 
-	return firstFields(refused.Body)
+	return firstFields(jsonfield.WithoutMark(refused.Body))
 }
 
 // withNote adds note, which says that a write may have taken effect.
@@ -152,7 +152,9 @@ func withNote(err error, note string) error {
 var errAnotherObject = errors.New("acquiring: the answer is about another object")
 
 // askedFor is the ID that a call names in its request, to compare with the same
-// ID in the answer. The zero value is for a call that names none.
+// ID in the answer. The zero value is for a call that names none. A new one
+// needs its line in repeated_ids_test.go: client_repeats_test.go of
+// internal/undoc does not see it.
 type askedFor struct {
 	// field is its name in the answer, "" if there is none to compare.
 	field, id string
@@ -252,9 +254,9 @@ func (b *answerBody) Truncate(n int) {
 }
 
 // WholeAnswer tells it that no other answer is needed.
-func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(b.Bytes()) }
+func (b *answerBody) WholeAnswer() bool { return jsonfield.Whole(jsonfield.WithoutMark(b.Bytes())) }
 
-// answer is a 200 as far as its body came. cut says why it did not come
+// answer is a 200 as far as its body came, without a byte order mark. cut says why it did not come
 // whole.
 type answer struct {
 	body []byte
@@ -273,7 +275,7 @@ func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 	*req = *req.WithContext(ctx) // the same request: some marks are for one
 	err = c.c.Do(req, &b, append(also, http.StatusOK)...)
 	if b.arrived {
-		return answer{b.Bytes(), err, seen}, nil
+		return answer{jsonfield.WithoutMark(b.Bytes()), err, seen}, nil
 	}
 
 	return answer{}, err

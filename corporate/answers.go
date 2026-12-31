@@ -47,15 +47,16 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 		switch {
 		case !answer.received:
 			return nil, err
-		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(jsonfield.WithoutMark(answer.body.Bytes())): // whole JSON is enough
 			return nil, mayExist(what, err)
 		}
 	}
-	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
+	body := jsonfield.WithoutMark(answer.body.Bytes())
+	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, mayExist(what, monobank.ErrEmptyResponse)
 	}
-	err = lenient.Unmarshal(answer.body.Bytes(), out)
-	seen.Decoded(out, answer.body.Bytes(), err)
+	err = lenient.Unmarshal(body, out)
+	seen.Decoded(out, body, err)
 	if err != nil {
 		return nil, mayExist(what, fmt.Errorf("decode response: %w", err))
 	}
