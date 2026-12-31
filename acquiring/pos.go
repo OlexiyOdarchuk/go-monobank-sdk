@@ -172,7 +172,15 @@ func (c *Client) posTransactionCancel(
 	}
 	resp, cut, err := c.send(req)
 	if err != nil {
-		return nil, noteRefusal(err, operation(in.RRN))
+		o := beside(err)
+		o.asText("tranId")
+		out, _ := decode[POSTransactionCancelResponse](o)
+		err = noteRefusal(err, operation(in.RRN))
+		if out.Status == "" {
+			return nil, err
+		}
+
+		return &out, err
 	}
 	if cut == nil && len(bytes.TrimSpace(resp)) == 0 {
 		// A 200 says that the refund has been started. An error here could

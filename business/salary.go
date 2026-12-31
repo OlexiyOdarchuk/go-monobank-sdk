@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -80,6 +81,9 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // registry may exist, but nothing here names it. Repeat the call with the
 // same key, which cannot create a second registry but may bring the same
 // answer.
+//
+// An answer with an errCode is an error. If it has the id too, the result comes
+// with the error: something may have been created.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -121,7 +125,11 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryCreated
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
+		if nofield.Beside(err, &out) && !blank(out.ID) {
+			return &out, err
+		}
+
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
@@ -145,7 +153,7 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out []SalaryRegistryType
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -180,7 +188,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out SalaryRegistryStatus
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.Status)) == "" {
@@ -226,6 +234,9 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // bring the same answer. The id is not needed to go on: the next batches,
 // [Client.FinalizeSalaryRegistry] and
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
+//
+// An answer with an errCode is an error. If it has the id too, the result comes
+// with the error: something may have been created.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {
@@ -268,7 +279,11 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryBatchAccepted
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
+		if nofield.Beside(err, &out) && !blank(out.ID) {
+			return &out, err
+		}
+
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
@@ -306,5 +321,5 @@ func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference s
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
+	return c.do(req, nil, http.StatusOK, http.StatusNoContent)
 }

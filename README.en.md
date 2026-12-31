@@ -731,8 +731,10 @@ leave out a row without a field it needs (ID, status, amount, currency) and retu
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
-A 200 with an `errCode` and no data is a refusal by the bank: `acquiring.Code(err)` gives
-the code. For a charge, a refund or another write the outcome is still unknown after it, and
+A 200 with an `errCode` is an error, also with data beside it: `acquiring.Code(err)` gives the
+code, and if the id of what was made is there too, the result comes with the error. The
+exceptions are `InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment`, where the
+`ErrCode` of the answer tells why a payment failed. For a charge, a refund or another write the outcome is still unknown after it, and
 the rules above apply: it does not allow a new attempt.
 
 Before you decide that an order is paid or unpaid:

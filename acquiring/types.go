@@ -743,10 +743,13 @@ type PaymentDirectResponse struct {
 	TDSUrl        string           `json:"tdsUrl,omitempty"`
 	Status        ProcessingStatus `json:"status"`
 	FailureReason string           `json:"failureReason,omitempty"`
-	Amount        money.Money      `json:"amount"`
-	Currency      currency.Code    `json:"ccy"`
-	CreatedDate   string           `json:"createdDate"`
-	ModifiedDate  string           `json:"modifiedDate"`
+	// ErrCode is the code of a failed payment, as in [InvoiceStatusResponse].
+	// It is not in the spec of this answer.
+	ErrCode      string        `json:"errCode,omitempty"`
+	Amount       money.Money   `json:"amount"`
+	Currency     currency.Code `json:"ccy"`
+	CreatedDate  string        `json:"createdDate"`
+	ModifiedDate string        `json:"modifiedDate"`
 }
 
 // UnmarshalJSON attaches Currency to Amount.Code.
@@ -755,11 +758,13 @@ func (p *PaymentDirectResponse) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		Currency wireCurrency `json:"ccy"`
+		ErrCode  lenient.Text `json:"errCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*p = PaymentDirectResponse(r.raw)
+	p.ErrCode = string(r.ErrCode)
 	p.Currency = currency.Code(r.Currency)
 	p.Amount.Code = p.Currency
 	return nil

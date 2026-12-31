@@ -402,6 +402,9 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // answers other than 200 may make the bank switch the statement webhook
 // off, so give payments a CallbackURL of their own.
 //
+// An answer with an errCode is an error. If it has the paymentId too, the result comes
+// with the error: something may have been created.
+//
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1create/post
 //
 // [webhook.Parse]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Parse
@@ -441,6 +444,11 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", false, p, &answer); err != nil {
 		switch {
 		case !answer.received:
+			var out PaymentCreateResponse
+			if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" {
+				return &out, err
+			}
+
 			return nil, err
 		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, outcomeUnknown(err)
@@ -453,8 +461,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, outcomeUnknown(seen.Named(
-			fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err)))
+		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
 		return &out, outcomeUnknown(seen.Missing("paymentId", nofield.Error("the response has no paymentId")))
@@ -612,6 +619,11 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/cancel", false, paymentIDRequest{paymentID}, &answer); err != nil {
 		switch {
 		case !answer.received:
+			var out PaymentStatus
+			if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" {
+				return &out, err
+			}
+
 			return nil, err
 		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, maybeCancelled(err)
@@ -624,8 +636,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, maybeCancelled(seen.Named(
-			fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err)))
+		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
 	}
 	if err := checkStatus(seen, &out); err != nil {
 		return &out, maybeCancelled(err)
@@ -674,5 +685,5 @@ func (c *Client) postPayment(ctx context.Context, path string, read bool, in, ou
 		readpost.Mark(req)
 	}
 
-	return c.c.Do(req, out, http.StatusOK)
+	return c.do(req, out, http.StatusOK)
 }

@@ -856,9 +856,7 @@ func TestRefusalIn200_namesTheOperation(t *testing.T) {
 	require.ErrorContains(t, err, "the operation (rrn-7) may have been done")
 }
 
-// An answer without a required field that has an errCode is an error: here the
-// spec does not require the list. A list that it requires has to have rows
-// then. The errCode of an invoice is data.
+// A page with an errCode is an error, with rows and without.
 func TestLists_errCode(t *testing.T) {
 	const (
 		row  = `{"subscriptionId":"s","status":"active","amount":100,"ccy":980}`
@@ -886,9 +884,44 @@ func TestLists_errCode(t *testing.T) {
 		"rows of terminals": terminals(`{"errCode":"X","list":[{"code":"c"}]}`),
 		"no payments":       payments(`{"errCode":"X","payments":[],` + page + `}`),
 	} {
-		require.ErrorContains(t, err, "errCode X", name)
+		require.Equal(t, acquiring.ErrCode("X"), acquiring.Code(err), name)
 	}
 	require.NoError(t, subscriptions(`{"errCode":"","list":[],`+page+`}`))
 	require.NoError(t, terminals(`{"list":[{"code":"c"}]}`))
 	require.NoError(t, payments(`{"errCode":null,"payments":[],`+page+`}`))
+}
+
+// A needed field that cannot be read does not hide the code either.
+func TestUnreadableField_namesTheErrCode(t *testing.T) {
+	for _, body := range []string{
+		`{"errCode":"Q7","invoiceId":400,"status":"created","amount":1,"ccy":980}`,
+		`{"errCode":"Q7","invoiceId":"i","status":400,"amount":1,"ccy":980}`,
+		`{"errCode":"Q7","invoiceId":"i","status":"created","amount":1,"ccy":0}`,
+	} {
+		_, err := answering(body).InvoiceStatus(t.Context(), "i")
+		require.ErrorContains(t, err, ", but errCode Q7", body)
+	}
+}
+
+// The code of a failed payment is data of these answers.
+func TestPaymentAnswers_errCode(t *testing.T) {
+	const body = `{"invoiceId":"i","status":"failure","failureReason":"no money","errCode":59,"amount":100,"ccy":980}`
+	cli := answering(body)
+	direct, err := cli.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{
+		Amount: 100, CardData: acquiring.CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"},
+	})
+	require.NoError(t, err)
+	wallet, err := cli.WalletPayment(t.Context(), &acquiring.WalletPaymentRequest{
+		Amount: 100, Currency: currency.UAH, CardToken: "t", InitiationKind: acquiring.InitMerchant,
+	})
+	require.NoError(t, err)
+	sync, err := cli.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
+		Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"59", "59", "59"}, []string{direct.ErrCode, wallet.ErrCode, sync.ErrCode})
+
+	out, err := json.Marshal(acquiring.PaymentDirectResponse{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "errCode")
 }
