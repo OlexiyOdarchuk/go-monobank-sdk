@@ -134,3 +134,25 @@ func TestRestartStartsTheCountOfLostEventsAnew(t *testing.T) {
 		assert.Empty(t, next.Targets())
 	})
 }
+
+// The bank's repeats of an event are not queued again, so they are one lost
+// event too, with an id or without one.
+func TestRepeatsOfOneEventCountOnce(t *testing.T) {
+	for name, id := range map[string]string{"by id": "1", "by body": ""} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, _, _ := failingRelay(t)
+				body := stmt("jar", id, 1)
+				for _, wait := range []time.Duration{0, time.Minute, 10 * time.Minute, 25 * time.Hour} {
+					time.Sleep(wait)
+					require.NoError(t, r.Forward(t.Context(), delivery(t, body)))
+					synctest.Wait()
+				}
+				sendTo(t, r, "2")
+				require.Len(t, r.Targets(), 1, "two events")
+				sendTo(t, r, "3")
+				assert.Empty(t, r.Targets())
+			})
+		})
+	}
+}
