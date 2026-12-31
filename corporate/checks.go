@@ -9,11 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // checkRequestID refuses a request id that cannot be one: empty, blank, with
-// spaces at its ends or with a control character. In X-Request-Id an empty
+// spaces at its ends, with a control character or not UTF-8. In X-Request-Id an empty
 // one would make the call a company one, and HTTP trims the spaces that the
 // signature covers.
 func checkRequestID(id string) error {
@@ -24,7 +25,7 @@ func checkRequestID(id string) error {
 		return fmt.Errorf("%w: requestID has spaces at its ends or control characters", ErrEmptyID)
 	}
 
-	return nil
+	return reqtext.String(id, "requestID", "corporate", ErrEmptyID)
 }
 
 // checkAddress checks an address that the bank will call, by the rules of a
@@ -123,7 +124,7 @@ func documentProblem(d *Document) string {
 }
 
 // ErrInvalidCompanyName is returned by [Client.Rename] for a name that is
-// empty, blank or longer than 200 characters. Nothing is sent.
+// empty, blank, longer than 200 characters or not UTF-8. Nothing is sent.
 var ErrInvalidCompanyName = errors.New("corporate: the company name must have 1 to 200 characters")
 
 // maxCompanyNameLength is maxLength of name in RenameCompanyRequest.

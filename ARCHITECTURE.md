@@ -43,6 +43,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/nilctx        the error for a nil context                          -
+internal/reqtext       JSON of a request; refuses text that is not UTF-8     -
 internal/errcode       which success is an error for its errCode      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
@@ -182,6 +183,16 @@ request. The caller chooses the response type according to the grant. For `MonoI
 200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
 `MonoIDInfo` holds identity documents and addresses, keeping them out of
 `bank.ClientInfo`. Its log and formatted views hide all fields.
+
+`encoding/json` writes a byte that is not UTF-8 as U+FFFD without an error, so a name in
+windows-1251 would reach the bank changed, and two references could become equal. Every request
+body is therefore encoded by `reqtext.Marshal`, which refuses such text at any depth and names the
+field, never the value. Valid text costs a search of the encoded bytes; the walk through the value
+starts only when there is a U+FFFD, and lets through one that the caller wrote. The path and the
+query are checked in the `do` of `business` and `openbanking` and the `send` of `acquiring`;
+`corporate`, `personal` and `jar` check each id, since the error has to match that of the id. A test calls every method with bad text in every field,
+and another one looks for an encoder that is not `reqtext`. Text in a header is not checked: it is
+sent byte for byte.
 
 ## Retries and rate limits
 
@@ -424,7 +435,9 @@ three times in a row is `monobank.ErrEmptyResponse`.
 `totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`
 than the one asked for is `monobank.ErrEmptyResponse` (the first one given settles whether the
 bank counts from 0), unless it is the last page in answer to one past the end: that ends the
-walk, as a page without rows and with `totalPages` 0 does. The same error ends it when more
+walk, as a page without rows and with a `totalPages` below the page asked for does. Rows with such
+a `totalPages` and the `currentPage` asked for contradict each other, and that is the same error,
+also in the first answer of a walk. The same error ends it when more
 pages are promised but, in answers without `currentPage`, the same page came three times in a
 row, or ten pages in a row had no new row. A row that an earlier page has given is not given
 again: a subscription by its id, a charge, which has none, by the moment of `chargedAt` with the
@@ -504,8 +517,10 @@ one.
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode` is an `APIError` from
-  the root client, but for the four answers that have it as data. A write without a body in the spec fails only on an `errCode`
-  in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
+  the root client, but for the four answers that have it as data. A write without a body in
+  the spec needs nothing: an empty body or any whole JSON value without an `errCode` is a success, and anything else (an HTML
+  page, a body that broke off, which could have held a code) is an error that says the same
+  (decision of 2026-12-31, shared with monobank-rs). A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
   `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
@@ -784,8 +799,8 @@ spec does not say whether that request is signed; without a valid `X-Sign` it is
 like any other. The deduper has the hash of both bodies as the key.
 
 The acquiring handler does the same with an invoice state it cannot read or that lacks
-`invoiceId`, `status`, `amount` or `ccy`: it goes to `OnUnparsed`, and without that function
-the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
+`invoiceId`, `status`, `amount` or `ccy`, or has a refund without a `status`: it goes to
+`OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
 have the event.
 
 In every handler what a signature covers is acted on only after it verified: until then no

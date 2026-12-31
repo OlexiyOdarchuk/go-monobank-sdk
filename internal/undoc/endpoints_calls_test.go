@@ -294,6 +294,12 @@ func callWith(ctx context.Context, m reflect.Value) error {
 		fill(arg, &now)
 		args = append(args, arg)
 	}
+
+	return callArgs(m, args)
+}
+
+// callArgs calls m and returns its error.
+func callArgs(m reflect.Value, args []reflect.Value) error {
 	call := m.Call
 	if m.Type().IsVariadic() {
 		call = m.CallSlice

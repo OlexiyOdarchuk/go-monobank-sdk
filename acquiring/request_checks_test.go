@@ -418,6 +418,10 @@ func TestCreateInvoice_orderOfChecks(t *testing.T) {
 		split,
 		{acquiring.ErrSaveCardRequired, func() { in.SaveCardData = &acquiring.SaveCardData{SaveCard: true} }},
 	}, infoSteps...)
+	in.Currency, in.Validity = -1, -1
+	steps = append(steps,
+		step{acquiring.ErrInvalidRequest, func() { in.Currency = 0 }},
+		step{acquiring.ErrInvalidRequest, func() { in.Validity = 0 }})
 
 	requireOrder(t, func(c *acquiring.Client) error { return errOf(c.CreateInvoice(context.Background(), in)) }, steps)
 }
@@ -451,6 +455,33 @@ func TestWalletPayment_orderOfChecks(t *testing.T) {
 	steps = append(steps, step{acquiring.ErrInvalidRequest, func() { in.Currency = currency.UAH }})
 
 	requireOrder(t, func(c *acquiring.Client) error { return errOf(c.WalletPayment(context.Background(), in)) }, steps)
+}
+
+// No code of ISO 4217 is negative, and neither is a lifetime. Zero leaves the
+// field to the bank's default.
+func TestNegativeCurrencyOrValidity(t *testing.T) {
+	for name, call := range map[string]func(*acquiring.Client, currency.Code, int64) error{
+		"CreateInvoiceRequest": func(c *acquiring.Client, ccy currency.Code, validity int64) error {
+			return errOf(c.CreateInvoice(t.Context(), &acquiring.CreateInvoiceRequest{Amount: 100, Currency: ccy, Validity: validity}))
+		},
+		"SubscriptionCreateRequest": func(c *acquiring.Client, ccy currency.Code, validity int64) error {
+			return errOf(c.SubscriptionCreate(t.Context(),
+				&acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m", Currency: ccy, Validity: validity}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, ccy := range []currency.Code{-1, -980} {
+				assert.Equal(t, "acquiring: invalid request: "+name+".Currency must not be negative",
+					requireRefused(t, acquiring.ErrInvalidRequest, func(c *acquiring.Client) error { return call(c, ccy, 60) }))
+			}
+			for _, validity := range []int64{-1, -3600} {
+				assert.Equal(t, "acquiring: invalid request: "+name+".Validity must not be negative",
+					requireRefused(t, acquiring.ErrInvalidRequest, func(c *acquiring.Client) error { return call(c, currency.UAH, validity) }))
+			}
+			requireSent(t, func(c *acquiring.Client) error { return call(c, 0, 0) })
+			requireSent(t, func(c *acquiring.Client) error { return call(c, currency.EUR, 1) })
+		})
+	}
 }
 
 // These rules are documented only: the bank may relax them.

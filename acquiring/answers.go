@@ -20,6 +20,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -176,6 +177,9 @@ type answer struct {
 // send sends req. err is for a request without a 200 or one of the statuses
 // in also, as the client returns it.
 func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
+	if err := reqtext.URL(req.URL, "acquiring", ErrInvalidRequest); err != nil {
+		return answer{}, err
+	}
 	ctx, seen := undocopt.Watch(errcode.Strict(req.Context()))
 	var b answerBody
 	*req = *req.WithContext(ctx) // the same request: some marks are for one
@@ -204,28 +208,33 @@ func report[T any](a answer, out *T, err error) {
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
-// same. id is the id of the operation, "" if the request has none. Whatever
-// the body is, the write is done, unless there is an errCode in it, or there
-// may have been one in the part that was cut off: see [jsonfield.Whole].
+// same. id is the id of the operation, "" if the request has none. The write is
+// done if the body is empty or one JSON value without an errCode. Anything else
+// may not be from the bank at all, such as a page of a proxy, or may have had an
+// errCode in the part that was cut off: see [jsonfield.Whole].
 func (c *Client) sendWrite(req *http.Request, id string) error {
 	a, err := c.send(req, http.StatusNoContent)
 	if err != nil {
 		return noteRefusal(err, operation(id))
 	}
-	cut := a.cut
 	if jsonfield.Whole(a.body) {
-		cut = nil
+		return nil
 	}
-	if cut != nil {
-		// What came before the break may tell why.
-		if o, _ := parseAnswer(a.body, cut); o.errCode() != "" {
-			cut = both(incomplete("the answer has errCode "+o.errCode()), cut)
+	why := a.cut
+	if why == nil {
+		var value json.RawMessage
+		err := jsonfield.Unmarshal(a.body, &value)
+		if err == nil || len(bytes.TrimSpace(a.body)) == 0 {
+			return nil
 		}
-
-		return mayBeDone(id, cut)
+		why = undecodable(err)
+	}
+	// What could be read may tell why.
+	if code := firstFields(a.body).errCode(); code != "" {
+		why = both(incomplete("the answer has errCode "+code), why)
 	}
 
-	return nil
+	return mayBeDone(id, why)
 }
 
 // fetch sends a read. make makes the T, which has the names of the body, of
@@ -268,8 +277,12 @@ func parseAnswer(body []byte, cut error) (object, error) {
 }
 
 // firstFields returns the fields of a JSON object up to the first place that
-// cannot be read, nil if there is none.
-func firstFields(body []byte) object {
+// cannot be read, nil if there is none. If that place is in a field that is an
+// object itself, the field has what could be read of it, one level deep: the id
+// of a new key is there.
+func firstFields(body []byte) object { return fieldsUpTo(body, 1) }
+
+func fieldsUpTo(body []byte, deeper int) object {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil
@@ -284,8 +297,21 @@ func firstFields(body []byte) object {
 		if !ok {
 			return o // the closing brace
 		}
+		value := bytes.TrimLeft(body[dec.InputOffset():], ": \t\r\n")
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
+			if deeper == 0 {
+				return o
+			}
+			inner := fieldsUpTo(value, deeper-1)
+			if raw, err = json.Marshal(inner); err != nil || len(inner) == 0 {
+				return o
+			}
+			if o == nil {
+				o = object{}
+			}
+			o[key] = raw
+
 			return o
 		}
 		// A number at the very end may lack its last digits.
@@ -810,8 +836,9 @@ func (o object) pageNumber() pageNumber {
 // it. key returns what tells a row from every other one, "" if nothing does:
 // a row that an earlier page has given is left out by it. The walk ends with an
 // error if the bank does not follow the page number: another currentPage
-// than the one asked for, or, with no currentPage, the same page maxSamePages
-// times in a row while more are promised. So it does after maxEmptyPages in a
+// than the one asked for, rows of a page past its own totalPages, or, with no
+// currentPage, the same page maxSamePages times in a row while more are
+// promised. So it does after maxEmptyPages in a
 // row, as the number of pages is then hardly right, and after maxStalePages in
 // a row without a new row: such pages yield nothing, so the caller could not
 // stop the walk.
@@ -844,7 +871,7 @@ func walkPages[T comparable](
 		if len(got.rows) == 0 && err == nil && got.Total != nil && *got.Total == 0 {
 			return
 		}
-		if wrong := numbers.check(page, got.pageNumber); wrong != nil {
+		if wrong := numbers.check(page, got.pageNumber, len(got.rows) > 0 || err != nil); wrong != nil {
 			_ = yield(none, wrong)
 
 			return
@@ -917,13 +944,18 @@ type pageNumbers struct {
 
 // check takes the place of the answer to a request for page asked. A page past
 // the end, where a list that shrank can leave the walk, may be answered with the
-// last page: the spec says nothing about it.
-func (n *pageNumbers) check(asked int, got pageNumber) error {
+// last page: the spec says nothing about it. Rows of the page asked for itself
+// cannot be past the end, so then totalPages is wrong and there may be more;
+// hasRows counts those that cannot be read too. That holds for the first answer
+// of a walk as well, whether the bank counts from 0 or from 1.
+func (n *pageNumbers) check(asked int, got pageNumber, hasRows bool) error {
 	if got.Current == nil {
 		return nil
 	}
 	current := *got.Current
-	if total := got.total(); total > 0 && total < asked {
+	total := got.total()
+	past := total > 0 && total < asked
+	if past {
 		// Not settled, the count can start from 0 too. Nothing is lost if it
 		// does not: the walk is past the end.
 		if current == total-n.offset || (!n.settled && current == total-1) {
@@ -938,6 +970,9 @@ func (n *pageNumbers) check(asked int, got pageNumber) error {
 	}
 	if current != asked-n.offset {
 		return incomplete(fmt.Sprintf("the answer has currentPage %d, but page %d was asked for", current, asked))
+	}
+	if past && hasRows {
+		return incomplete(fmt.Sprintf("the answer has rows and currentPage %d, but totalPages %d", current, total))
 	}
 
 	return nil
