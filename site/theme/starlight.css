@@ -332,6 +332,61 @@ site-search button[data-open-modal] {
   width: auto;
 }
 
+/* The hero animation (assets/animations/hero-*.svg) is wide, twice as wide as tall: it gets
+   the width of its column instead of the 20rem height of the square courier. */
+[data-has-hero] .hero > .hero-html {
+  width: min(100%, 34rem);
+}
+
+[data-has-hero] .hero > .hero-html img {
+  width: 100%;
+  max-height: none;
+  height: auto;
+}
+
+/* The button is under the picture. Its place is kept while it is hidden (before the script,
+   without one, or under reduced motion), so the page does not move when it appears. */
+[data-has-hero] .hero > .hero-html {
+  flex-direction: column;
+  align-items: center;
+}
+
+[data-has-hero] .hero-html .mono-animation-button[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
+.mono-animation-button {
+  display: block;
+  margin-top: 0.5rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--mono-hairline);
+  border-radius: 0.375rem;
+  background: none;
+  color: var(--mono-accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mono-animation-button[hidden] {
+  display: none;
+}
+
+.mono-animation-button:hover {
+  border-color: var(--mono-text-soft);
+}
+
+.mono-animation-button:focus-visible {
+  outline: 2px solid var(--mono-accent-text);
+  outline-offset: 2px;
+}
+
+@media print {
+  .mono-animation-button {
+    display: none !important;
+  }
+}
+
 .sl-link-button {
   border-radius: 0.5rem;
   border-width: 1px;

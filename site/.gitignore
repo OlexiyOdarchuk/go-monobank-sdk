@@ -3,6 +3,7 @@ dist/
 .astro/
 # Copied from ../assets/brand, packed and written by scripts/prepare.mjs before every build.
 public/pictures/
+public/animations/
 public/monobank-skill.zip
 public/llms.txt
 public/llms-full.txt

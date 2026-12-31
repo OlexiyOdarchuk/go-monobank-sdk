@@ -22,6 +22,7 @@ on:
       - "examples/**"
       - "skills/**"
       - "assets/brand/**"
+      - "assets/animations/**"
       - "**.go"
       - "go.mod"
       - ".github/workflows/site.yml"

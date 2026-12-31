@@ -5,10 +5,10 @@ template: splash
 hero:
   title: go-monobank-sdk
   tagline: "Work with monobank from your Go program: read statements, take payments, get messages about new operations. An unofficial SDK for every public API of the bank."
+  # A loop without end. The page has the still (`#still`); HeroStop starts it and shows the
+  # button that stops it. Lazy, so that only the picture of the current theme is loaded.
   image:
-    light: ~/assets/brand/go-courier-bare-light.svg
-    dark: ~/assets/brand/go-courier-bare-dark.svg
-    alt: "The Go gopher carrying a payment card"
+    html: '<img class="mono-light-only" src="/go/animations/hero-light.svg#still" alt="Ferris the crab and the Go gopher toss a payment card to each other" width="2050" height="900" loading="lazy" fetchpriority="high"><img class="mono-dark-only" src="/go/animations/hero-dark.svg#still" alt="Ferris the crab and the Go gopher toss a payment card to each other" width="2050" height="900" loading="lazy" fetchpriority="high"><button type="button" class="mono-animation-button" hidden data-stop="Stop" data-play="Play">Play</button>'
   actions:
     - text: First request in 5 minutes
       link: /go/en/start/quick-start/
@@ -21,6 +21,9 @@ hero:
 import { CardGrid, Card, LinkCard } from '@astrojs/starlight/components';
 import TwoWays from '~/components/TwoWays.astro';
 import NextRelease from '~/components/NextRelease.astro';
+import HeroStop from '~/components/HeroStop.astro';
+
+<HeroStop />
 
 ## Install
 
