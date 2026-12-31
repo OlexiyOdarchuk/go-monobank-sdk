@@ -80,8 +80,11 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	if err := c.c.Do(req, &raw, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(raw.ServerKeyID) == "" {
-		_ = seen.Missing("serverKeyId", nil) // asServerKey returns the error
+	switch { // asServerKey returns the error
+	case raw.ServerPubKey == "":
+		_ = seen.Missing("serverPubKey", nil)
+	case strings.TrimSpace(raw.ServerKeyID) == "":
+		_ = seen.Missing("serverKeyId", nil)
 	}
 
 	return raw.asServerKey()

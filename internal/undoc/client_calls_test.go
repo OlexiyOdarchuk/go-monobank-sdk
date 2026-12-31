@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -47,11 +48,15 @@ const (
 	obPaymentJSON   = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
 )
 
+// bankKey is a public key of the form that monobank publishes, as in the tests
+// of package bank.
+const bankKey = "BNDZP+AGoRC+ER1plDSUCHOw2/aBNIocmD2gS/v34/b0iQ1HBo+oS3/f402e3OXA5uCxakSjuxGMP6X0XP9VIUk="
+
 // answers are the bodies of the good answers, by endpoint, or by method where
 // one endpoint has two. An endpoint that is not here answers without a model.
 var answers = map[string]string{
 	"GET /bank/currency": `[{"currencyCodeA":840,"currencyCodeB":980,"date":1700000000,"rateSell":41.5}]`,
-	"GET /bank/sync":     `{"serverKeyId":"SECRET","serverPubKey":"SECRET","serverTimeMsec":1700000000000}`,
+	"GET /bank/sync":     `{"serverKeyId":"SECRET","serverPubKey":"` + bankKey + `","serverTimeMsec":1700000000000}`,
 
 	"GET /personal/client-info":                     clientInfoJSON,
 	"GET /personal/statement/{account}/{from}/{to}": statementJSON,
@@ -308,6 +313,9 @@ func TestClientCalls(t *testing.T) {
 		reports func(where, body string) bool
 		// local is a report that the server has no form for.
 		local bool
+		// anyWarn is an answer that some calls take, some call unparsed and
+		// some say has no field: one that fails gives one warn.
+		anyWarn bool
 	}{
 		"ordinary": {answer: func(_ int, body string, status int) (int, string) { return status, good(body) }},
 		"unknown value": {
@@ -318,6 +326,8 @@ func TestClientCalls(t *testing.T) {
 		},
 		"another type": {answer: with(`"SECRET"`), kind: "unparsed", reports: hasBody},
 		"not JSON":     {answer: with(`<html>SECRET</html>`), kind: "unparsed", reports: hasBody, local: true},
+		"null":         {answer: with(`null`), anyWarn: true},
+		"two values":   {answer: with(`{"SECRET":1} {"SECRET":1}`), anyWarn: true},
 		"cut":          {answer: with(`{"SECRET":`)},
 		"undocumented status": {
 			answer: func(int, string, int) (int, string) { return http.StatusTeapot, `{"SECRET":"SECRET"}` },
@@ -349,6 +359,12 @@ func TestClientCalls(t *testing.T) {
 					assert.NotContains(t, said, "SECRET", name)
 					assert.NotContains(t, said, callID, name)
 				}
+				if tc.anyWarn {
+					assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
+					assert.LessOrEqual(t, len(got.warns), 1, name)
+
+					continue
+				}
 				if tc.reports == nil || !tc.reports(got.where, goodBody(name, got.where)) {
 					assert.Empty(t, got.warns, name)
 
@@ -369,6 +385,88 @@ func TestClientCalls(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// withoutKey is body without its nth key, counted through all its levels, and
+// the path of that key; "" when there are fewer.
+func withoutKey(body string, n int) (without, path string) {
+	var v any
+	_ = json.Unmarshal([]byte(body), &v)
+	var walk func(v any, at string)
+	walk = func(v any, at string) {
+		switch v := v.(type) {
+		case []any:
+			if len(v) > 0 {
+				walk(v[0], at+"[]")
+			}
+		case map[string]any:
+			for _, key := range slices.Sorted(maps.Keys(v)) {
+				if n--; n == 0 {
+					delete(v, key)
+					path = strings.TrimPrefix(at+"."+key, ".")
+				} else {
+					walk(v[key], at+"."+key)
+				}
+			}
+		}
+	}
+	walk(v, "")
+	out, _ := json.Marshal(v)
+
+	return string(out), path
+}
+
+// pagers are the methods that need a field, for the next page, that the answer
+// itself may lack.
+var pagers = map[string]string{
+	"business.Client.StatementAll":      "[].time",
+	"business.Client.ContactsAll":       "hasMore",
+	"business.Client.SearchContactsAll": "hasMore",
+}
+
+// A call that fails because a field did not come gives one warn, which names
+// the field, and no report.
+func TestClientCalls_MissingField(t *testing.T) {
+	csr := certificateRequest(t)
+	whole := callAll(t, csr, true, func(_ int, body string, status int) (int, string) {
+		return status, enumValue.ReplaceAllString(body, "$1")
+	})
+	for n, more := 1, true; more; n++ {
+		more = false
+		answer := func(_ int, body string, status int) (int, string) {
+			if body == "" {
+				return status, ""
+			}
+			without, _ := withoutKey(enumValue.ReplaceAllString(body, "$1"), n)
+
+			return status, without
+		}
+		reporting, plain := callAll(t, csr, true, answer), callAll(t, csr, false, answer)
+		for name, got := range reporting {
+			want := plain[name]
+			assert.Equal(t, want.trace, got.trace, name)
+			assert.Equal(t, want.results, got.results, name)
+			assert.Equal(t, want.err, got.err, name)
+			path := ""
+			if body := goodBody(name, got.where); body != "" {
+				_, path = withoutKey(body, n)
+			}
+			if path == "" {
+				continue
+			}
+			more = true
+			assert.Empty(t, got.reports, "%s without %s", name, path)
+			if got.err == whole[name].err || pagers[name] == path {
+				assert.Empty(t, got.warns, "%s without %s", name, path)
+
+				continue
+			}
+			if assert.Len(t, got.warns, 1, "%s without %s: %s", name, path, got.err) {
+				assert.Contains(t, got.warns[0], ", and "+path+" was missing", name)
+				assert.NotContains(t, got.warns[0], "SECRET", name)
+			}
+		}
 	}
 }
 
@@ -482,6 +580,66 @@ func TestClientCalls_AtOnce(t *testing.T) {
 		"unexpected-status POST /personal/payment/status": true,
 	}, kinds)
 	assert.Len(t, *got, 2)
+}
+
+// brokenBody fails after its text.
+type brokenBody struct{ io.Reader }
+
+func (b brokenBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err == io.EOF {
+		err = errors.New("the connection broke")
+	}
+
+	return n, err
+}
+
+func (brokenBody) Close() error { return nil }
+
+// An answer that was not read to its end is not looked at.
+func TestClientCalls_BrokenBody(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusTeapot} {
+		var h answerer
+		undoc.ResetForTests()
+		c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(&h)),
+			monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
+				body := `{"clientId":7}`
+				if status == http.StatusOK {
+					body = `{"clientId":`
+				}
+
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: brokenBody{strings.NewReader(body)}, Request: r}, nil
+			})))
+		_, err := c.ClientInfo(t.Context())
+		assert.Error(t, err)
+		assert.Empty(t, h.warns, status)
+	}
+}
+
+type doFunc func(*http.Request) (*http.Response, error)
+
+func (f doFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A call that a hook makes with the context of the request has an answer of
+// its own.
+func TestClientCalls_FromAHook(t *testing.T) {
+	got := capture(t)
+	other := monobank.New(monobank.WithLogger(slog.New(slog.DiscardHandler)),
+		monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, `[]` })}))
+	c := personal.New("t", monobank.WithLogger(slog.New(slog.DiscardHandler)),
+		monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) {
+			return http.StatusOK, `{"clientId":"a","accounts":[{"id":"b","type":"zz"}]}`
+		})}),
+		monobank.WithResponseHook(func(r *http.Response, _ error) {
+			req, err := http.NewRequestWithContext(r.Request.Context(), http.MethodGet, "/bank/currency", http.NoBody)
+			require.NoError(t, err)
+			var out any
+			assert.NoError(t, other.Do(req, &out, http.StatusOK))
+		}))
+	_, err := c.ClientInfo(t.Context())
+	require.NoError(t, err)
+	require.Len(t, *got, 1)
+	assert.Equal(t, "GET /personal/client-info", (*got)[0].Where().String())
 }
 
 // FuzzClientCall gives the calls of a client any answer. They end as without
