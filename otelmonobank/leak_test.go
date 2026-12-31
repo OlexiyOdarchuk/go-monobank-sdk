@@ -32,12 +32,12 @@ func spanByTarget(t *testing.T, spans []*recordedSpan, target string) *recordedS
 	t.Helper()
 	for _, s := range spans {
 		for _, kv := range s.attrs {
-			if string(kv.Key) == "http.target" && kv.Value.AsString() == target {
+			if string(kv.Key) == "url.template" && kv.Value.AsString() == target {
 				return s
 			}
 		}
 	}
-	t.Fatalf("no span with http.target %q", target)
+	t.Fatalf("no span with url.template %q", target)
 
 	return nil
 }

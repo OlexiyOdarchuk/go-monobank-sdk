@@ -321,8 +321,13 @@
 
 - **Успішний спан не має статусу `Ok`, а вид спана — `Client`.** Змініть
   панелі та сповіщення, що рахують спани за цими ознаками (#671).
-- **`http.url` і `http.target` містять шаблон маршруту**, а не адресу зі
-  значеннями (#587).
+- **Назви спана й атрибутів — зі стабільної специфікації OpenTelemetry**,
+  старих більше немає: замість `http.method` тепер `http.request.method`,
+  замість `http.status_code` — `http.response.status_code`. Змініть запити,
+  панелі, сповіщення й правила семплювання за таблицею в розділі «Changed»
+  (#685).
+- **Адреса в спані — без значень запиту**: шаблон маршруту в `url.template`
+  і `REDACTED` замість значень в `url.full` (#587, #685).
 
 ### Added
 
@@ -1268,7 +1273,25 @@ monobank-rs.
 - **Увага: вид спана — `Client`, а статус успішного — `Unset`**, як радить
   специфікація OpenTelemetry. `Error` — для збою звʼязку і HTTP-статусу від
   400; відмова банку з `errCode` у відповіді 200 статусу не змінює (#671).
-- **`http.url` і `http.target` містять шаблон маршруту** без query (#587).
+- **Увага: назви спана й атрибутів — зі специфікації OpenTelemetry для
+  HTTP-клієнтів**, без старих поруч (#685). Усі, крім `url.template`, у ній
+  стабільні:
+
+  | `otelmonobank/v1.0.2` | Тепер |
+  |---|---|
+  | назва спана `monobank HTTP GET` | `GET /personal/statement/{account}/{from}/{to}` |
+  | `http.method` | `http.request.method`; для методу поза специфікацією — `_OTHER`, а сам метод у `http.request.method_original` |
+  | `http.url` (адреса зі значеннями, без query) | `url.full`: адреса без query, замість значень — `REDACTED` |
+  | `http.target` (шлях зі значеннями) | `url.template`: шаблон маршруту |
+  | `http.status_code` | `http.response.status_code` |
+  | — | `server.address`, `server.port` |
+  | — | `error.type`: HTTP-статус від 400 або `timeout`, `dns_error`, `tls_error`, `connection_error`, `_OTHER` |
+  | — | `http.request.resend_count`: номер повтору, від 1 |
+  | опис статусу `Not Found` | порожній: причину називає `http.response.status_code` |
+- **Запит, скасований через контекст, — не помилка спана**: статус лишається
+  `Unset`, `error.type` немає. Дедлайн, що минув, — `timeout` (#685).
+- Значень запиту немає ні в назві спана, ні в атрибутах, ні в тексті помилки
+  (#587).
 - `go.opentelemetry.io/otel` оновлено до `v1.48.0`.
 
 ### Deprecated

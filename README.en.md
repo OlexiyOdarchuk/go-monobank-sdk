@@ -1850,9 +1850,13 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 ```
 
 Every HTTP call (retries included) becomes its own span with attributes
-`http.method`, `http.url`, `http.target`, `http.status_code`. The span kind is `Client`; the status is `Error`
+`http.request.method`, `http.response.status_code`, `server.address`, `server.port`, `url.template`,
+`url.full`, `error.type`, `http.request.resend_count`, as the OpenTelemetry conventions name them. A span is
+named `GET /personal/statement/{account}/{from}/{to}`: values in the path are replaced by the route template
+(by `REDACTED` in `url.full`) and the query is left out. The span kind is `Client`; the status is `Error`
 for a transport failure and an HTTP status of 400 and above, and otherwise unset (also for a
-refusal of the bank with an `errCode` in a 200, which the call itself returns). Lives in a separate
+refusal of the bank with an `errCode` in a 200, which the call itself returns, and for a request
+cancelled through its context). Lives in a separate
 sub-module so OTel doesn't get pulled into projects that don't use it.
 
 ### Undocumented behaviour reports
