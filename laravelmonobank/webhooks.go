@@ -191,6 +191,10 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 		return
 	}
 	app.Bare(func(route *routing.Router, _ *config.Config) {
+		// Every receiver has a limit of its own, MaxBodyBytes (1 MiB unless
+		// it is set), and answers 413. A body cut off by Laravel's 2 MiB
+		// would be a 408, which asks the bank to repeat it.
+		route = route.Limits(web.Limits{Body: web.NoLimit})
 		if personalHandler != nil {
 			secret := pathSecret(personalSecret)
 			// The bank checks the address with a GET and sets the webhook

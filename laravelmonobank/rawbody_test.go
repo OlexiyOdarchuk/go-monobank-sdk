@@ -119,6 +119,14 @@ func newRawRoutes(t *testing.T) *rawRoutes {
 	return a
 }
 
+// installmentSign signs body as the bank signs a callback of the test store.
+func installmentSign(body string) string {
+	mac := hmac.New(sha256.New, []byte(installmentSecret))
+	mac.Write([]byte(body))
+
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
 // post sends body to path, signed as signedBody.
 func (a *rawRoutes) post(t *testing.T, path, body, signedBody string) *webtest.Response {
 	t.Helper()
@@ -129,9 +137,7 @@ func (a *rawRoutes) post(t *testing.T, path, body, signedBody string) *webtest.R
 	case acquiringPath:
 		header = map[string]string{"X-Sign": a.acquiring.Sign(t, []byte(signedBody))}
 	case installmentPath:
-		mac := hmac.New(sha256.New, []byte(installmentSecret))
-		mac.Write([]byte(signedBody))
-		header = map[string]string{installment.HeaderSignature: base64.StdEncoding.EncodeToString(mac.Sum(nil))}
+		header = map[string]string{installment.HeaderSignature: installmentSign(signedBody)}
 	}
 
 	return a.client.Do(fromTheBank(http.MethodPost, path, body, header))

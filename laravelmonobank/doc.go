@@ -89,12 +89,12 @@
 //
 // The SDK's handler reads the body itself, JSON too, before Laravel parses
 // it: a signed body that is not valid JSON reaches the handler's OnUnparsed
-// where it has one, and the answer is the handler's. MaxBodyBytes and
-// BodyTimeout in the webhook's options apply: BodyTimeout is for the whole
-// body, 0 means 10 s, a negative value no limit of the handler's own.
-// Laravel's limits apply too, and the one that ends first counts:
+// where it has one, and a request with the right address gets the handler's
+// answer. MaxBodyBytes in the webhook's options limits the size (1 MiB unless
+// it is set), and BodyTimeout the reading of the whole body: 0 means 10 s, a
+// negative value no limit of the handler's own. Laravel's
 // SERVER_BODY_TIMEOUT, how long a body may go without new data (60 s by
-// default, 0 disables it), and the size of a body, 2 MiB by default.
+// default, 0 disables it), applies too, and the earlier one ends the read.
 //
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401 for
 // a missing or wrong signature (or access token), 500 when OnEvent returned
