@@ -440,6 +440,7 @@ func TestDo_errCodeInSuccess(t *testing.T) {
 	}
 	assert.Empty(t, text)
 	assert.Equal(t, "before ", written.String())
+	written.WriteString("something else of the caller's own")
 	assert.JSONEq(t, `{"errCode":"LIMIT","errText":"over the limit"}`, string(answer.Body))
 	require.NoError(t, do(http.MethodGet, io.Discard), "a writer that does not show what it got")
 }

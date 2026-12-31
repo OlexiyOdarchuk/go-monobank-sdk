@@ -287,9 +287,12 @@ func main() {
 This short program stops at once on SIGTERM. In production let the events in
 progress finish, as [`examples/webhook`](examples/webhook) does:
 
-- on SIGTERM call `http.Server.Shutdown` with a timeout longer than
-  `EventTimeout` (30 s by default); with a relay call `Relay.Shutdown` with a
-  timeout of its own before it;
+- on SIGTERM call `http.Server.Shutdown` and then the handler's
+  `WaitForHandlers`, with one context for both that lasts 10 s longer than
+  `EventTimeout` (30 s by default). `WaitForHandlers` waits for the events in
+  progress: over HTTP/2 `Shutdown` does not wait for one whose connection the
+  bank has closed. With a relay call `Relay.Shutdown` before both, with a
+  timeout of its own;
 - after the first signal call the `stop` of `signal.NotifyContext`, so that a
   second signal ends the process at once;
 - set the container's grace period longer than the sum of both timeouts. The
@@ -921,24 +924,23 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   keeps the first 64 KiB of an error body. An empty body where JSON is
   expected gives `ErrEmptyResponse` (204 and endpoints without a
   response body are unchanged).
-- Requests that are safe to repeat are retried by default on 5xx/429: 3
-  attempts including the first, an exponential pause with jitter from
-  500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
-  max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
-  example, when your own `*http.Client` already retries). After a network
-  failure, an answer that breaks off included, only reads and requests with an
-  `Idempotency-Key` are repeated, and if there was no answer at all also the
-  deletes of `business` and `RevokeConsent` and `CancelPayment` of
-  `openbanking`; if no connection could be made, nothing was sent, so any request is. For
-  writes the last part holds only with the standard transport
-  (`*http.Transport`): another one, a wrapper included, may not report its
-  connections. If the outcome of a write is unknown (its answer was lost or
-  cannot be used, a 408, a 5xx), the error says that the operation may have been done: check the state before you
-  repeat it.
+- Requests that are safe to repeat are retried by default on 5xx/429: 3 attempts
+  including the first, an exponential pause with jitter from 500 ms, at most 30
+  s, honoring `Retry-After`. `WithRetry(attempts, base, max)` changes the
+  numbers, `WithRetry(1, 0, 0)` turns retries off (for example, when your own
+  `*http.Client` already retries). After a network failure, an answer that
+  breaks off included, only reads and requests with an `Idempotency-Key` are
+  repeated, and if there was no answer at all also the deletes of `business` and
+  `RevokeConsent` and `CancelPayment` of `openbanking`; if no connection could
+  be made, nothing was sent, so any request is. For writes the last part holds
+  only with the standard transport (`*http.Transport`): another one, a wrapper
+  included, may not report its connections. If the outcome of a write is unknown
+  (its answer was lost or cannot be used, a 408, a 5xx), the error says that the
+  operation may have been done: check the state before you repeat it.
   `installment` has its own client and `installment.WithRetry` with the same
   numbers: it repeats only the calls that read and sends those that create or
-  change something once; `jar` retries `ByLongID` and
-  `ByShortID` itself, see the Jar section.
+  change something once; `jar` retries `ByLongID` and `ByShortID` itself, see
+  the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
 - `WithStatementPacing(d)` — pause between the requests of `personal`
@@ -1297,22 +1299,25 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
-- ServerKey fetches are shared by concurrent requests and throttled:
-  the next one starts no sooner than 30 s after a successful one and 5 s
-  after a failed one. A delivery waits for it up to 3 s and then gets 503,
-  while the fetch goes on (up to 45 s), so the next delivery has the key.
-  The client's limiter (`WithRateLimiter`) does not hold these fetches back;
-  a direct `ServerKey` or `PubKey` call waits for it.
-- Unless deduplication is off, concurrent deliveries of the same
-  transaction run one after another within the process, so `OnEvent`
-  does not run twice. For several replicas use `DedupClaim`
-  (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
-  which the store knows its own lease): an atomic `Claim` in the shared store, then
-  `Complete` or `Release`; a delivery held by another replica gets 503.
-  The store's lease must be longer than `EventTimeout` plus 2 s and
-  shorter than 60 s. An `OnEvent` error releases the key and answers 500;
-  a panic releases it too and then goes on as a panic of the handler
-  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
+- ServerKey fetches are shared by concurrent requests and throttled: the next
+  one starts no sooner than 30 s after a successful one and 5 s after a failed
+  one. A delivery waits for it until 3 s after it arrived and then gets 503,
+  while the fetch goes on (up to 45 s), so the next delivery has the key. The
+  client's limiter (`WithRateLimiter`) does not hold these fetches back; a
+  direct `ServerKey` or `PubKey` call waits for it.
+- Unless deduplication is off, concurrent deliveries of the same transaction
+  run one after another within the process, so `OnEvent` does not run twice.
+  The second waits until 3 s after it arrived (the wait for the key included)
+  and then gets 503. For several replicas use `DedupClaim` (`ClaimDeduper`) or
+  `DedupToken` (`TokenDeduper`, the same with a token by which the store knows
+  its own lease): an atomic `Claim` in the shared store, then `Complete` or
+  `Release`; a delivery held by another replica gets 503. The store's lease
+  must be longer than `EventTimeout` plus 4 s (plus 9 s with a relay) and
+  shorter than 60 s. Each call of the store gets 2 s: when `Has` or `Claim`
+  takes longer, the answer is 503. An `OnEvent` error releases the key and
+  answers 500; a panic releases it too and then goes on as a panic of the
+  handler (`net/http` aborts the response: the connection on HTTP/1.x, the
+  stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
@@ -1347,11 +1352,13 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   body: an error → 500 and another delivery. The older `OnUnknownType` returns
   no error; set at most one of them. Without either the answer is 200 and
   `OnError` gets `ErrUnknownType`.
-- `Options.EventTimeout` (30 s by default) bounds the deduper's check and
-  `OnEvent`. Their context keeps the request's values but is not
-  cancelled with it. The handler answers after `OnEvent`, so
-  `http.Server.Shutdown` waits for it: give `Shutdown` more time than
-  `EventTimeout`.
+- `Options.EventTimeout` (30 s by default) bounds `OnEvent`. Its context keeps
+  the request's values but is not cancelled with it. The time before `OnEvent`
+  is not part of it: up to 3 s after the delivery arrived for the waits and 2 s
+  for the deduper's check, with a relay up to 4 s more for its `Record`. The
+  handler answers after `OnEvent`. When stopping, call `http.Server.Shutdown`,
+  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every
+  webhook and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right
@@ -1381,8 +1388,8 @@ h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onE
 if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
 if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
-// Then srv.Shutdown with a timeout of its own. The container's grace period
-// has to be longer than the sum of both; the defaults of Docker (10 s) and
+// Then srv.Shutdown and h.WaitForHandlers with one timeout of their own. The
+// container's grace period has to be longer than the sum of both; the defaults of Docker (10 s) and
 // Kubernetes (30 s) are too short.
 ```
 

@@ -546,7 +546,9 @@ func (c Client) StatementPacing() time.Duration {
 // and says it only if an earlier attempt of the call ended in one of these
 // ways; so does a failure to connect. For an unusable answer into a Writer the
 // caller has to say it. The error then wraps the [*APIError] or the
-// [*net/url.Error]: use [errors.As], not a type assertion.
+// [*net/url.Error]: use [errors.As], not a type assertion. [os.IsTimeout] and
+// err.(net.Error) are false for it: use [errors.As] with a [net.Error] or
+// errors.Is(err, context.DeadlineExceeded).
 //
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or

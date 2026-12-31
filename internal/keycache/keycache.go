@@ -41,7 +41,9 @@ const (
 	// per request.
 	FailureBackoff = 5 * time.Second
 
-	// RequestWait bounds how long a request waits for a fetch. Mono gives
+	// RequestWait bounds how long a request waits for its key, counted from
+	// its arrival: a load and a refresh share it, and with them the wait for
+	// a concurrent delivery (keylock.Limit). Mono gives
 	// the receiver 5 s to answer a personal webhook; the wait has to leave
 	// time for verification and the callback.
 	RequestWait = 3 * time.Second
@@ -155,9 +157,9 @@ func (c *Cache[T]) Mark() uint64 {
 // soon. It returns [ErrThrottled] when no fetch started after mark can
 // be had now (including when the only one to join had started before
 // mark), the fetch error, ctx's error if ctx ended first, or
-// [context.DeadlineExceeded] after [RequestWait]. Whatever
+// [context.DeadlineExceeded] [RequestWait] after arrived. Whatever
 // it returns, [Cache.Get] holds the newest key there is.
-func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) error {
+func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, arrived time.Time, fetch Fetcher[T]) error {
 	c.mu.Lock()
 	if c.val != nil && c.valSeq > mark {
 		c.mu.Unlock()
@@ -175,7 +177,7 @@ func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) e
 	}
 	c.mu.Unlock()
 
-	if err := c.wait(ctx, cl, c.requestWait()); err != nil {
+	if err := c.wait(ctx, cl, c.left(arrived)); err != nil {
 		return err
 	}
 	if cl.seq <= mark {
@@ -188,12 +190,13 @@ func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) e
 }
 
 // Load returns the cached key, fetching it first if none is cached.
-// Concurrent first callers share one fetch. Within [FailureBackoff] of
+// Concurrent first callers share one fetch, which the caller waits for until
+// [RequestWait] after arrived, when its request came. Within [FailureBackoff] of
 // a failed fetch it returns [ErrBackoff] instead of fetching again.
 // A successful fetch here opens the same [RefreshInterval] window as a
 // refresh, so a caller that has just loaded the key does not refresh
 // it again straight away.
-func (c *Cache[T]) Load(ctx context.Context, fetch Fetcher[T]) (*T, error) {
+func (c *Cache[T]) Load(ctx context.Context, arrived time.Time, fetch Fetcher[T]) (*T, error) {
 	c.mu.Lock()
 	if v := c.val; v != nil {
 		c.mu.Unlock()
@@ -210,7 +213,7 @@ func (c *Cache[T]) Load(ctx context.Context, fetch Fetcher[T]) (*T, error) {
 		cl = c.startLocked(ctx, fetch, time.Now().Add(c.fetchLimit()))
 	}
 	c.mu.Unlock()
-	if err := c.wait(ctx, cl, c.requestWait()); err != nil {
+	if err := c.wait(ctx, cl, c.left(arrived)); err != nil {
 		return nil, err
 	}
 	if v := c.Get(); v != nil {
@@ -249,12 +252,15 @@ func (c *Cache[T]) Warm(ctx context.Context, fetch Fetcher[T]) error {
 	return c.wait(ctx, cl, wait)
 }
 
-func (c *Cache[T]) requestWait() time.Duration {
+// left is how long a request that came at arrived may still wait; at least
+// a moment, as 0 is no limit for wait.
+func (c *Cache[T]) left(arrived time.Time) time.Duration {
+	limit := RequestWait
 	if c.Wait > 0 {
-		return c.Wait
+		limit = c.Wait
 	}
 
-	return RequestWait
+	return max(limit-time.Since(arrived), 1)
 }
 
 func (c *Cache[T]) fetchLimit() time.Duration {
