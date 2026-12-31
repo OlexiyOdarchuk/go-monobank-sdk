@@ -81,10 +81,13 @@ func TestCouldNotConnect_standardTransport(t *testing.T) {
 		used.TLSNextProto = next
 		try(1, d, client)
 	}
+	// nil is the client that New builds.
 	http.DefaultTransport = tr
 	try(3, d, &http.Client{})
+	try(3, d, nil)
 	http.DefaultTransport = roundTripFunc(tr.RoundTrip)
 	try(1, d, &http.Client{})
+	try(1, d, nil)
 }
 
 // With another transport a write has one attempt.

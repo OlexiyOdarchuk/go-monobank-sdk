@@ -24,8 +24,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -395,8 +397,8 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // are sent once, whatever this option says.
 //
 // Each attempt has its own timeout (that of the client of [WithHTTPClient],
-// 30 s by default), so bound the whole call with a context deadline. Without
-// one it takes at most attempts * timeout + (attempts-1) * maxDelay: 150 s
+// 60 s by default), so bound the whole call with a context deadline. Without
+// one it takes at most attempts * timeout + (attempts-1) * maxDelay: 240 s
 // with the defaults.
 //
 // A pause that would last until the context's deadline or longer is not
@@ -438,9 +440,11 @@ func WithUserAgentPrefix(app string) Option {
 
 // Client is the installment API client. Build one via [New].
 type Client struct {
-	h       *http.Client
-	baseURL string
-	storeID string
+	h *http.Client
+	// connections says whether h reports its connections, see [notsent.Reports].
+	connections func() bool
+	baseURL     string
+	storeID     string
 	// secret is behind a pointer to a string because fmt prints such
 	// a pointer as an address for every verb, also where the Client
 	// is printed as a plain value without its methods.
@@ -487,7 +491,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
-		h:         &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		h:         &http.Client{Transport: transport.Default, Timeout: transport.Timeout, CheckRedirect: noRedirect},
 		baseURL:   BaseURLProduction,
 		storeID:   storeID,
 		secret:    &secret,
@@ -504,6 +508,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidBaseURL, problem)
 	}
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
+	c.connections = notsent.Reports(c.h)
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
@@ -758,12 +763,17 @@ func (c *Client) post(ctx context.Context, path, accept string, in any, wantStat
 		policy = retry.Policy{} // one attempt
 	}
 
-	return policy.Run(ctx, func() error { return c.attempt(ctx, path, accept, body, wantStatus, read) })
+	var call notsent.Call
+
+	return call.End(policy.Run(ctx, func() error { return c.attempt(ctx, &call, path, accept, body, wantStatus, read) }))
 }
 
 // attempt is one request of post. A failure that may pass by itself is a
 // [*retry.Transient].
-func (c *Client) attempt(ctx context.Context, path, accept string, body []byte, wantStatus []int, read func(*http.Response) error) error {
+func (c *Client) attempt(
+	ctx context.Context, call *notsent.Call, path, accept string, body []byte, wantStatus []int,
+	read func(*http.Response) error,
+) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
@@ -776,7 +786,7 @@ func (c *Client) attempt(ctx context.Context, path, accept string, body []byte, 
 	// No idempotency key, so the transport must not repeat it. That holds
 	// for a read too: its repeats are counted by the policy.
 	noretry.DisableReplay(req)
-	resp, err := c.h.Do(req)
+	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
 		err = fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
 		if ctx.Err() != nil {

@@ -568,10 +568,12 @@ func (c Client) StatementPacing() time.Duration {
 // request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
-		return c.do(&progress{}, req, v, expectedStatusCodes)
+		p := progress{}
+
+		return p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	}
 	p := progress{ctx: req.Context(), stage: "the client refused the request"}
-	err := c.do(&p, req, v, expectedStatusCodes)
+	err := p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	if err != nil {
 		// Counts only if no attempt reached the transport, see attempt.
 		notsent.Report(p.ctx, err, p.stage)
@@ -589,6 +591,8 @@ type progress struct {
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
+	// call is what [NotSent] will say of the error.
+	call notsent.Call
 	// errorMessage reads the message of an error body, if the API has its own
 	// way to spell it.
 	errorMessage errmessage.Reader
@@ -622,6 +626,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
+	if err := c.checkToken(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -849,7 +859,13 @@ func (c *Client) attempt(
 	if c.onReq != nil {
 		c.onReq(req)
 	}
-	if err := checkRequestHeaders(req); err != nil {
+	err := checkRequestHeaders(req)
+	if err == nil {
+		if err = req.Context().Err(); err != nil {
+			p.stage = "the context had ended"
+		}
+	}
+	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -888,6 +904,7 @@ func (c *Client) attempt(
 	start := time.Now()
 	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
+	p.call.Attempted(rawErr, conn, c.connections)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
 	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
@@ -898,7 +915,7 @@ func (c *Client) attempt(
 	}
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
-	err := redactError(rawErr, req.URL)
+	err = redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		hookErr := err
@@ -1123,6 +1140,25 @@ func addPathPrefix(u, base *url.URL) error {
 		return fmt.Errorf("%w: base URL path: %v", ErrInvalidURL, err)
 	}
 	u.Path, u.RawPath = p, escaped
+
+	return nil
+}
+
+// checkToken refuses a token that cannot be one before the call takes a slot
+// of the limiter. Only an authorizer that does nothing but set a token is
+// asked: another one may sign, which belongs to an attempt.
+func (c *Client) checkToken(req *http.Request) error {
+	if c.auth == nil {
+		return nil
+	}
+	switch (*c.auth).(type) {
+	case auth.Personal, interface{ OnlySetsToken() }:
+		probe := req.WithContext(req.Context())
+		probe.Header = http.Header{}
+		if err := (*c.auth).SetAuth(probe); err != nil {
+			return fmt.Errorf("SetAuth: %w", err)
+		}
+	}
 
 	return nil
 }

@@ -160,7 +160,17 @@ func walk(t *testing.T, clients map[string]any, want error) {
 	assert.NotZero(t, methods)
 }
 
-// noNetwork fails the test on a request, which ends the walk.
+// noSlot fails the test when a call takes a slot of the limiter.
+type noSlot struct{ t *testing.T }
+
+func (l noSlot) Wait(context.Context) error {
+	l.t.Error("the limiter was asked")
+
+	return errors.New("asked")
+}
+
+// noNetwork fails the test on a request, which ends the walk, and on a call
+// that takes a slot of the limiter.
 func noNetwork(t *testing.T) monobank.Option {
 	doer := monobank.WithHTTPDoer(doFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("%s %s was sent", r.Method, r.URL)
@@ -171,6 +181,7 @@ func noNetwork(t *testing.T) monobank.Option {
 	return func(c *monobank.Client) {
 		doer(c)
 		monobank.WithRetry(1, 0, 0)(c)
+		monobank.WithRateLimiter(noSlot{t})(c)
 	}
 }
 

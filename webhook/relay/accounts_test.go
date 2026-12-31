@@ -141,6 +141,41 @@ func TestClientInfoTimeoutOfTheClientIsReportedAsItIs(t *testing.T) {
 	})
 }
 
+// A limiter that refuses a wait past the 3 s reads as them running out.
+func TestClientInfoRefusedByTheLimiterTookTooLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spent := monobank.NewLimiter(time.Minute, 1)
+		require.NoError(t, spent.Wait(t.Context()))
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("client-info: %w", spent.Wait(ctx))
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		start := time.Now()
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Less(t, time.Since(start), accountsWait)
+		assert.Contains(t, log.text(), "took too long")
+	})
+}
+
+// A pause that was refused after a failure is reported with that failure.
+func TestClientInfoFailureBeforeARefusedWaitIsReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spent := monobank.NewLimiter(time.Minute, 1)
+		require.NoError(t, spent.Wait(t.Context()))
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("%w: %w", spent.Wait(ctx), errors.New("connection reset"))
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Contains(t, log.text(), "connection reset")
+		assert.NotContains(t, log.text(), "took too long")
+	})
+}
+
 func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {

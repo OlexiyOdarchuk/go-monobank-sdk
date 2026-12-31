@@ -78,15 +78,16 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -485,6 +486,7 @@ func WithUserAgentPrefix(app string) Option {
 // Build one via [New]. No authorization — both endpoints are public.
 type Client struct {
 	h                    *http.Client
+	connections          func() bool // whether h reports its connections, see [notsent.Reports]
 	apiBase              string
 	sendBase             string
 	allowInsecureBaseURL bool
@@ -504,7 +506,7 @@ type Client struct {
 // [WithUserAgentPrefix] was given a value that cannot be sent.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
-		h:         &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
+		h:         &http.Client{Transport: transport.Default, Timeout: transport.Timeout, CheckRedirect: noRedirect},
 		apiBase:   defaultAPIBaseURL,
 		sendBase:  defaultSendBaseURL,
 		retry:     retry.Default,
@@ -530,6 +532,8 @@ func New(opts ...Option) (*Client, error) {
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
+	c.connections = notsent.Reports(c.h)
+
 	return c, nil
 }
 
@@ -580,13 +584,14 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrEmptyJarID
 	}
 	var info *Info
+	var call notsent.Call
 	err := c.retry.Run(ctx, func() (err error) {
-		info, err = c.byLongID(ctx, longJarID)
+		info, err = c.byLongID(ctx, &call, longJarID)
 
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, call.End(err)
 	}
 
 	return info, nil
@@ -595,7 +600,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 // byLongID is one attempt of [Client.ByLongID]. It returns a
 // [*retry.Transient] for the failures worth another attempt, and the
 // bank's answer as it is for the rest.
-func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) {
+func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID string) (*Info, error) {
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
 	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
@@ -604,7 +609,7 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := c.h.Do(req)
+	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
 		return nil, networkFailure(ctx, scrubURL(err, u, safeURL, longJarID))
 	}
@@ -768,13 +773,14 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
 	var info *SendInfo
+	var call notsent.Call
 	err = c.retry.Run(ctx, func() (err error) {
-		info, err = c.byShortID(ctx, body)
+		info, err = c.byShortID(ctx, &call, body)
 
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, call.End(err)
 	}
 
 	return info, nil
@@ -784,7 +790,7 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 // and its body reader anew: a reader that an earlier attempt consumed
 // would send an empty body. It returns a [*retry.Transient] for the failures
 // worth another attempt, and the bank's answer as it is for the rest.
-func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) {
+func (c *Client) byShortID(ctx context.Context, call *notsent.Call, body []byte) (*SendInfo, error) {
 	u := c.sendBase + "/api/handler"
 	safeURL := redact.URL(c.sendBase) + "/api/handler"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
@@ -794,7 +800,7 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.h.Do(req)
+	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
 		return nil, networkFailure(ctx, scrubURL(err, u, safeURL))
 	}
