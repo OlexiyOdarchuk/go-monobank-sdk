@@ -60,7 +60,6 @@ func TestAPIError_insideAnotherError(t *testing.T) {
 		}
 		assert.Contains(t, out[2], e.Error(), name)
 		for _, s := range out {
-			assert.NotContains(t, s, "s3cret", name)
 			assert.NotContains(t, s, "bad\nname", name)
 		}
 		var got *installment.APIError

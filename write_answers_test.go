@@ -192,12 +192,16 @@ func TestEveryWrite_answers(t *testing.T) {
 		}
 		// Of a method that returns only an error (decision of 2026-12-31): a 200
 		// is a success, unless a JSON object in it has an errCode.
-		errCode, noErrCode := okOrNoted, okOrNoted
+		errCode, noErrCode, unusable := okOrNoted, okOrNoted, noted
 		if w.noData {
-			errCode, noErrCode = noted, ok
+			errCode, noErrCode, unusable = noted, ok, ok
 			if status == http.StatusNoContent {
 				errCode = ok
 			}
+		}
+		empty := unusable
+		if name == "acquiring.POSTransactionCancelWithResponse" {
+			empty = ok // the spec gives its 200 no body
 		}
 		for kind, tc := range map[string]struct {
 			list []reply
@@ -213,8 +217,8 @@ func TestEveryWrite_answers(t *testing.T) {
 			"blank errCode":    {[]reply{{0, `{"errCode":" "}`, false}}, noErrCode},
 			"errCode in text":  {[]reply{{0, `"errCode"`, false}}, noErrCode},
 			"errCode in list":  {[]reply{{0, `[{"errCode":"X"}]`, false}}, noErrCode},
-			"empty":            {[]reply{{0, "", false}}, noErrCode},
-			"page":             {[]reply{{0, "<html>", false}}, noErrCode},
+			"empty":            {[]reply{{0, "", false}}, empty},
+			"page":             {[]reply{{0, "<html>", false}}, unusable},
 			"lost":             {[]reply{{lost, "", false}}, noted},
 			"lost, then a 403": {[]reply{{lost, "", false}, {403, "", false}}, noted},
 			"lost, then a 429": {[]reply{{lost, "", false}, {429, "", false}}, noted},

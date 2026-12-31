@@ -524,14 +524,14 @@ func (c Client) StatementPacing() time.Duration {
 // io.Writer mode the Writer has by then received the bytes up to the
 // limit.
 //
-// If such a body breaks off, the call is retried as after any failure of the
-// network, see [WithRetry]. A Writer gets the body of the last attempt only if
-// it has Len() int and Truncate(int), as [bytes.Buffer] does; one without them
-// that has already received a part gets the error instead. A type that embeds
-// a bytes.Buffer is truncated as well, but state of its own is not reset. A
-// request that changes something (not GET, HEAD, OPTIONS or a read-only POST)
-// succeeds if the part that came is a whole JSON object, list or string,
-// except into a Writer.
+// If such a body breaks off, the call is retried as after any failure of
+// the network, see [WithRetry]. A Writer gets the body of the last attempt
+// only if it has Len() int and Truncate(int), as [bytes.Buffer] does; one
+// without them that has already received a part gets the error instead. A
+// type that embeds a bytes.Buffer is truncated as well, but state of its
+// own is not reset. A request that changes something (not GET, HEAD,
+// OPTIONS or a read-only POST) succeeds if the part that came is a whole
+// JSON object, list or string, except into a Writer.
 //
 // The error of a request that changes something says once that the operation
 // may have been done, unless the bank refused it or [NotSent] is true: after
@@ -860,11 +860,12 @@ type rules struct {
 	ownWords bool
 }
 
-// attempt sends req once. route is the request URL without the base
-// URL's path prefix. A failure worth another attempt is a
-// [*retry.Transient]: a transient status if r.retry, a failure of the
-// network if r.repeat (r.again if the answer broke off), and a failure to connect whatever the request, one
-// that is sent once included, if the transport can be relied on to report it.
+// attempt sends req once. route is the request URL without the base URL's
+// path prefix. A failure worth another attempt is a [*retry.Transient]: a
+// transient status if r.retry, a failure of the network if r.repeat
+// (r.again if the answer broke off), and a failure to connect whatever the
+// request, one that is sent once included, if the transport can be relied
+// on to report it.
 func (c *Client) attempt(
 	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
 ) error {

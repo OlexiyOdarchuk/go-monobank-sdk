@@ -101,12 +101,13 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 // in the order of the request, is the one named.
 //
 // The request takes no idempotency key and is sent once, unless
-// [monobank.WithUnsafeRetries] is set. A 200 whose body
-// cannot be read to the end (it breaks off, the deadline passes, it is
-// longer than [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result, its status or one of the counts, is
-// an error wrapping [ErrOutcomeUnknown]: the payslips may have been
-// loaded, so read [Client.ImportStatus] before sending them again. A
-// missing part also wraps [monobank.ErrEmptyResponse].
+// [monobank.WithUnsafeRetries] is set. A 200 whose body cannot be read to
+// the end (it breaks off, the deadline passes, it is longer than
+// [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result,
+// its status or one of the counts, is an error wrapping
+// [ErrOutcomeUnknown]: the payslips may have been loaded, so read
+// [Client.ImportStatus] before sending them again. A missing part also
+// wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/batchUploadPayslips
 func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error) {
 	if in == nil {
@@ -265,12 +266,12 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 // request made.
 //
 // The request takes no idempotency key and is sent once, unless
-// [monobank.WithUnsafeRetries] is set. A 200 whose body
-// cannot be read to the end (it breaks off, the deadline passes, it is
-// longer than [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result, its status or employeesSent, is an
-// error wrapping [ErrOutcomeUnknown]: the payslips may have been sent, so
-// read [Client.ImportStatus] before sending again. A missing part also
-// wraps [monobank.ErrEmptyResponse].
+// [monobank.WithUnsafeRetries] is set. A 200 whose body cannot be read to
+// the end (it breaks off, the deadline passes, it is longer than
+// [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result,
+// its status or employeesSent, is an error wrapping [ErrOutcomeUnknown]:
+// the payslips may have been sent, so read [Client.ImportStatus] before
+// sending again. A missing part also wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/sendToMobile
 func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*SendResult, error) {
 	if err := checkPayslipPeriod(period); err != nil {

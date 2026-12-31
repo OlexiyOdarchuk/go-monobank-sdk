@@ -475,6 +475,12 @@ func TestUnusableAnswer_ofAWrite(t *testing.T) {
 			assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 		}
 	}
+	accepted := answerOf(http.StatusAccepted, nil, `{"a":1}`)
+	get := callClass{method: http.MethodGet}
+	var answer *APIError
+	err := accepted.Do(get.request(t, t.Context()), nil)
+	require.ErrorAs(t, err, &answer)
+	assert.Equal(t, answer.Error(), err.Error())
 }
 
 // onlyWriter is a writer that cannot take back what it got.

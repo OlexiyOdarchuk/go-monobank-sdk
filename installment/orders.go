@@ -176,9 +176,9 @@ func mayBeDone(err error) error {
 }
 
 // readBeforeRepeat adds to the error of a call that changes an order, if it
-// [mayHaveWorked], that the bank may have done the work, so that a caller who sees
-// only the text does not repeat the call. Other errors are returned as they
-// are.
+// [mayHaveWorked], that the bank may have done the work, so that a caller
+// who sees only the text does not repeat the call. Other errors are
+// returned as they are.
 func readBeforeRepeat(err error, done string) error {
 	if !mayHaveWorked(err) {
 		return err

@@ -238,18 +238,18 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // counts as missing. The cause is wrapped too, so errors.Is also
 // matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
-// The status says the bank accepted the request, so this error does
-// not mean that nothing happened. Its absence does not mean that
-// either: a request that timed out or got a 5xx may have been carried
-// out as well. The methods that change an order say what to do then, and
-// this error of [Client.ConfirmOrder], [Client.RejectOrder] and
-// [Client.ReturnOrder] says it in its text: read the state of the order
-// before repeating the call. Of the other calls that create or cancel something
-// it says that the operation may have been done. A lost answer and an
-// [*APIError] with a status of 408, 5xx or 2xx, one the spec does not name, say
-// the same. An answer whose JSON object came whole before the connection broke
-// is no error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart]
-// and has an errCode. A call that only reads is repeated after an answer that
+// The status says the bank accepted the request, so this error does not
+// mean that nothing happened. Its absence does not mean that either: a
+// request that timed out or got a 5xx may have been carried out as well.
+// The methods that change an order say what to do then, and this error of
+// [Client.ConfirmOrder], [Client.RejectOrder] and [Client.ReturnOrder] says
+// it in its text: read the state of the order before repeating the call. Of
+// the other calls that create or cancel something it says that the
+// operation may have been done. A lost answer and an [*APIError] with a
+// status of 408, 5xx or 2xx, one the spec does not name, say the same. An
+// answer whose JSON object came whole before the connection broke is no
+// error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart] and
+// has an errCode. A call that only reads is repeated after an answer that
 // broke off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
