@@ -164,7 +164,8 @@ type answer struct {
 func (c *Client) send(req *http.Request, also ...int) (a answer, err error) {
 	ctx, seen := undocopt.Watch(req.Context())
 	var b answerBody
-	err = c.c.Do(req.WithContext(ctx), &b, append(also, http.StatusOK)...)
+	*req = *req.WithContext(ctx) // the same request: some marks are for one
+	err = c.c.Do(req, &b, append(also, http.StatusOK)...)
 	if b.arrived {
 		return answer{b.Bytes(), err, seen}, nil
 	}

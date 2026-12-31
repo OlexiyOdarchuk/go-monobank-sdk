@@ -85,8 +85,7 @@ func SensitiveEnum[T ~string](r *Registry, values ...T) {
 // number as it was written. Nothing of the value is kept, nor its type,
 // when t is a [SensitiveEnum], or when the field has a name in
 // sensitiveNames, marked or not.
-//
-// Inside such a field the path ends at the field.
+// A hidden field is always shown as a string.
 func (r *Registry) EnumHit(t reflect.Type, path Path, value string, got JSONType) EnumHit {
 	path = path.shown()
 	if r.withheld(t, path.String()) {

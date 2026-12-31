@@ -30,7 +30,7 @@ func (p Path) with(seg string) Path {
 }
 
 // shown is p up to the first field of sensitiveNames, with the lists right
-// after it: nothing inside a hidden field is named.
+// after it: a hidden field is always shown as a string.
 func (p Path) shown() Path {
 	i := slices.IndexFunc(p.segs, sensitiveKey) + 1
 	if i == 0 {

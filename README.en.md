@@ -1770,8 +1770,8 @@ sub-module so OTel doesn't get pulled into projects that don't use it.
 
 The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
 package sets what the SDK does when monobank answers in a way its documentation does not
-describe: a body that does not decode, an unknown enum value, an undocumented status or error
-body, a new field. Reports come from the clients of `bank`, `personal`, `corporate`, `business`, `acquiring` and
+describe: a body that does not decode, an unknown enum value, or an undocumented status or error
+body. Reports come from the clients of `bank`, `personal`, `corporate`, `business`, `acquiring` and
 `openbanking`, and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
 `business`), the latter only for events with a valid signature. The clients of
 `installment` and `jar` **do not make them yet**. A report changes neither the result of a call nor
@@ -1814,7 +1814,9 @@ not a release, a client with a base URL set by the application (also the same on
 keys do not come from the SDK's own client. Reports of `business` webhooks and `installment`
 callbacks are never sent: the application gives the secret that they are checked with, so the
 event may not be the bank's. The warning and `OnReport` still work for them. A report with an endpoint or a field name outside
-the list shared with the server is not sent either.
+the list shared with the server is not sent either. Production Open Banking needs a client
+certificate, so its HTTP client is always a changed one and its reports are never sent; the
+warning and `OnReport` work.
 
 `Config.OnReport` gives the reports to your code, with or without `Autoreport`;
 `monobanktest.CaptureReports(t)` gives them to a test.

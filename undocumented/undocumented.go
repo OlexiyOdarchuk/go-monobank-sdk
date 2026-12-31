@@ -82,7 +82,9 @@ type Config struct {
 	// client, of a webhook receiver whose keys do not come from the SDK's own
 	// client, of a webhook of business or a callback of installment, or with a
 	// part the server does not know, such as an endpoint that is not in its
-	// list.
+	// list. Production Open Banking needs a client certificate, so its HTTP
+	// client is always a changed one and its reports are never sent; the warn
+	// and OnReport work.
 	//
 	// The application gives the secrets that business and installment check,
 	// so such an event may be its own and not the bank's. The warn and
@@ -121,7 +123,8 @@ const (
 	// UnexpectedStatus is a status, or an error body, the spec does not
 	// list.
 	UnexpectedStatus Kind = "unexpected-status"
-	// NewField is a field the SDK's model does not have.
+	// NewField is a field the SDK's model does not have. No report has this
+	// kind yet.
 	NewField Kind = "new-field"
 )
 
