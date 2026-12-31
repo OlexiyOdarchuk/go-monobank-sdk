@@ -58,9 +58,10 @@ type APIOptions struct {
 	//
 	// Its host and port are written as for a target registered over HTTP: a
 	// DNS name in ASCII (its xn-- form), without "_", or an IP address in
-	// canonical form, and no empty port or one with a leading zero. Plain http, a private
-	// address and any port are allowed. [New] also refuses an address with a
-	// backslash, text that is not UTF-8 or a path segment "." or "..".
+	// canonical form, and no empty port or one with a leading zero. Plain
+	// http, a private address and any port are allowed. [New] also refuses an
+	// address with a backslash, text that is not UTF-8 or a path segment "."
+	// or "..".
 	IngressURL string
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When

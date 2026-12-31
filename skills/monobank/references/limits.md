@@ -64,8 +64,8 @@ money or create something that can be paid, Open Banking consents, and a few mor
 godoc says so. The three
 business calls with an Idempotency-Key are retried.
 
-A timeout or an unusable success response can leave a write's outcome unknown; the error of
-the latter says "may have been done".
+A lost answer, a timeout, a 408, a 5xx or an unusable success response leaves a write's outcome
+unknown; the error says that it may have been done. Unwrap the `*monobank.APIError` with the standard errors package.
 For a business payment generate a key with `business.NewIdempotencyKey` once,
 store it with the logical payment and pass it to `business.Client.PreparePayment`.
 Reuse that key only for the same operation. Reconcile with

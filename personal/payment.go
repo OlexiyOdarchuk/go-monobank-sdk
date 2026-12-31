@@ -350,17 +350,16 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
-// [*monobank.APIError] with a 4xx status other than 408 and 429 means the bank
-// refused this
-// request. After any other error, a timeout, a 5xx or an answer that
-// cannot be decoded included, the payment may have been created.
-// Repeating the call with the same ExternalID is then safe: the bank
-// refuses a repeated externalId of the same client for 24 hours
+// [*monobank.APIError] with a 4xx status other than 408 and 429 means the
+// bank refused this request. After any other error, a timeout, a 5xx or an
+// answer that cannot be decoded included, the payment may have been
+// created. Repeating the call with the same ExternalID is then safe: the
+// bank refuses a repeated externalId of the same client for 24 hours
 // ("Повторний externalId того самого клієнта протягом 24 годин
 // відхиляється"), so there is no second payment within that time. The
-// refusal is a 400 with "duplicate externalId", or possibly one saying
-// that a payment already awaits confirmation, which the spec lists under
-// 400 too ("вже є платіж, що очікує підтвердження").
+// refusal is a 400 with "duplicate externalId", or possibly one saying that
+// a payment already awaits confirmation, which the spec lists under 400 too
+// ("вже є платіж, що очікує підтвердження").
 //
 // A 4xx on a repeat refuses only the repeat: the earlier request may
 // have created the payment. Do not switch to a new ExternalID because of

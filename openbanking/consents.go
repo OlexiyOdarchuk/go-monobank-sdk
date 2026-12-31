@@ -238,18 +238,19 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // [Client.ConsentStatus] if you need certainty.
 //
 // By default the request is repeated after a 5xx and after an attempt that
-// got no answer ([monobank.WithRetry]). The first attempt may revoke the consent
-// all the same, and the repeated one then gets a 4xx for a consent that is already
-// revoked. So when a repeated attempt ends in a 4xx, RevokeConsent
-// reads [Client.ConsentStatus]: [ConsentTerminatedByTPP] is success,
-// any other status returns the bank's 4xx, and a failed read returns
-// an error wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError]
-// and the read's error. An id set with [ContextWithRequestID] goes with the
-// DELETE; the read has its own. A 404 of that
-// read, after a 404 with an empty body or a JSON object too, is success. A 4xx is returned
-// as it is on the first attempt and after attempts refused with 429.
-// After any other error, a timeout or a 5xx included, the consent may or may
-// not have been revoked: read its status before acting.
+// got no answer ([monobank.WithRetry]). The first attempt may revoke the
+// consent all the same, and the repeated one then gets a 4xx for a consent
+// that is already revoked. So when a repeated attempt ends in a 4xx,
+// RevokeConsent reads [Client.ConsentStatus]: [ConsentTerminatedByTPP] is
+// success, any other status returns the bank's 4xx, and a failed read
+// returns an error wrapping [ErrOutcomeUnknown], the 4xx
+// [monobank.APIError] and the read's error. An id set with
+// [ContextWithRequestID] goes with the DELETE; the read has its own. A 404
+// of that read, after a 404 with an empty body or a JSON object too, is
+// success. A 4xx is returned as it is on the first attempt and after
+// attempts refused with 429. After any other error, a timeout or a 5xx
+// included, the consent may or may not have been revoked: read its status
+// before acting.
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 	if badID(consentID) {
 		return ErrEmptyID

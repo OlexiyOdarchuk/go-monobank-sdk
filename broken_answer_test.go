@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -195,7 +201,6 @@ func TestIdempotencyKey_refusalAfterAnAttempt(t *testing.T) {
 		{keyed, []int{429, 403}, false},
 		{keyed, []int{429, 502, 502}, false}, // says itself that it is open
 		{callClass{method: http.MethodGet}, []int{502, 404}, false},
-		{callClass{method: http.MethodDelete}, []int{502, 404}, false}, // has no key to repeat it with
 	} {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +247,194 @@ func TestDo_unexpectedSuccess(t *testing.T) {
 	}
 }
 
+// A write whose outcome is open says so once, whatever ends the call (#633).
+func TestDo_openOutcome(t *testing.T) {
+	const (
+		earlier = mayBeDoneNote + " by an earlier attempt"
+		sameKey = ": repeat it only with the same Idempotency-Key"
+		refused = 0  // the connection fails
+		lost    = -1 // the server got the request and dropped the connection
+	)
+	get, put, del := callClass{method: http.MethodGet}, callClass{method: http.MethodPut, body: true}, callClass{method: http.MethodDelete}
+	post, unsafe := callClass{method: http.MethodPost, body: true}, callClass{method: http.MethodPost, body: true, unsafe: true}
+	keyed := callClass{method: http.MethodPost, body: true, key: true}
+	for _, tc := range []struct {
+		class   callClass
+		answers []int
+		note    string
+	}{
+		{post, []int{408}, mayBeDoneNote},
+		{post, []int{502}, mayBeDoneNote},
+		{post, []int{501}, mayBeDoneNote},
+		{post, []int{lost}, mayBeDoneNote},
+		{post, []int{refused, lost}, mayBeDoneNote},
+		{post, []int{429}, ""},
+		{post, []int{404}, ""},
+		{post, []int{refused, refused, refused}, ""},
+		{keyed, []int{408}, mayBeDoneNote + sameKey},
+		{keyed, []int{502, 502, 502}, mayBeDoneNote + sameKey},
+		{keyed, []int{lost, lost, lost}, mayBeDoneNote + sameKey},
+		{keyed, []int{502, refused, refused}, earlier + sameKey},
+		{keyed, []int{lost, refused, refused}, earlier + sameKey},
+		{keyed, []int{lost, 429, 429}, earlier + sameKey},
+		{keyed, []int{refused, 502, 403}, earlier + sameKey},
+		{keyed, []int{refused, 403}, ""},
+		{keyed, []int{429, 429, 429}, ""},
+		{put, []int{lost}, mayBeDoneNote},
+		{put, []int{502, 400}, earlier},
+		{put, []int{503, 429, 429}, earlier},
+		{put, []int{502, refused, refused}, earlier},
+		{put, []int{429, 400}, ""},
+		{put, []int{429, 502, 408}, mayBeDoneNote},
+		{unsafe, []int{502, 409}, earlier},
+		{unsafe, []int{502, 429, 429}, earlier},
+		{del, []int{502, 404}, earlier},
+		{get, []int{502, 502, 502}, ""},
+		{get, []int{lost, lost, lost}, ""},
+		{get, []int{502, 404}, ""},
+	} {
+		name := fmt.Sprintf("%s key=%v unsafe=%v %v", tc.class.method, tc.class.key, tc.class.unsafe, tc.answers)
+		var tries atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			status := tc.answers[tries.Load()-1]
+			if status == lost {
+				panic(http.ErrAbortHandler)
+			}
+			w.WriteHeader(status)
+		}))
+		dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if tc.answers[tries.Add(1)-1] == refused {
+				return nil, syscall.ECONNREFUSED
+			}
+
+			return new(net.Dialer).DialContext(ctx, network, addr)
+		}
+		c := tc.class.client(WithBaseURL(srv.URL),
+			WithHTTPClient(&http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}}))
+		err := c.Do(tc.class.request(t, t.Context()), nil)
+		srv.Close()
+
+		require.Error(t, err, name)
+		assert.EqualValues(t, len(tc.answers), tries.Load(), name)
+		var answer *APIError
+		var failure *url.Error
+		switch last := tc.answers[len(tc.answers)-1]; last {
+		case refused:
+			require.ErrorIs(t, err, syscall.ECONNREFUSED, name)
+		case lost:
+			require.ErrorIs(t, err, io.EOF, name)
+			require.ErrorAs(t, err, &failure, name)
+		default:
+			require.ErrorAs(t, err, &answer, name)
+			assert.Equal(t, last, answer.StatusCode, name)
+			assert.Equal(t, answer.Error()+tc.note, err.Error(), name)
+		}
+		assert.Equal(t, min(len(tc.note), 1), strings.Count(err.Error(), "may have been done"), "%s: %v", name, err)
+		assert.True(t, strings.HasSuffix(err.Error(), tc.note), "%s: %v", name, err)
+		onlyRefused := !slices.ContainsFunc(tc.answers, func(a int) bool { return a != refused })
+		assert.Equal(t, onlyRefused, NotSent(err), name)
+	}
+}
+
+// A time-out after sending leaves the outcome open, one in the limiter not.
+func TestDo_timeoutOfAWrite(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	post := callClass{method: http.MethodPost, body: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	err := post.client(WithBaseURL(srv.URL)).Do(post.request(t, ctx), nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+
+	err = post.client(WithBaseURL(srv.URL)).Do(post.request(t, ctx), nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, NotSent(err))
+	assert.NotContains(t, err.Error(), "may have been")
+}
+
+// A context that ends in the pause after a 5xx leaves the outcome open too.
+func TestDo_openOutcomeWhenTheContextEnds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) }))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	put := callClass{method: http.MethodPut, body: true}
+	err := put.client(WithBaseURL(srv.URL), WithRetry(3, time.Hour, time.Hour)).Do(put.request(t, ctx), nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var answer *APIError
+	require.ErrorAs(t, err, &answer)
+	assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+}
+
+// failsAfter signs n requests and then fails.
+type failsAfter struct{ n int }
+
+func (a *failsAfter) SetAuth(*http.Request) error {
+	if a.n--; a.n < 0 {
+		return errors.New("no key")
+	}
+
+	return nil
+}
+
+// An attempt that ends before it is sent says nothing of the one before it.
+func TestDo_openOutcomeOfTheAttemptBefore(t *testing.T) {
+	bank := answerOf(502, nil, "")
+	put := callClass{method: http.MethodPut, body: true}
+	c := put.client(WithHTTPDoer(bank.http), WithAuth(&failsAfter{n: 1}))
+	err := c.Do(put.request(t, t.Context()), nil)
+	require.ErrorContains(t, err, "no key")
+	assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote+" by an earlier attempt"), err.Error())
+}
+
+// The caller words only an answer that broke off in its writer, not a 502
+// after it.
+func TestDo_openOutcomeIntoAWriter(t *testing.T) {
+	keyed := callClass{method: http.MethodPost, body: true, key: true}
+	for _, last := range []int{200, 502} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			if last == 200 || calls.Add(1) == 1 {
+				cutAnswer(w, 200, "{", true)
+			}
+			w.WriteHeader(last)
+		}))
+		err := keyed.client(WithBaseURL(srv.URL)).Do(keyed.request(t, t.Context()), new(bytes.Buffer))
+		srv.Close()
+		require.Error(t, err)
+		assert.Equal(t, last == 502, strings.Contains(err.Error(), mayBeDoneNote), err.Error())
+	}
+}
+
+// A 200 with an errCode is no success of a write whose method has no data to
+// return. The error has the code, and the fields of an answer.
+func TestDo_errCodeInSuccess(t *testing.T) {
+	c := answerOf(200, http.Header{"Trace-Id": {"tr"}}, `{"errCode":"LIMIT","errText":"over the limit"}`)
+	do := func(method string, out any) error {
+		req, err := http.NewRequestWithContext(t.Context(), method, "/x", http.NoBody)
+		require.NoError(t, err)
+
+		return c.Do(req, out)
+	}
+	err := do(http.MethodPost, nil)
+	var answer *APIError
+	require.ErrorAs(t, err, &answer)
+	assert.Equal(t, 200, answer.StatusCode)
+	assert.Equal(t, "LIMIT", answer.ErrorCode)
+	assert.Equal(t, "over the limit", answer.ErrorDescription)
+	assert.Equal(t, "tr", answer.TraceID)
+	assert.Equal(t, answer.Error()+mayBeDoneNote, err.Error())
+
+	require.NoError(t, do(http.MethodGet, nil))
+	require.NoError(t, do(http.MethodPost, new([]byte)))
+}
+
 // An answer over the limit is not asked for again: it would be as long.
 func TestBrokenAnswer_tooLarge(t *testing.T) {
 	for _, cc := range callClasses {
@@ -282,6 +475,12 @@ func TestUnusableAnswer_ofAWrite(t *testing.T) {
 			assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 		}
 	}
+	accepted := answerOf(http.StatusAccepted, nil, `{"a":1}`)
+	get := callClass{method: http.MethodGet}
+	var answer *APIError
+	err := accepted.Do(get.request(t, t.Context()), nil)
+	require.ErrorAs(t, err, &answer)
+	assert.Equal(t, answer.Error(), err.Error())
 }
 
 // onlyWriter is a writer that cannot take back what it got.

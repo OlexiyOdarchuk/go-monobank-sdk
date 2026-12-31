@@ -921,24 +921,23 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   keeps the first 64 KiB of an error body. An empty body where JSON is
   expected gives `ErrEmptyResponse` (204 and endpoints without a
   response body are unchanged).
-- Requests that are safe to repeat are retried by default on 5xx/429: 3
-  attempts including the first, an exponential pause with jitter from
-  500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
-  max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
-  example, when your own `*http.Client` already retries). After a network
-  failure, an answer that breaks off included, only reads and requests with an
-  `Idempotency-Key` are repeated, and if there was no answer at all also the
-  deletes of `business` and `RevokeConsent` and `CancelPayment` of
-  `openbanking`; if no connection could be made, nothing was sent, so any request is. For
-  writes the last part holds only with the standard transport
-  (`*http.Transport`): another one, a wrapper included, may not report its
-  connections. If the bank accepted a write but its answer cannot be used, the
-  error says that the operation may have been done: check the state before you
-  repeat it.
+- Requests that are safe to repeat are retried by default on 5xx/429: 3 attempts
+  including the first, an exponential pause with jitter from 500 ms, at most 30
+  s, honoring `Retry-After`. `WithRetry(attempts, base, max)` changes the
+  numbers, `WithRetry(1, 0, 0)` turns retries off (for example, when your own
+  `*http.Client` already retries). After a network failure, an answer that
+  breaks off included, only reads and requests with an `Idempotency-Key` are
+  repeated, and if there was no answer at all also the deletes of `business` and
+  `RevokeConsent` and `CancelPayment` of `openbanking`; if no connection could
+  be made, nothing was sent, so any request is. For writes the last part holds
+  only with the standard transport (`*http.Transport`): another one, a wrapper
+  included, may not report its connections. If the outcome of a write is unknown
+  (its answer was lost or cannot be used, a 408, a 5xx), the error says that the
+  operation may have been done: check the state before you repeat it.
   `installment` has its own client and `installment.WithRetry` with the same
   numbers: it repeats only the calls that read and sends those that create or
-  change something once; `jar` retries `ByLongID` and
-  `ByShortID` itself, see the Jar section.
+  change something once; `jar` retries `ByLongID` and `ByShortID` itself, see
+  the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
 - `WithStatementPacing(d)` — pause between the requests of `personal`
