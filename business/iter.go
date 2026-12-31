@@ -1,13 +1,16 @@
 package business
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
@@ -15,7 +18,7 @@ import (
 // [Client.Contacts] with step pageSize (0 → API default). The spec
 // allows at most 500: a larger pageSize is sent as 500 on every page,
 // where [Client.Contacts] refuses it. If ctx is canceled or one of the
-// calls returns an error, the iterator yields (Contact{}, err) and stops.
+// calls fails, the iterator yields (Contact{}, err) and stops.
 //
 // The iterator goes on while the bank says hasMore. The spec does not
 // require that field: without it a page of pageSize contacts asks for the
@@ -38,6 +41,10 @@ import (
 //	    if err != nil { return err }
 //	    process(c)
 //	}
+//
+// A contact that cannot be read gives a [monobank.RowError] after the others of
+// its page, and the iterator goes on; any other error is the last item. The loop
+// above stops at both.
 //
 // To stop early, use an ordinary break.
 func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contact, error] {
@@ -65,6 +72,12 @@ func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize i
 // are promised; package acquiring has the same rule for its lists.
 const maxStalePages = 10
 
+func has(set map[string]struct{}, key string) bool {
+	_, ok := set[key]
+
+	return ok
+}
+
 // walkContacts reads the pages of a contact list with fetch.
 func (c *Client) walkContacts(ctx context.Context, pageSize int,
 	fetch func(limit, offset int) (*contactsAnswer, error)) iter.Seq2[Contact, error] {
@@ -74,7 +87,8 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 	return func(yield func(Contact, error) bool) {
 		given := make(map[string]struct{})      // the ids yielded
 		withoutID := make(map[Contact]struct{}) // the contacts without an id yielded
-		var previous Contacts
+		lost := make(map[string]struct{})       // the text of the rows that cannot be read
+		var previous []json.RawMessage
 		repeats := 0 // pages in a row that equal the one before them
 		stale := 0   // pages in a row without a new contact
 		for offset := 0; ; offset += len(previous) {
@@ -87,7 +101,8 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				_ = yield(Contact{}, err)
 				return
 			}
-			if len(page.Contacts) == 0 {
+			raw := page.Contacts.Raw
+			if len(raw) == 0 {
 				if page.HasMore != nil && *page.HasMore {
 					_ = yield(Contact{}, nofield.Error(fmt.Sprintf(
 						"business: contacts: an empty page at offset %d, but hasMore is true", offset)))
@@ -97,7 +112,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 			// One repeat can be right: the list moved by one contact, or
 			// contacts without an id are alike. After a second one the server
 			// is taken to ignore the offset, and the walk would never end.
-			if slices.Equal(page.Contacts, previous) {
+			if slices.EqualFunc(raw, previous, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
 				repeats++
 			} else {
 				repeats = 0
@@ -107,7 +122,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 				return
 			}
 			stale++
-			for _, contact := range page.Contacts {
+			for _, contact := range page.Contacts.Rows {
 				if blank(contact.ID) {
 					// Two may be alike, so each is given, but one that equals
 					// an earlier one does not show that the walk moves on.
@@ -126,10 +141,19 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 					return
 				}
 			}
+			for _, row := range rowerr.Of(lostRows("contacts", page.Contacts.Lost)) {
+				if text := string(raw[row.Index]); !has(lost, text) {
+					lost[text] = struct{}{}
+					stale = 0
+				}
+				if !yield(Contact{}, row) {
+					return
+				}
+			}
 			// Without hasMore a page that is not full is the last one. With
 			// pageSize 0 or less the bank's default applies, the size of a
 			// full page is not known, and every page may be one.
-			more := len(page.Contacts) >= pageSize
+			more := len(raw) >= pageSize
 			if page.HasMore != nil {
 				more = *page.HasMore
 			}
@@ -142,7 +166,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 					"business: contacts: %d pages in a row without a new contact, up to offset %d", stale, offset)))
 				return
 			}
-			previous = page.Contacts
+			previous = raw
 		}
 	}
 }

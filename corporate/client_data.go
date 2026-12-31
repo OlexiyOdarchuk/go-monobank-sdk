@@ -109,7 +109,7 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 		return nil, err
 	}
 
-	return page.Rows, page.Refused()
+	return page.Rows, page.Lost()
 }
 
 func (c *Client) statementPage(ctx context.Context, requestID, accountID string, from, to time.Time) (*statement.Page, error) {
@@ -128,6 +128,8 @@ func (c *Client) statementPage(ctx context.Context, requestID, accountID string,
 		uri += "/" + strconv.FormatInt(to.Unix(), 10)
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -136,6 +138,8 @@ func (c *Client) statementPage(ctx context.Context, requestID, accountID string,
 	if err := c.do(req, c.authMaker.New(requestID), out, http.StatusOK); err != nil {
 		return nil, err
 	}
+
+	_ = seen.Rows(out.Lost()) // the caller gets it from the page
 
 	return out, nil
 }
@@ -200,24 +204,12 @@ func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID str
 	if to.IsZero() {
 		to = now
 	}
-	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, requestID, accountID),
-		func(tx bank.Transaction) bool {
-			all = append(all, tx)
 
-			return true
-		})
-
-	return all, err
+	return statement.All(ctx, from, to, now, c.statementFetcher(ctx, requestID, accountID))
 }
 
-func (c *Client) statementFetcher(ctx context.Context, requestID, accountID string) bank.StatementFetcher {
-	return func(from, to time.Time) (bank.Transactions, error) {
-		page, err := c.statementPage(ctx, requestID, accountID, from, to)
-		if err != nil {
-			return nil, err
-		}
-
-		return page.All, nil
+func (c *Client) statementFetcher(ctx context.Context, requestID, accountID string) statement.PageFetcher {
+	return func(from, to time.Time) (*statement.Page, error) {
+		return c.statementPage(ctx, requestID, accountID, from, to)
 	}
 }

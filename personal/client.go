@@ -132,11 +132,11 @@ func (c *Client) pause(ctx context.Context, d time.Duration) error {
 // The interval counts from the end of a call, not from its start: the
 // client may have retried it, and the bank's limit applies to the last
 // request it got.
-func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.StatementFetcher {
+func (c *Client) statementFetcher(ctx context.Context, accountID string) statement.PageFetcher {
 	every := c.c.StatementPacing()
 	var last time.Time
 
-	return func(from, to time.Time) (bank.Transactions, error) {
+	return func(from, to time.Time) (*statement.Page, error) {
 		if every > 0 && !last.IsZero() {
 			if d := every - c.clock().Sub(last); d > 0 {
 				if err := c.pause(ctx, d); err != nil {
@@ -146,11 +146,8 @@ func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.St
 		}
 		page, err := c.statementPage(ctx, accountID, from, to)
 		last = c.clock()
-		if err != nil {
-			return nil, err
-		}
 
-		return page.All, nil
+		return page, err
 	}
 }
 
@@ -262,7 +259,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 		return nil, err
 	}
 
-	return page.Rows, page.Refused()
+	return page.Rows, page.Lost()
 }
 
 func (c *Client) statementPage(ctx context.Context, accountID string, from, to time.Time) (*statement.Page, error) {
@@ -278,6 +275,8 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 		uri += "/" + strconv.FormatInt(to.Unix(), 10)
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -287,6 +286,8 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 	if err := c.do(req, out, http.StatusOK); err != nil {
 		return nil, err
 	}
+
+	_ = seen.Rows(out.Lost()) // the caller gets it from the page
 
 	return out, nil
 }
@@ -352,15 +353,8 @@ func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, 
 	if to.IsZero() {
 		to = now
 	}
-	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, accountID),
-		func(tx bank.Transaction) bool {
-			all = append(all, tx)
 
-			return true
-		})
-
-	return all, err
+	return statement.All(ctx, from, to, now, c.statementFetcher(ctx, accountID))
 }
 
 // webhookRequest is the body of POST /personal/webhook. Filter is not a

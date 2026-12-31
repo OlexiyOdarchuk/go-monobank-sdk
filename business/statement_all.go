@@ -1,13 +1,20 @@
 package business
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"iter"
+	"slices"
 	"time"
 
+	"github.com/vtopc/epoch"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // StatementAll lazily paginates operations within [from, to] on
@@ -53,12 +60,14 @@ import (
 // [ErrStatementOrder] and stops rather than guess which operations it
 // would miss. Operations are yielded oldest first.
 //
-// An operation without a time cannot be placed in the window: it ends the
-// iterator with an error wrapping [monobank.ErrEmptyResponse]. One outside
-// the period that was asked for ends it with [ErrStatementOrder]. Both
-// errors name the row of the page, counting from 1, and no operation of
-// that page is yielded. If the bank's answers have such operations, read the
-// period with [Client.Statement], which returns them as they came.
+// An operation that cannot be read, or has no amount or no time, gives a
+// [monobank.RowError] before the operations of its page, and the iterator goes
+// on. At the second where two pages meet it may be reported twice. A loop that
+// stops there, as the one above, can start again from the last operation it got
+// and has not passed over one. When no operation of a full page has a time, an
+// error wrapping [ErrStatementOrder] ends the iterator. So does an operation
+// outside the period that was asked for: then nothing of the page is
+// yielded.
 //
 // A full page whose operations all share one second shows neither the
 // order nor what follows that second. The iterator then asks for the
@@ -84,13 +93,13 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 			end = time.Now()
 		}
 		w := statementWalk{
-			fetch: func(lo, hi int64, limit int) (StatementItems, error) {
+			fetch: func(lo, hi int64, limit int) (*statementPage, error) {
 				if err := nilctx.Err(ctx); err != nil {
 					return nil, err
 				}
 				// A zero from reaches Statement as a negative second, which
 				// it reports as ErrInvalidTimeRange.
-				return c.Statement(ctx, account, time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+				return c.statementPage(ctx, account, time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
 			},
 			pageSize: pageSize,
 			lo:       from.Unix(),
@@ -112,7 +121,7 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 type statementWalk struct {
 	// fetch returns the operations between two seconds, oldest first, at
 	// most limit of them.
-	fetch    func(lo, hi int64, limit int) (StatementItems, error)
+	fetch    func(lo, hi int64, limit int) (*statementPage, error)
 	pageSize int
 	// lo and hi are the window still to read, in whole seconds, both
 	// inclusive.
@@ -220,15 +229,22 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 		if !w.fromIncluded && w.lo != 0 {
 			reqLo--
 		}
-		raw, err := w.fetch(reqLo, reqHi, limit)
+		answer, err := w.fetch(reqLo, reqHi, limit)
+		var raw StatementItems
+		var lost []*monobank.RowError
 		if err == nil {
+			raw, lost = answer.placed(w.lo, w.hi, reqLo, reqHi)
 			err = checkStatementPage(raw, reqLo, reqHi)
 		}
 		if err != nil {
 			_ = yield(StatementItem{}, err)
 			return
 		}
-		full := len(raw) >= limit
+		full := len(answer.rows) >= limit
+		if full && len(raw) == 0 && limit < StatementMaxLimit {
+			limit = StatementMaxLimit
+			continue
+		}
 		page := raw
 		for len(page) > 0 && page[0].Time.Unix() < w.lo {
 			page = page[1:]
@@ -236,10 +252,13 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 		}
 		dropped := len(page) < len(raw)
 		if len(page) == 0 {
-			if full {
+			if full && dropped {
 				// The second before the window filled the page. The next
 				// request leaves it out: fromIncluded is now set.
 				continue
+			}
+			if yieldLost(lost, yield) && full {
+				_ = yield(StatementItem{}, statementPageError("no operation of a full page has a place in it, so the rest cannot be read"))
 			}
 			return
 		}
@@ -261,6 +280,11 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 			}
 		}
 
+		// Before the operations of the page: who stops at an error has not
+		// passed over one, wherever it belongs.
+		if !yieldLost(lost, yield) {
+			return
+		}
 		given := w.given(page, !full || first != last)
 		for i, item := range page {
 			ts := item.Time.Unix()
@@ -298,6 +322,51 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 	}
 }
 
+// yieldLost reports whether the caller goes on after the errors.
+func yieldLost(lost []*monobank.RowError, yield func(StatementItem, error) bool) bool {
+	for _, row := range lost {
+		if !yield(StatementItem{}, row) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// placed returns the operations that have a time, and the errors for the rows
+// that cannot be read or have none. One that can be told to lie in the request
+// reqLo..reqHi but not in the period lo..hi is in neither.
+func (p *statementPage) placed(lo, hi, reqLo, reqHi int64) (StatementItems, []*monobank.RowError) {
+	lost := slices.Clone(p.lost)
+	items := make(StatementItems, 0, len(p.items))
+	index, passed := 0, 0 // the place in the answer, and how many of p.lost are before it
+	for _, item := range p.items {
+		for ; passed < len(p.lost) && p.lost[passed].Index == index; passed++ {
+			index++
+		}
+		if item.Time.IsZero() {
+			lost = append(lost, rowerr.Lost{Index: index, Field: "time", Missing: true})
+		} else {
+			items = append(items, item)
+		}
+		index++
+	}
+	slices.SortFunc(lost, func(a, b rowerr.Lost) int { return cmp.Compare(a.Index, b.Index) })
+	lost = slices.DeleteFunc(lost, func(l rowerr.Lost) bool {
+		var row struct {
+			Time *epoch.Seconds `json:"time"`
+		}
+		if json.Unmarshal(p.rows[l.Index], &row) != nil || row.Time == nil {
+			return false
+		}
+		at := row.Time.Unix()
+
+		return at >= reqLo && at <= reqHi && (at < lo || at > hi)
+	})
+
+	return items, rowerr.Of(lostRows("", lost))
+}
+
 // checkNothingBefore is called for a page of the largest size that lies in
 // one second. If the bank answers oldest first, the window has no operation
 // before that second. If it does not, they are hidden, and only a request
@@ -317,11 +386,14 @@ func (w *statementWalk) checkNothingBefore(second int64) error {
 		if err != nil {
 			return err
 		}
-		for _, item := range page {
-			if ts := item.Time.Unix(); ts >= w.lo && ts < second {
-				return statementPageError(fmt.Sprintf(
-					"a full page at %d hid the operations before it", second))
-			}
+		items, lost := page.placed(w.lo, second-1, reqLo, reqHi)
+		if len(lost) > 0 || slices.ContainsFunc(items, func(item StatementItem) bool {
+			ts := item.Time.Unix()
+
+			return ts >= w.lo && ts < second
+		}) {
+			return statementPageError(fmt.Sprintf(
+				"a full page at %d hid the operations before it", second))
 		}
 	}
 
@@ -337,16 +409,13 @@ func (e statementPageError) Error() string { return "business: statement: " + st
 
 func (statementPageError) Unwrap() error { return ErrStatementOrder }
 
-// checkStatementPage checks that every operation of page has a time in
-// [lo, hi] and that the times never go down.
+// checkStatementPage checks that the time of every operation of page is in
+// [lo, hi] and that the times never go down. The operations that cannot be read
+// are not in page, so an error counts only the others, from 0.
 func checkStatementPage(page StatementItems, lo, hi int64) error {
 	for i := range page {
-		if page[i].Time.IsZero() {
-			return noFieldError(inRow("time", i))
-		}
 		if ts := page[i].Time.Unix(); ts < lo || ts > hi {
-			return statementPageError(fmt.Sprintf("the operation in row %d is outside the period %d to %d that was asked for",
-				i+1, lo, hi))
+			return statementPageError(fmt.Sprintf("operation %d is outside the period %d to %d that was asked for", i, lo, hi))
 		}
 		if i > 0 && page[i].Time.Before(page[i-1].Time.Time) {
 			return fmt.Errorf("%w: operation %d is at %d, after one at %d",

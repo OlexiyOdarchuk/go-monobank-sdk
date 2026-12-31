@@ -107,8 +107,8 @@ func TestStatementWalk_openEnd(t *testing.T) {
 			bank.excludesTo = v&2 != 0
 			c := bank.inProcessClient()
 			w := statementWalk{
-				fetch: func(lo, hi int64, limit int) (StatementItems, error) {
-					return c.Statement(t.Context(), "UA293220010000026000000000001", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+				fetch: func(lo, hi int64, limit int) (*statementPage, error) {
+					return c.statementPage(t.Context(), "UA293220010000026000000000001", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
 				},
 				pageSize: pageSize, lo: t0, hi: t0 + 5, openEnd: true,
 			}
@@ -276,7 +276,7 @@ func TestStatementAll_rowsWithoutIDAtTheCut(t *testing.T) {
 // A row that cannot be placed in the period is an error, and none of its
 // page is given: the iterator pages by time.
 func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
-	good := fmt.Sprintf(`{"id":"g","time":%d,"amount":1}`, t0+5)
+	good := fmt.Sprintf(`{"id":"g","description":"g","time":%d,"amount":1}`, t0+5)
 	at := func(ts int64) string { return fmt.Sprintf(`{"id":"MARK","time":%d,"amount":1}`, ts) }
 	for _, tc := range []struct {
 		name, body string
@@ -285,10 +285,11 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 	}{
 		{"no time, first", `[{"id":"MARK","amount":1},` + good + `]`, monobank.ErrEmptyResponse, "time in row 1"},
 		{"no time, last", `[` + good + `,{"id":"MARK","amount":1}]`, monobank.ErrEmptyResponse, "time in row 2"},
-		{"null time", `[{"id":"MARK","time":null,"amount":1}]`, monobank.ErrEmptyResponse, "time in row 1"},
-		{"before", `[` + at(t0-2) + `,` + good + `]`, ErrStatementOrder, "row 1"},
-		{"after", `[` + good + `,` + at(t0+12) + `]`, ErrStatementOrder, "row 2"},
-		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "row 1"},
+		{"null time", `[` + good + `,{"id":"MARK","time":null,"amount":1}]`, monobank.ErrEmptyResponse, "time in row 2"},
+		{"no amount", `[` + good + `,{"id":"MARK","time":1}]`, monobank.ErrEmptyResponse, "amount in row 2"},
+		{"before", `[` + at(t0-2) + `,` + good + `]`, ErrStatementOrder, "outside the period"},
+		{"after", `[` + good + `,` + at(t0+12) + `]`, ErrStatementOrder, "outside the period"},
+		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "outside the period"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := drain(clientAnswering(t, tc.body).StatementAll(context.Background(), "UA293220010000026000000000001",
@@ -297,7 +298,16 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 			require.ErrorIs(t, got.errs[0], tc.want)
 			assert.Contains(t, got.errs[0].Error(), tc.text)
 			assert.NotContains(t, got.errs[0].Error(), "MARK")
-			assert.Empty(t, got.ids)
+			row, only := errors.AsType[*monobank.RowError](got.errs[0])
+			if tc.want == ErrStatementOrder {
+				assert.False(t, only)
+				assert.Empty(t, got.ids)
+
+				return
+			}
+			assert.True(t, only)
+			assert.Contains(t, tc.text, fmt.Sprintf("row %d", row.Index+1))
+			assert.Equal(t, []string{"g"}, got.ids, "the walk goes on")
 		})
 	}
 }
@@ -563,7 +573,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 		}
 		changing := seed%5 != 0
 		w := statementWalk{pageSize: 2 + rng.IntN(6), lo: t0, hi: t0 + 20}
-		w.fetch = func(lo, hi int64, limit int) (StatementItems, error) {
+		w.fetch = func(lo, hi int64, limit int) (*statementPage, error) {
 			// The order within a second is not promised.
 			rng.Shuffle(len(ops), func(i, j int) { ops[i], ops[j] = ops[j], ops[i] })
 			slices.SortStableFunc(ops, func(a, b op) int { return a.first.Time.Compare(b.first.Time.Time) })
@@ -583,7 +593,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 				}
 			}
 
-			return page, nil
+			return &statementPage{items: page, rows: make([]json.RawMessage, len(page))}, nil
 		}
 		var got []StatementItem
 		for item, err := range w.run {

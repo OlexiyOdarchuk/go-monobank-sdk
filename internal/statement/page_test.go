@@ -2,6 +2,11 @@ package statement
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +16,6 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
 // The spec: the answer is an array. null read as an empty page would end
@@ -26,95 +30,203 @@ func TestPage_null(t *testing.T) {
 func TestPage_rows(t *testing.T) {
 	const good = `{"id":"MARK","time":1554466347,"amount":-95000}`
 	for name, tc := range map[string]struct {
-		body string
-		rows int
-		want string // a part of the error, "" for none
+		body  string
+		rows  int
+		index int
+		want  string // what the error says of the row at index, "" for none
 	}{
-		"empty list":              {`[]`, 0, ""},
-		"only id, time, amount":   {`[` + good + `]`, 1, ""},
-		"zero time and amount":    {`[{"id":"a","time":0,"amount":0}]`, 1, ""},
-		"empty id":                {`[{"id":"","time":1,"amount":1}]`, 1, ""},
-		"no id":                   {`[` + good + `,{"time":1,"amount":1}]`, 0, "row 2 of 2 of the statement has no id"},
-		"null id":                 {`[{"id":null,"time":1,"amount":1}]`, 0, "row 1 of 1 of the statement has no id"},
-		"no time":                 {`[{"id":"MARK","amount":1},` + good + `]`, 0, "row 1 of 2 of the statement has no time"},
-		"null time":               {`[{"id":"MARK","time":null,"amount":1}]`, 0, "has no time"},
-		"no amount":               {`[{"id":"MARK","time":1}]`, 0, "has no amount"},
-		"null amount":             {`[{"id":"MARK","time":1,"amount":null}]`, 0, "has no amount"},
-		"null row":                {`[null]`, 0, "row 1 of 1 of the statement has no id"},
-		"an object, not an array": {`{"id":"MARK"}`, 0, "cannot unmarshal"},
+		"empty list":            {`[]`, 0, 0, ""},
+		"only id, time, amount": {`[` + good + `]`, 1, 0, ""},
+		"zero time and amount":  {`[{"id":"a","time":0,"amount":0}]`, 1, 0, ""},
+		"empty id":              {`[{"id":"","time":1,"amount":1}]`, 1, 0, ""},
+		"no id":                 {`[` + good + `,{"time":1,"amount":1}]`, 1, 1, "row 2: no id"},
+		"null id":               {`[{"id":null,"time":1,"amount":1}]`, 0, 0, "row 1: no id"},
+		"odd id":                {`[` + good + `,{"id":["MARK"],"time":1,"amount":1}]`, 1, 1, "row 2: id cannot be read"},
+		"no time":               {`[{"id":"MARK","amount":1},` + good + `]`, 1, 0, "row 1: no time"},
+		"null time":             {`[{"id":"MARK","time":null,"amount":1}]`, 0, 0, "row 1: no time"},
+		"odd time":              {`[{"id":"MARK","time":"MARK","amount":1}]`, 0, 0, "row 1: time cannot be read"},
+		"no amount":             {`[{"id":"MARK","time":1}]`, 0, 0, "row 1: no amount"},
+		"null amount":           {`[{"id":"MARK","time":1,"amount":null}]`, 0, 0, "row 1: no amount"},
+		"null row":              {`[null,` + good + `]`, 1, 0, "row 1: null, not an object"},
+		"a text":                {`[` + good + `,"MARK"]`, 1, 1, "row 2: not an object"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var p Page
-			err := json.Unmarshal([]byte(tc.body), &p)
-			if tc.want != "" {
-				require.ErrorContains(t, err, tc.want)
-				assert.NotContains(t, err.Error(), "MARK")
-				assert.Nil(t, p.Rows)
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &p))
+			assert.NotNil(t, p.Rows)
+			assert.Len(t, p.Rows, tc.rows)
+			err := p.Lost()
+			if tc.want == "" {
+				require.NoError(t, err)
 
 				return
 			}
-			require.NoError(t, err)
-			assert.NotNil(t, p.Rows)
-			assert.Len(t, p.Rows, tc.rows)
+			require.EqualError(t, err, "bank: some rows of the statement cannot be read: "+tc.want)
+			require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
+			var row *monobank.RowError
+			require.ErrorAs(t, err, &row)
+			assert.Equal(t, tc.index, row.Index)
+			require.ErrorIs(t, row, bank.ErrStatementRowsUnreadable)
+			assert.Equal(t, err.Error(), row.Error())
 		})
 	}
+	require.Error(t, json.Unmarshal([]byte(`{"id":"MARK"}`), new(Page)), "an object, not an array")
 }
 
-// As the client reports it: the row and the field, however long the page is,
-// and nothing beside the text of the page's own error.
-func TestPage_namesTheRow(t *testing.T) {
-	const good = `{"id":"a","time":1554466347,"amount":-95000},`
-	many := strings.Repeat(good, 480)
-	for row, want := range map[string]string{
-		`{"id":["MARK"],"time":1,"amount":1}`: `row 481 of 482 of the statement: field "id" is not text`,
-		`{"time":1,"amount":1}`:               "row 481 of 482 of the statement has no id",
-		`{"id":"a","amount":1}`:               "row 481 of 482 of the statement has no time",
-	} {
-		err := jsonfield.Unmarshal([]byte("["+many+row+","+strings.TrimSuffix(good, ",")+"]"), new(Page))
-		require.EqualError(t, err, want)
-	}
-}
-
-// 0 would look like data, so the row goes and an error tells; the walk still
-// gets a stand-in for it. The other fields read as absent.
+// 0 would look like data, so the row goes and an error tells. The other fields
+// read as absent.
 func TestPage_leaves(t *testing.T) {
 	var p Page
 	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","time":3,"amount":1,"hold":"MARK"},{"id":"b","time":2,"amount":1,"balance":"MARK","mcc":"x"},
 		{"id":"c","time":1,"amount":{},"description":"MARK"}]`), &p))
 	require.Len(t, p.Rows, 1)
 	assert.Equal(t, "a", p.Rows[0].ID)
-	require.EqualError(t, p.Refused(),
-		"bank: some rows of the statement cannot be read (2 rows): balance of the row with time 2, amount of the row with time 1")
+	require.EqualError(t, p.Lost(),
+		"bank: some rows of the statement cannot be read: row 2: balance cannot be read; row 3: amount cannot be read")
 	require.Len(t, p.Dropped(), 1)
 	assert.Equal(t, []string{"[]", "hold"}, p.Dropped()[0].Path)
-
-	require.Len(t, p.All, 3)
-	row, ok := standsFor(&p.All[2])
-	assert.True(t, ok)
-	assert.Equal(t, refusedRow{at: 1, field: "amount"}, row)
-	_, ok = standsFor(&p.All[0])
-	assert.False(t, ok)
-
-	// No text of an answer can pass for a stand-in.
-	require.NoError(t, json.Unmarshal([]byte("[{\"id\":\"a\",\"time\":3,\"amount\":1,\"description\":\"\xffamount\"}]"), &p))
-	_, ok = standsFor(&p.All[0])
-	assert.False(t, ok)
-	assert.NoError(t, p.Refused())
 }
 
-// An error of a later request does not hide that rows were left out.
-func TestRange_joinsTheRefusalWithAnError(t *testing.T) {
-	var p Page
-	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","time":1700000009,"amount":"x"}]`), &p))
+// pageOf decodes a page.
+func pageOf(t *testing.T, rows ...string) *Page {
+	t.Helper()
+	p := new(Page)
+	require.NoError(t, json.Unmarshal([]byte("["+strings.Join(rows, ",")+"]"), p))
+
+	return p
+}
+
+// An error of a later request does not hide that rows were left out, and the
+// result is not one in which only rows are missing.
+func TestAll_errorAfterAnUnreadableRow(t *testing.T) {
 	to := time.Unix(1_700_000_010, 0)
 	calls := 0
-	_, err := Range(t.Context(), to.AddDate(0, -2, 0), to, to, func(_, _ time.Time) (bank.Transactions, error) {
+	rows, err := All(t.Context(), to.AddDate(0, -2, 0), to, to, func(_, _ time.Time) (*Page, error) {
 		if calls++; calls == 1 {
-			return p.All, nil
+			return pageOf(t, `{"id":"a","time":1700000009,"amount":"x"}`, `{"id":"b","time":1700000008,"amount":1}`), nil
 		}
 
 		return nil, assert.AnError
-	}, func(bank.Transaction) bool { t.Error("no row can be read"); return true })
+	})
 	require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
 	require.ErrorIs(t, err, assert.AnError)
+	_, only := errors.AsType[*monobank.RowError](err)
+	assert.False(t, only)
+	assert.ErrorContains(t, err, "row 1: amount cannot be read")
+	assert.Len(t, rows, 1)
+}
+
+// The errors come in the place of their rows, so a caller who stops at one can
+// go on from the last row before it. One without a time comes first.
+func TestRange_placeOfUnreadableRows(t *testing.T) {
+	to := time.Unix(1_700_000_010, 0)
+	page := pageOf(t, `{"id":"b","time":1700000008,"amount":1}`, `{"id":"x","time":1700000007,"amount":"x"}`,
+		`{"id":"c","time":1700000006,"amount":1}`, `{"id":"a","time":1700000009,"amount":1}`, `null`)
+	var got []string
+	cont, err := Range(t.Context(), to.Add(-time.Hour), to, to, func(_, _ time.Time) (*Page, error) { return page, nil },
+		func(tx bank.Transaction, err error) bool {
+			if row, ok := errors.AsType[*monobank.RowError](err); ok {
+				assert.Empty(t, tx)
+				got = append(got, "row "+strconv.Itoa(row.Index))
+			} else {
+				require.NoError(t, err)
+				got = append(got, tx.ID)
+			}
+
+			return true
+		})
+	require.NoError(t, err)
+	assert.True(t, cont)
+	assert.Equal(t, []string{"row 4", "a", "b", "row 1", "c"}, got)
+
+	n := 0
+	cont, err = Range(t.Context(), to.Add(-time.Hour), to, to, func(_, _ time.Time) (*Page, error) { return page, nil },
+		func(bank.Transaction, error) bool { n++; return false })
+	require.NoError(t, err)
+	assert.False(t, cont)
+	assert.Equal(t, 1, n)
+}
+
+// Nothing tells what is left of the window then, and the walk would not end.
+func TestRange_fullPageWithoutATime(t *testing.T) {
+	to := time.Unix(1_700_000_010, 0)
+	for _, n := range []int{bank.StatementMaxRows, bank.StatementMaxRows - 1} {
+		calls := 0
+		_, err := All(t.Context(), to.Add(-time.Hour), to, to, func(_, _ time.Time) (*Page, error) {
+			calls++
+
+			return pageOf(t, slices.Repeat([]string{"null"}, n)...), nil
+		})
+		_, only := errors.AsType[*monobank.RowError](err)
+		assert.Equal(t, n < bank.StatementMaxRows, only)
+		assert.Equal(t, 1, calls)
+		require.Error(t, err)
+	}
+}
+
+// Whatever rows of a statement cannot be read, the walk gives each of the
+// others once, reports every bad one, and ends.
+func TestRange_unreadableRowsProperty(t *testing.T) {
+	t.Parallel()
+	spoil := []string{`{"id":"%s","time":%d,"amount":"x"}`, `{"id":"%s","time":%d}`, `{"id":["%s"],"time":%d,"amount":1}`,
+		`{"id":"%s","time":"%d","amount":1}`, `["%s",%d]`}
+	paged, untimed := 0, 0
+	for seed := range uint64(200) {
+		rnd := rand.New(rand.NewPCG(seed, 0x677))
+		b := newFakeBank(seed, pageOrder(seed%3))
+		s := t0
+		for range 3 + rnd.IntN(12) {
+			s += 1 + rnd.Int64N(3)
+			b.add(s, 1+rnd.IntN(200))
+		}
+		bad := map[string]string{} // the text of a row by its id
+		for _, id := range b.want(t0, s) {
+			if rnd.IntN(8) == 0 {
+				bad[id] = spoil[rnd.IntN(len(spoil))]
+			}
+		}
+		given, lost := map[string]int{}, 0
+		_, err := Range(t.Context(), time.Unix(t0, 0), time.Unix(s, 0), time.Unix(s, 0), func(from, to time.Time) (*Page, error) {
+			txs, err := b.fetch(from, to)
+			texts := make([]string, len(txs))
+			for i, tx := range txs {
+				form, isBad := bad[tx.ID]
+				if !isBad {
+					form = `{"id":"%s","time":%d,"amount":1}`
+				}
+				texts[i] = fmt.Sprintf(form, tx.ID, tx.Time.Unix())
+			}
+
+			return pageOf(t, texts...), err
+		}, func(tx bank.Transaction, err error) bool {
+			if err != nil {
+				lost++
+			} else {
+				given[tx.ID]++
+			}
+
+			return true
+		})
+		require.NoError(t, err, "seed %d", seed)
+		want, timed := map[string]int{}, true
+		for _, id := range b.want(t0, s) {
+			if form, isBad := bad[id]; !isBad {
+				want[id] = 1
+			} else if form == spoil[3] || form == spoil[4] {
+				timed = false
+			}
+		}
+		require.Equal(t, want, given, "seed %d", seed)
+		if timed {
+			require.Equal(t, len(bad), lost, "seed %d", seed)
+		} else {
+			untimed++
+			require.GreaterOrEqual(t, lost, len(bad), "seed %d", seed)
+		}
+		if len(b.requests) > 1 {
+			paged++
+		}
+	}
+	assert.Greater(t, paged, 50)
+	assert.Greater(t, untimed, 50)
 }

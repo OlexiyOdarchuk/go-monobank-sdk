@@ -15,7 +15,7 @@ func TestUndocumented_Models(t *testing.T) {
 		reflect.TypeFor[payslipAnswer[uploadAnswer]](),
 		reflect.TypeFor[payslipAnswer[sendAnswer]](),
 		reflect.TypeFor[payslipAnswer[importStatusAnswer]](),
-		reflect.TypeFor[contactsAnswer](),
+		reflect.TypeFor[ContactsPage](),
 		reflect.TypeFor[Contact](),
 		reflect.TypeFor[PaymentPrepared](),
 		reflect.TypeFor[PaymentState](),

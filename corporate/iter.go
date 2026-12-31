@@ -51,7 +51,7 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 			end = now
 		}
 		_, err := statement.Range(ctx, from, end, now, c.statementFetcher(ctx, requestID, accountID),
-			func(tx bank.Transaction) bool { return yield(tx, nil) })
+			yield)
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)
 		}

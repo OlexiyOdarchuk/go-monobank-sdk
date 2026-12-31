@@ -29,7 +29,7 @@ func (b *fakeBank) put(s int64, id string) {
 // serials walks [from, to] and lists the serial numbers it gave, sorted.
 func serials(b *fakeBank, from, to int64) ([]int64, error) {
 	var out []int64
-	_, err := Range(context.Background(), time.Unix(from, 0), time.Unix(to, 0), time.Unix(to, 0),
+	_, err := rowsRange(context.Background(), time.Unix(from, 0), time.Unix(to, 0), time.Unix(to, 0),
 		func(from, to time.Time) (bank.Transactions, error) {
 			page, err := b.fetch(from, to)
 			// Rows with an id change from page to page, as holds do.
@@ -78,7 +78,7 @@ func secondPage(t *testing.T, first bank.Transaction, next ...bank.Transaction) 
 	b.add(t0+10, bank.StatementMaxRows-1)
 	calls := 0
 	var got []bank.Transaction
-	_, err := Range(context.Background(), time.Unix(t0-100, 0), time.Unix(t0+10, 0), time.Unix(t0+10, 0),
+	_, err := rowsRange(context.Background(), time.Unix(t0-100, 0), time.Unix(t0+10, 0), time.Unix(t0+10, 0),
 		func(from, to time.Time) (bank.Transactions, error) {
 			calls++
 			if calls > 1 {
@@ -294,7 +294,7 @@ func TestRange_changedAmountsProperty(t *testing.T) {
 		}
 
 		got := make([]int, len(keys))
-		_, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(s, 0), time.Unix(s, 0),
+		_, err := rowsRange(context.Background(), time.Unix(t0, 0), time.Unix(s, 0), time.Unix(s, 0),
 			func(from, to time.Time) (bank.Transactions, error) {
 				page, err := b.fetch(from, to)
 				for i := range page {

@@ -84,7 +84,8 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // again. Of that boundary second it then skips one row for each row it
 // has passed on: an equal one, else one with the same id and amount, else
 // one with the same id and an amount of the same sign, since a hold can
-// settle between two requests, at another amount too. So a payment and its
+// settle between two requests, at another amount too. An amount of 0 goes with
+// either sign, as a hold can also end at 0 or start there. So a payment and its
 // reversal under one id are two rows, in whatever order they come. Rows at
 // other seconds are not compared. Each full page moves the upper bound at
 // least one second earlier, so the loop ends.
@@ -191,8 +192,8 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 // repeats marks the rows of page that are among given, the rows of its
 // newest second that an earlier page had. Each given row accounts for one
 // row of page: an equal one if there is any, else one with its [rowKey], else
-// one with its [signKey] if there are no more of those than given rows left
-// to account for. The bank calls the id unique, but going by it alone would
+// one with its id whose amount may have changed, if [signs.old] says that it is
+// not a new one. The bank calls the id unique, but going by it alone would
 // lose a row if it were not, and drop the wrong one when the second comes in
 // another order.
 func repeats(page, given Transactions) []bool {
@@ -221,18 +222,18 @@ func repeats(page, given Transactions) []bool {
 		}
 	}
 
-	left, found := make(map[signKey]int), make(map[signKey]int)
+	left, found := make(map[string]signs), make(map[string]signs)
 	for key, n := range sameKey {
-		left[key.sign()] += n
+		left[key.id] = left[key.id].plus(key.amount, n)
 	}
 	for i := range page {
 		if !marked[i] && page[i].Time.Unix() == second {
-			found[keyOf(&page[i]).sign()]++
+			found[page[i].ID] = found[page[i].ID].plus(page[i].Amount.Minor, 1)
 		}
 	}
 	for i := range page {
-		key := keyOf(&page[i]).sign()
-		if !marked[i] && key.id != "" && page[i].Time.Unix() == second && found[key] <= left[key] {
+		id := page[i].ID
+		if !marked[i] && id != "" && page[i].Time.Unix() == second && found[id].old(left[id], page[i].Amount.Minor) {
 			marked[i] = true
 		}
 	}
@@ -250,11 +251,30 @@ type rowKey struct {
 
 func keyOf(t *Transaction) rowKey { return rowKey{t.ID, t.Amount.Minor} }
 
-// signKey is a [rowKey] whose amount may have changed too, but not between a
-// debit and a credit.
-type signKey struct {
-	id   string
-	sign int
+// signs counts rows with one id by the sign of their amount: a debit, 0, a
+// credit. The amount of a hold may change as it settles, but a debit does not
+// become a credit; 0 can come of either, and either of 0.
+type signs [3]int
+
+func (s signs) plus(amount int64, n int) signs {
+	s[cmp.Compare(amount, 0)+1] += n
+
+	return s
 }
 
-func (k rowKey) sign() signKey { return signKey{k.id, cmp.Compare(k.amount, 0)} }
+// old reports whether a row with that amount, one of those that s counts, is
+// one of the given rows: it is if fewer of these could be found again without it.
+// If as many could, the row may be a new one.
+func (s signs) old(given signs, amount int64) bool {
+	return s.plus(amount, -1).pairs(given) < s.pairs(given)
+}
+
+// pairs is how many of the given rows can be among those that s counts, each
+// of them being one row. Only a 0 has a choice, so the others go first.
+func (s signs) pairs(given signs) int {
+	debits, credits := min(s[0], given[0]), min(s[2], given[2])
+	toZero := min(s[0]-debits+s[2]-credits, given[1])
+	n := debits + credits + toZero
+
+	return n + min(s[1], given[0]+given[1]+given[2]-n)
+}

@@ -19,7 +19,7 @@ func TestAccounts_currencyRange(t *testing.T) {
 			require.ErrorContains(t, listErr, "currency", code)
 			assert.NotContains(t, err.Error(), "MARK")
 			assert.Nil(t, account, code)
-			assert.Nil(t, list, code)
+			assert.Empty(t, list, code)
 
 			continue
 		}

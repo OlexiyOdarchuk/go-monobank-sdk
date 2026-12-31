@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -38,6 +39,18 @@ func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // inRow names a field of row i of a list, counting from 1.
 func inRow(field string, i int) string { return fmt.Sprintf("%s in row %d", field, i+1) }
+
+// lostRows is the error for the rows of an answer's list that cannot be read,
+// nil if there are none. The others are returned beside it.
+func lostRows(list string, lost []rowerr.Lost) error {
+	return rowerr.New(list, lost, "business: ", func(l rowerr.Lost) error {
+		if l.Missing {
+			return noFieldError(inRow(l.Field, l.Index))
+		}
+
+		return fmt.Errorf("business: row %d: %w", l.Index+1, l.Err)
+	})
+}
 
 func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
@@ -115,6 +128,13 @@ func (a accountAnswer) account() (out Account, missing string) {
 	return out, ""
 }
 
+// Lacks implements [rowerr.Lacker].
+func (a accountAnswer) Lacks() string {
+	_, missing := a.account()
+
+	return missing
+}
+
 // keepID takes the id from the start of body, an answer that broke off. Without
 // one it leaves what an earlier attempt of the same call brought: the
 // Idempotency-Key is the same, so the id is too.
@@ -183,6 +203,15 @@ type balancePointAnswer struct {
 	Balance balanceValue `json:"balance"` // hides BalancePoint.Balance
 }
 
+// Lacks implements [rowerr.Lacker].
+func (b balancePointAnswer) Lacks() string {
+	if !b.Balance.set {
+		return "balance"
+	}
+
+	return ""
+}
+
 // statementRow is a [StatementItem] that knows whether the amount came.
 type statementRow struct {
 	StatementItem
@@ -196,15 +225,51 @@ func (r *statementRow) UnmarshalJSON(data []byte) (err error) {
 	return err
 }
 
-// contactsAnswer is a [ContactsPage] that knows whether hasMore came.
+// Lacks implements [rowerr.Lacker].
+func (r statementRow) Lacks() string {
+	if !r.hasAmount {
+		return "amount"
+	}
+
+	return ""
+}
+
+// contactsAnswer is a [ContactsPage] that knows whether hasMore came and which
+// contacts cannot be read.
 type contactsAnswer struct {
-	HasMore  *bool    `json:"hasMore"`
-	Contacts Contacts `json:"contacts"`
+	HasMore  *bool                `json:"hasMore"`
+	Contacts rowerr.List[Contact] `json:"contacts"`
 }
 
 func (a *contactsAnswer) page() *ContactsPage {
-	return &ContactsPage{HasMore: a.HasMore != nil && *a.HasMore, Contacts: a.Contacts}
+	return &ContactsPage{HasMore: a.HasMore != nil && *a.HasMore, Contacts: a.Contacts.Rows}
 }
+
+// Model and Dropped are for the reports of undocumented behaviour, see package
+// undocopt.
+func (a *contactsAnswer) Model() any { return a.page() }
+
+func (*contactsAnswer) Dropped() []lenient.Left { return nil }
+
+// recipientsAnswer is a [SalaryRegistryRecipientSearchResponse] that knows which
+// recipients cannot be read.
+type recipientsAnswer struct {
+	SalaryRegistryRecipientSearchResponse
+	Recipients rowerr.List[SalaryRegistryRecipient] `json:"recipients"` // hides that of the response
+}
+
+func (a *recipientsAnswer) result() *SalaryRegistryRecipientSearchResponse {
+	out := a.SalaryRegistryRecipientSearchResponse
+	out.Recipients = a.Recipients.Rows
+
+	return &out
+}
+
+// Model and Dropped are for the reports of undocumented behaviour, see package
+// undocopt.
+func (a *recipientsAnswer) Model() any { return a.result() }
+
+func (*recipientsAnswer) Dropped() []lenient.Left { return nil }
 
 // payslipResult is the inner object of a payslip answer. missing returns
 // the path of the first field without which the answer says nothing or

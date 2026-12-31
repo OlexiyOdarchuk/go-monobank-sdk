@@ -1,0 +1,239 @@
+// Package rowerr makes the errors for the rows of a list that cannot be read.
+// The other rows come beside them; see [monobank.RowError] for what a caller
+// may conclude.
+package rowerr
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"strings"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
+
+// maxNamed limits the rows that the text of one error names.
+const maxNamed = 3
+
+// Lost is a row that was left out.
+type Lost struct {
+	// Index is its place in the list, from 0.
+	Index int
+	// Field is the path of the field in the row, "" when the row as a whole is
+	// not what it should be. Missing says that the field did not come.
+	Field   string
+	Missing bool
+	// Err says what is wrong, for the text of the error, without a value.
+	Err error
+}
+
+// Rows are the errors for the rows of one list that were left out.
+type Rows struct {
+	rows    []*monobank.RowError
+	prefix  string
+	path    string
+	missing bool
+}
+
+// New returns the error for lost, nil if it is empty. text makes the error of
+// one row, beginning with prefix, which the text of several has once. list is
+// the path of the list in the answer, "" when it is the answer.
+func New(list string, lost []Lost, prefix string, text func(Lost) error) error {
+	if len(lost) == 0 {
+		return nil
+	}
+	out := &Rows{prefix: prefix}
+	if first := lost[0]; first.Field != "" || errors.Is(first.Err, ErrNotObject) {
+		out.path = strings.TrimSuffix(fmt.Sprintf("%s[%d].%s", list, first.Index, first.Field), ".")
+		out.missing = first.Missing
+	}
+	for _, l := range lost {
+		out.rows = append(out.rows, &monobank.RowError{Index: l.Index, Err: jsonfield.Unusable(text(l))})
+	}
+
+	return out
+}
+
+// Join returns one error for all of rows, nil if there are none.
+func Join(rows []*monobank.RowError, prefix string) error {
+	if len(rows) == 0 {
+		return nil
+	}
+
+	return &Rows{rows: rows, prefix: prefix}
+}
+
+// Of returns the rows of err, an error of [New] or [Join], nil for any other.
+func Of(err error) []*monobank.RowError {
+	if r, ok := err.(*Rows); ok { //nolint:errorlint // one that is wrapped says more than its rows
+		return r.rows
+	}
+
+	return nil
+}
+
+// Error implements error.
+func (r *Rows) Error() string {
+	texts := make([]string, 0, maxNamed)
+	for i, row := range r.rows[:min(len(r.rows), maxNamed)] {
+		text := row.Error()
+		if i > 0 {
+			text = strings.TrimPrefix(text, r.prefix)
+		}
+		texts = append(texts, text)
+	}
+	out := strings.Join(texts, "; ")
+	if more := len(r.rows) - maxNamed; more > 0 {
+		out += fmt.Sprintf("; and %d more", more)
+	}
+
+	return out
+}
+
+// Unwrap returns the error of each row.
+func (r *Rows) Unwrap() []error {
+	out := make([]error, len(r.rows))
+	for i, row := range r.rows {
+		out[i] = row
+	}
+
+	return out
+}
+
+// UnusableAnswer marks the error for laravelmonobank, see [jsonfield.Unusable].
+func (*Rows) UnusableAnswer() {}
+
+// FieldAt is the field of the first row, for a report of undocumented
+// behaviour, "" if that is not known.
+func (r *Rows) FieldAt() (path string, missing bool) { return r.path, r.missing }
+
+// End returns err, for which the rest of a list was not read, beside rows, an
+// error for rows that were left out before. Either may be nil. [errors.Is]
+// finds what both are; [errors.As] finds no [monobank.RowError], because more is
+// missing than rows.
+func End(rows, err error) error {
+	switch {
+	case err == nil:
+		return rows
+	case rows == nil:
+		return err
+	}
+
+	return &ended{err: err, rows: rows}
+}
+
+type ended struct{ err, rows error }
+
+func (e *ended) Error() string { return e.err.Error() + "; before that: " + e.rows.Error() }
+
+func (e *ended) Unwrap() error { return e.err }
+
+// Is finds the sentinels of the rows; Unwrap leads to the other error.
+func (e *ended) Is(target error) bool { return errors.Is(e.rows, target) }
+
+// Lacker is a row that can be decoded and still lack a field it is read for:
+// Lacks names the first, "" for none.
+type Lacker interface{ Lacks() string }
+
+// List decodes a JSON array of objects row by row, so that one that cannot be
+// read does not cost the others.
+type List[T any] struct {
+	// Rows are the ones that could be read, nil only if no array came.
+	Rows []T
+	// Lost are the others.
+	Lost []Lost
+	// Raw are all of them as they came.
+	Raw []json.RawMessage
+}
+
+// UnmarshalJSON fails only for what is no array; null leaves Rows nil.
+func (l *List[T]) UnmarshalJSON(data []byte) error {
+	*l = List[T]{}
+	if err := jsonfield.Unmarshal(data, &l.Raw); err != nil {
+		return err
+	}
+	if l.Raw == nil {
+		return nil
+	}
+	l.Rows = make([]T, 0, len(l.Raw))
+	for i, raw := range l.Raw {
+		var row T
+		lost := Lost{Index: i}
+		if lost.Err = NotObject(raw); lost.Err != nil {
+			l.Lost = append(l.Lost, lost)
+
+			continue
+		}
+		if err := jsonfield.Unmarshal(raw, &row); err != nil {
+			lost.Field, lost.Err = fieldOf(err), err
+		} else if r, ok := any(&row).(Lacker); ok && r.Lacks() != "" {
+			lost.Field, lost.Missing = r.Lacks(), true
+			lost.Err = errors.New("no " + lost.Field)
+		}
+		if lost.Err != nil {
+			l.Lost = append(l.Lost, lost)
+
+			continue
+		}
+		l.Rows = append(l.Rows, row)
+	}
+
+	return nil
+}
+
+// LogValue and Format mask the rows, which are as the bank sent them.
+func (List[T]) LogValue() slog.Value { return slog.StringValue(redact.Mask) }
+
+// Format prints the mask for every verb.
+func (l List[T]) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
+
+// ReadsAs, Model and Dropped are for the reports of undocumented behaviour, see
+// package undocopt.
+func (*List[T]) ReadsAs() reflect.Type { return reflect.TypeFor[[]T]() }
+
+// Model is what the list was decoded into.
+func (l *List[T]) Model() any { return &l.Rows }
+
+// Dropped is empty: no field is left out of a row.
+func (*List[T]) Dropped() []lenient.Left { return nil }
+
+// ErrNotObject is the error of a row that is something else.
+var ErrNotObject = errors.New("not an object")
+
+var errNull = &joined{text: "null, not an object", errs: []error{ErrNotObject, monobank.ErrEmptyResponse}}
+
+type joined struct {
+	text string
+	errs []error
+}
+
+func (e *joined) Error() string   { return e.text }
+func (e *joined) Unwrap() []error { return e.errs }
+
+// NotObject returns an error matching [ErrNotObject] if raw, a value of a JSON
+// document, is no object. That of null matches [monobank.ErrEmptyResponse] too.
+func NotObject(raw json.RawMessage) error {
+	switch {
+	case len(raw) > 0 && raw[0] == '{':
+		return nil
+	case string(raw) == "null":
+		return errNull
+	default:
+		return ErrNotObject
+	}
+}
+
+// fieldOf is the path of the field that err, of [jsonfield.Unmarshal], is
+// about, "" if it does not say.
+func fieldOf(err error) string {
+	if at, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return at.Field
+	}
+
+	return ""
+}

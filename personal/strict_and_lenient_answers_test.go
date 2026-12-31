@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -162,7 +163,10 @@ func TestTransactions_unreadableAmounts(t *testing.T) {
 			t.Helper()
 			require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable, field)
 			assert.ErrorContains(t, err, field)
-			assert.ErrorContains(t, err, "1700000002")
+			row, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok, field)
+			assert.Equal(t, 1, row.Index, field)
+			assert.NotContains(t, err.Error(), "1700000002")
 			assert.NotContains(t, err.Error(), "MARK")
 			ids := ""
 			for i := range txs {
@@ -173,21 +177,24 @@ func TestTransactions_unreadableAmounts(t *testing.T) {
 		check(c.Transactions(t.Context(), "0", from, from.Add(time.Hour)))
 		check(c.TransactionsRange(t.Context(), "0", from, from.Add(time.Hour)))
 		var txs bank.Transactions
-		var last error
+		var lost error
 		for tx, err := range c.TransactionsRangeIter(t.Context(), "0", from, from.Add(time.Hour)) {
-			require.NoError(t, last, "the error is the last")
-			if last = err; err == nil {
+			if err == nil {
 				txs = append(txs, tx)
+
+				continue
 			}
+			require.NoError(t, lost, "one error for the row")
+			require.Len(t, txs, 1, "in the place of the row")
+			lost = err
 		}
-		check(txs, last)
+		check(txs, lost)
 	}
-	// Without its id or time a row has no place in the walk.
+	// Without its id or time a row is lost too, and only it.
 	for _, row := range []string{`{"id":5,"time":1700000002,"amount":1}`, `{"id":"b","time":"x","amount":1}`, `{"time":1700000002,"amount":"x"}`, `5`} {
 		txs, err := answering(t, `[{"id":"a","time":1700000003,"amount":1},`+row+`]`).Transactions(t.Context(), "0", from, from.Add(time.Hour))
-		require.Error(t, err, row)
-		require.NotErrorIs(t, err, bank.ErrStatementRowsUnreadable, row)
-		assert.Nil(t, txs, row)
+		require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable, row)
+		assert.Len(t, txs, 1, row)
 	}
 }
 
@@ -217,7 +224,7 @@ func TestTransactionsRange_walksPastUnreadableRows(t *testing.T) {
 	})
 	txs, err := c.TransactionsRange(t.Context(), "0", time.Unix(start, 0), time.Unix(start+total, 0))
 	require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
-	assert.ErrorContains(t, err, "7 rows")
+	assert.ErrorContains(t, err, "; and 4 more")
 	seen := map[string]int{}
 	for i := range txs {
 		seen[txs[i].ID]++
