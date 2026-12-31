@@ -59,8 +59,9 @@ type FieldError interface {
 }
 
 // Unparsed reports a body that did not decode, with the error of decoding
-// it. With a [FieldError] the report is about its field. An empty body, one over the size limit and one that was not read to
-// its end are not reported: the hook does not call it for them.
+// it. With a [FieldError] the report is about its field. An empty body, one
+// over the size limit and one that was not read to its end are not reported:
+// the hook does not call it for them.
 func (a Answer) Unparsed(err error) {
 	Guard(a.Logger, func() { a.unparsed(thisProcess(), err) })
 }

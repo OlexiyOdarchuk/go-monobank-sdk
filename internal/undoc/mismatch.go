@@ -212,8 +212,9 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 
 // mismatchAt is the mismatch at or inside the value at path, in which a
 // position may stand in the brackets of a list. When all of the value
-// decodes, it is the value itself that the SDK could not use. ok is false when
-// there is no value at path.
+// decodes, it is the value itself that the SDK could not use. A hidden field is
+// always shown as a string, so the path ends there. ok is false when there is
+// no value at path.
 func mismatchAt(raw []byte, n *node, path string) (m Mismatch, ok bool) {
 	var p Path
 	for seg := range strings.SplitSeq(path, ".") {
@@ -224,6 +225,9 @@ func mismatchAt(raw []byte, n *node, path string) (m Mismatch, ok bool) {
 				return Mismatch{}, false
 			}
 			raw, p, n = member(raw, n.fields[i].name), p.with(n.fields[i].name), n.fields[i].node
+			if raw != nil && sensitiveKey(name) {
+				return Mismatch{path: p, expected: n.jt, got: String, enum: n.enum, hidden: true}, true
+			}
 		}
 		for rows != "" {
 			at, rest, _ := strings.Cut(rows, "]")
@@ -248,9 +252,6 @@ func mismatchAt(raw []byte, n *node, path string) (m Mismatch, ok bool) {
 	}
 	if m, ok = mismatch(raw, n, p); !ok {
 		m = at(p, n, raw)
-	}
-	if sensitivePath(m.path.String()) {
-		m.got, m.hidden = String, true
 	}
 
 	return m, true

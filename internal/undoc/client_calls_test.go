@@ -195,6 +195,7 @@ type answerer struct {
 	where string
 	trace []string
 	warns []string
+	sent  bool // the last request had a JSON body
 }
 
 // answerFunc makes the answer of attempt out of a good one.
@@ -208,6 +209,11 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 	a.note("send %s %s", req.Method, req.URL)
 	path := req.URL.EscapedPath()
 	a.where = undoc.EndpointOf(a.client, req.Method, path).Where().String()
+	a.sent = false
+	if req.Body != nil {
+		sent, _ := io.ReadAll(req.Body)
+		a.sent = json.Valid(sent)
+	}
 	body, status := goodBody(a.by, a.where), http.StatusOK
 	switch openBanking := a.client == undoc.ClientOpenBanking; {
 	case openBanking && req.Method == http.MethodPost && !strings.HasSuffix(path, "/status"):
@@ -293,6 +299,7 @@ func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
 type outcome struct {
 	where   string
 	trace   []string
+	sent    bool // a JSON body, with the last request
 	results []any
 	err     string
 	causes  []error
@@ -337,7 +344,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 				cancel()
 				synctest.Wait()
 				stop()
-				got.where, got.trace, got.results, got.warns = a.where, a.trace, results, a.warns
+				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
 					got.err = err.Error()
 				}
@@ -394,6 +401,8 @@ func TestClientCalls(t *testing.T) {
 		// anyWarn is an answer that some calls take, some call unparsed and
 		// some say has no field: one that fails gives one warn.
 		anyWarn bool
+		// onlyMissing is an answer whose warns are all of a missing field.
+		onlyMissing bool
 	}{
 		"ordinary": {answer: func(_ int, body string, status int) (int, string) { return status, good(body) }},
 		"unknown value": {
@@ -401,6 +410,14 @@ func TestClientCalls(t *testing.T) {
 				return status, enumValue.ReplaceAllString(body, "SECRET value")
 			},
 			kind: "unknown-value", reports: func(_, body string) bool { return strings.Contains(body, "ENUM") },
+		},
+		// A blank value says no more than an absent field. A call that needs it
+		// gives the warn for that one.
+		"blank value": {
+			answer: func(_ int, body string, status int) (int, string) {
+				return status, enumValue.ReplaceAllString(body, "  ")
+			},
+			anyWarn: true, onlyMissing: true,
 		},
 		"another type": {answer: with(`"SECRET"`), kind: "unparsed", reports: hasBody},
 		"not JSON":     {answer: with(`<html>SECRET</html>`), kind: "unparsed", reports: hasBody, local: true},
@@ -460,6 +477,10 @@ func TestClientCalls(t *testing.T) {
 				if tc.anyWarn {
 					assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
 					assert.LessOrEqual(t, len(got.warns), 1, name)
+					if tc.onlyMissing {
+						assert.Empty(t, got.reports, name)
+						assert.NotContains(t, strings.Join(got.warns, ""), "kind=unknown-value", name)
+					}
 
 					continue
 				}
@@ -475,6 +496,7 @@ func TestClientCalls(t *testing.T) {
 					if request := requestPart.FindString(report); name != "personal.Client.SetWebHookWithFilter" {
 						assert.NotContains(t, request, `"?"`, "%s: a name that the request's type lacks", name)
 					}
+					assert.Equal(t, got.sent, !strings.Contains(requestPart.FindString(report), `"body":null`), "%s: %s needs its type in Requests", name, got.where)
 					if tc.local {
 						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
 

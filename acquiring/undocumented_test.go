@@ -126,6 +126,7 @@ func TestUndocumented_Answers(t *testing.T) {
 		"a receiver's amount":    {call: statement, body: row(`"amount":1,"ccy":980,"splitReceiverList":[{"amount":"x"}]`), want: []string{"list[].splitReceiverList[].amount", "integer", "string"}, fails: true},
 		"a row is null":          {call: statement, body: `{"list":[null]}`, want: []string{"list[]", "object", "null"}, fails: true},
 		"a row is no object":     {call: statement, body: `{"list":[5]}`, want: []string{"list[]", "object", "integer"}, fails: true},
+		"a list after another":   {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980,"cancelList":5`), want: []string{"list[].cancelList", "array", "integer"}, fails: true},
 		"no list":                {call: statement, body: `{"list":5}`, want: []string{"list", "array", "integer"}, fails: true},
 		"left empty":             {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980`)},
 		"a number for a code":    {call: statement, body: row(`"rrn":5,"amount":1,"ccy":980`)},
