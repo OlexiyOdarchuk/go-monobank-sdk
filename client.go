@@ -346,7 +346,10 @@ type Client struct {
 	// is printed does not show the token or key the authorizer holds.
 	auth    *auth.Authorizer
 	baseURL *url.URL
-	retry   retry.Policy
+	// baseURLSet says that the application chose baseURL, for the reports of
+	// undocumented behaviour.
+	baseURLSet bool
+	retry      retry.Policy
 	limiter RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
@@ -466,7 +469,7 @@ func (c *Client) SetBaseURL(uri string) {
 		}
 		return
 	}
-	c.baseURL = u
+	c.baseURL, c.baseURLSet = u, true
 }
 
 // Close stops the background resources attached to the client

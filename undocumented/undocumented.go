@@ -76,14 +76,16 @@ type Config struct {
 	// Not sent, and the warn then says why: a report from a test binary,
 	// from a program that go run started or that is built for a debugger or
 	// with a sanitizer, with an SDK version that is not a release (a
-	// commit, a pre-release or a replaced module), of a client whose base
-	// URL or HTTP client was changed, of a webhook receiver whose keys do
-	// not come from the SDK's own client, or with a part the server does
-	// not know, such as an endpoint that is not in its list.
+	// commit, a pre-release or a replaced module), of a client with a base
+	// URL that the application set, even the same one, or with a changed HTTP
+	// client, of a webhook receiver whose keys do not come from the SDK's own
+	// client, of a webhook of business or a callback of installment, or with a
+	// part the server does not know, such as an endpoint that is not in its
+	// list.
 	//
-	// The webhooks of business and installment are signed with a secret, so
-	// an event that the application signs itself, with a secret of its own,
-	// counts as the bank's: leave Autoreport off in such a test set-up.
+	// The application gives the secrets that business and installment check,
+	// so such an event may be its own and not the bank's. The warn and
+	// OnReport stay.
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the

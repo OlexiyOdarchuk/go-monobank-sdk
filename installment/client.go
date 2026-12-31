@@ -364,7 +364,7 @@ type Option func(*Client)
 // — if anyone captures a (body, signature) pair over plain http they
 // can forge subsequent callbacks. Loopback (localhost / 127.0.0.1 /
 // ::1) is permitted for tests via httptest.
-func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
+func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL, c.baseURLSet = u, true } }
 
 // WithInsecureBaseURL deliberately allows an http:// URL on a
 // non-loopback host. Useful for a recorded MITM proxy or staging
@@ -472,6 +472,7 @@ type Client struct {
 	// connections says whether h reports its connections, see [notsent.Reports].
 	connections func() bool
 	baseURL     string
+	baseURLSet  bool // by the application, for the reports
 	storeID     string
 	// secret is behind a pointer to a string because fmt prints such
 	// a pointer as an address for every verb, also where the Client

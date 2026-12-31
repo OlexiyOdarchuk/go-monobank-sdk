@@ -23,6 +23,9 @@ import (
 // delivery. When one store serves several companies, add the company to the
 // key.
 //
+// A store that several handlers share needs a prefix of its own for each: a
+// key does not say which package or SDK made it.
+//
 // Has and Add must not panic: the handler does not recover from a panic
 // in them, and a key whose Add panicked can be handled again by a
 // repeated delivery. They get no context, so the handler cannot end a slow

@@ -42,9 +42,9 @@ var webhookModels = sync.OnceValue(func() *undoc.Registry {
 // webhookDelivery is a verified delivery for the reports.
 func webhookDelivery(h http.Header, body []byte) undoc.Delivery {
 	return undoc.Delivery{
-		// The access token and the signature are checked with secrets that only
-		// the bank has besides the company, and there is no client.
-		Where: undoc.WebhookBusiness, Via: undoc.Via{KeysFromBank: true}, Models: webhookModels(),
+		// Via stays zero: the access token and the signature are checked with
+		// secrets that the application gives, so the event may be its own.
+		Where: undoc.WebhookBusiness, Models: webhookModels(),
 		Header: h, Model: reflect.TypeFor[webhookBody](), Body: body,
 	}
 }

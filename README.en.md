@@ -1810,8 +1810,10 @@ in the environment (`HTTPS_PROXY`), which reports go through too.
 
 Each report goes once per process, in the background, at most 2 at a time and 20 an hour,
 within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
-not a release, a client with a changed base URL or HTTP client, or a webhook receiver whose
-keys do not come from the SDK's own client. A report with an endpoint or a field name outside
+not a release, a client with a base URL set by the application (also the same one) or a changed HTTP client, or a webhook receiver whose
+keys do not come from the SDK's own client. Reports of `business` webhooks and `installment`
+callbacks are never sent: the application gives the secret that they are checked with, so the
+event may not be the bank's. The warning and `OnReport` still work for them. A report with an endpoint or a field name outside
 the list shared with the server is not sent either.
 
 `Config.OnReport` gives the reports to your code, with or without `Autoreport`;
