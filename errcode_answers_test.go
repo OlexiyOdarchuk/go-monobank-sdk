@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +48,8 @@ var ofItsOwn = map[string]string{
 	"acquiring.MonoPayKeyImport":    `"result":{"keyId":"k"}`,
 	"acquiring.Receipt":             `"file":"JVBERi0="`,
 	"business.Account":              `"currency":980`,
-	"personal.PaymentStatus":        `"paymentId":"a1"`, // the id that was asked for, as in the two below
+	"personal.PaymentStatus":        `"paymentId":"a1"`, // the id that was asked for, as in those below
+	"personal.CancelPayment":        `"paymentId":"a1"`,
 	"corporate.SignatureStatus":     `"requestId":"a1"`,
 	"corporate.RevokeGrant":         `"requestId":"a1"`,
 	"business.ImportStatus":         `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
@@ -187,7 +189,9 @@ func checkErrCodeInSuccess(t *testing.T) {
 			}
 			good := completeAnswer
 			if own, ok := ofItsOwn[name]; ok {
-				good += "," + own
+				// A field that is read must not come twice.
+				key, _, _ := strings.Cut(own, ":")
+				good = regexp.MustCompile(key+`:"[^"]*",`).ReplaceAllString(good, "") + "," + own
 			}
 			if !notAnObject[name] {
 				err, _ = ask("{" + good + "}")
@@ -333,7 +337,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			return idOf(out, func() string { return out.PaymentID }), err
 		}},
 		"personal.CancelPayment": {`"paymentId":"%s"`, func() (string, error) {
-			out, err := own.CancelPayment(ctx, "p")
+			out, err := own.CancelPayment(ctx, "made-1")
 
 			return idOf(out, func() string { return out.PaymentID }), err
 		}},

@@ -90,6 +90,8 @@
 // done and where to look. An answer with an errCode, an errorCode or an
 // errorDescription that is not blank is a [monobank.APIError], whatever its
 // status.
+// In an answer that tells the access, a status or what a change did, a repeated
+// key of a field that is read is an error.
 //
 // Text that is not UTF-8 in a request, for example in windows-1251, is an error
 // that names the field, and nothing is sent. It matches the error of the call for

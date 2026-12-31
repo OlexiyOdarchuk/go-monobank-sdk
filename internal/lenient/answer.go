@@ -36,6 +36,8 @@ type Answer struct {
 	out     any
 	strict  map[string]bool
 	dropped []Left
+	// all says that every field is strict, and once that none may be repeated.
+	all, once bool
 }
 
 // Into returns an Answer that decodes into out, a pointer. strict are the
@@ -52,6 +54,18 @@ func Into(out any, strict ...string) *Answer {
 	return a
 }
 
+// Strict returns an Answer that leaves nothing out, as encoding/json, and
+// refuses a repeated field as [Answer.Once].
+func Strict(out any) *Answer { return &Answer{out: out, all: true, once: true} }
+
+// Once makes a field of the model that is repeated an error, see [Repeated]. It
+// is for an answer that tells an access, a status or the id of what was done.
+func (a *Answer) Once() *Answer {
+	a.once = true
+
+	return a
+}
+
 // Model is what the answer was decoded into.
 func (a *Answer) Model() any { return a.out }
 
@@ -63,8 +77,17 @@ func (a *Answer) Dropped() []Left { return a.dropped }
 func (a *Answer) UnmarshalJSON(data []byte) error {
 	a.dropped = nil
 	out := reflect.ValueOf(a.out).Elem()
+	if a.once {
+		if err := Repeated(data, a.out); err != nil {
+			return explained{err}
+		}
+	}
 	fresh := reflect.New(out.Type())
-	if err := json.Unmarshal(data, fresh.Interface()); err != nil {
+	if a.all {
+		if err := jsonfield.Unmarshal(data, fresh.Interface()); err != nil {
+			return explained{err}
+		}
+	} else if err := json.Unmarshal(data, fresh.Interface()); err != nil {
 		c := cleaner{strict: a.strict}
 		data, _ = c.clean(data, out.Type(), nil, func(d json.RawMessage) bool { return decodes(d, out.Type()) })
 		// A failed attempt may have filled a part of it.

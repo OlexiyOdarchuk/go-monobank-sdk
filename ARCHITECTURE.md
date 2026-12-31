@@ -503,8 +503,10 @@ one.
   when that fails looks for the members that do not fit. What the call needs is named there and
   stays strict: ids, and the lists of accounts, jars, managed clients and signers with their TIN and
   EDRPOU. It is the call that is lenient, not the models, so a webhook still refuses such an event.
-  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `RevokeGrant`)
-  is an error without a result.
+  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `CancelPayment`,
+  `RevokeGrant`) is an error without a result. In an answer that tells an access, a status or what a
+  change did, a repeated key of a field that is read is an error (`lenient.Repeated`), in any letter
+  case as `encoding/json` reads it; no report is made of it.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a

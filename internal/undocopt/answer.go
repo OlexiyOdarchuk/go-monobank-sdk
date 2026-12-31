@@ -93,6 +93,9 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 	}
 	a.model, a.body = reflect.TypeOf(v), body
 	a.good = err == nil && len(body) > 0
+	if _, repeated := errors.AsType[lenient.RepeatedError](err); repeated {
+		return // the report has no form for it
+	}
 	a.look(func(pkg *Package) {
 		missing, isMissing := errors.AsType[interface {
 			error

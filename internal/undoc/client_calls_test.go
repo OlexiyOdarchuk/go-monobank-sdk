@@ -76,6 +76,7 @@ var answers = map[string]string{
 
 	// The answer has to be about the payment or the request that was asked for.
 	"personal.Client.PaymentStatus":           strings.Replace(paymentJSON, "SECRET", callID, 1),
+	"personal.Client.CancelPayment":           strings.Replace(paymentJSON, "SECRET", callID, 1),
 	"corporate.Client.SignatureStatus":        strings.Replace(signatureJSON, "SECRET", callID, 1),
 	"corporate.Client.MonoID":                 `{"clientId":"SECRET","fName":"SECRET","gender":"ENUM(man)","inn":123}`,
 	"POST /personal/auth/request":             `{"tokenRequestId":"SECRET","acceptUrl":"https://mbnk.app/SECRET"}`,

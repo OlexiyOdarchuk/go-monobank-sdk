@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
@@ -444,5 +445,5 @@ func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM [
 		mark(req)
 	}
 
-	return c.do(req, withoutKeyID{c.authMaker.New("")}, out, http.StatusOK)
+	return c.do(req, withoutKeyID{c.authMaker.New("")}, lenient.Strict(out), http.StatusOK)
 }

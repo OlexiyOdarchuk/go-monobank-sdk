@@ -68,7 +68,9 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 		"statement row":          {"statement", `[{"id":"a","time":1,"amount":1},{"id":"b","time":1,"amount":"SECRET"}]`, true, []string{"unparsed returned-decode-error [].amount string"}},
 		"a field the call needs": {"rename", `{"renameRequest":"SECRET"}`, true, []string{"unparsed returned-decode-error renameRequest string"}},
 		// CheckAuth does not give the field to the caller.
-		"access":             {"access", `{"validUntil":"SECRET"}`, false, nil},
+		"access": {"access", `{"validUntil":"SECRET"}`, false, nil},
+		// A report has no form for a field that came twice.
+		"repeated":           {"rename", `{"renameRequest":{"id":"a"},"renameRequest":{"id":"b"}}`, true, nil},
 		"text of a currency": {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":"UAH"}]`, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -301,11 +302,17 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 //
 // Only an answer that the spec describes confirms the access: a 200 with an
 // empty JSON object or with an object that has validUntil or prolongStatus,
-// null included. Any other body is an error, an empty one too, and so is a
+// a null one, which is read as absent, included. Any other body is an error, an empty one too, and so is a
 // status answer without any described field. One with an errCode, an errorCode
-// or an errorDescription that is not blank is a [monobank.APIError].
-// [Client.CheckAuthStatus] returns the fields. An empty or blank requestID, and one with spaces at its ends or
-// a control character, is [ErrEmptyID], and nothing is sent.
+// or an errorDescription that is not blank is a [monobank.APIError],
+// and a repeated key of a field that is read is an error too.
+//
+// CheckAuth does not need the values: with a validUntil or a prolongStatus
+// that cannot be read it returns nil. [Client.CheckAuthStatus] returns the
+// values, and [ErrAccessStatusUnreadable] for such a one.
+//
+// An empty or blank requestID, and one with spaces at its ends or a control
+// character, is [ErrEmptyID], and nothing is sent.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
 	if err := checkRequestID(requestID); err != nil {
@@ -343,6 +350,9 @@ func (c *Client) accessStatus(ctx context.Context, seen *undocopt.Answer, reques
 
 		return out, nil, fmt.Errorf(unconfirmed, err)
 	}
+	if err := lenient.Repeated(body, &out); err != nil {
+		return out, nil, fmt.Errorf(unconfirmed, err)
+	}
 	out, described, unreadable := readAccessStatus(body)
 	if fields || unreadable == nil {
 		seen.Decoded(&out, body, unreadable)
@@ -368,7 +378,7 @@ const ProlongWaitDecision ProlongStatus = "waitDecision"
 type AccessStatus struct {
 	// ValidUntil is when the access ends; zero for access without an
 	// end, for which the bank returns an empty object, and when the answer
-	// has no validUntil or a null one, which reads as no end. Granted access
+	// has no validUntil; a null one is read as absent. Granted access
 	// lasts 90 days, and a day before the end the client is offered to
 	// prolong it.
 	ValidUntil time.Time `json:"validUntil,omitzero"`
@@ -390,7 +400,7 @@ var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but it
 // returns an [AccessStatus] with what could be read together with an error
 // that matches [ErrAccessStatusUnreadable], because access is granted all the
 // same. No other error says that it is. For access without an end the bank
-// returns an empty object; a null validUntil reads the same.
+// returns an empty object; a null validUntil is read as an absent one.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
 	if err := checkRequestID(requestID); err != nil {

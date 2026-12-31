@@ -51,7 +51,7 @@ func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error)
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out ProviderInfo
-	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out), http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out).Once(), http.StatusOK); err != nil {
 		return nil, err
 	}
 

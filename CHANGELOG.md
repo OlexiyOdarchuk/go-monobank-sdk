@@ -632,13 +632,16 @@
 - **Увага: `corporate` і `personal` перевіряють відповіді зі статусом 200 суворіше (#666).**
   - `CheckAuth` і `CheckAuthStatus`: доступ підтверджує лише порожній об'єкт JSON або об'єкт з
     `validUntil` чи `prolongStatus`. Відповідь зі статусом без жодного описаного поля — помилка,
-    як і будь-яке інше тіло. `null` у `validUntil` означає доступ без кінця.
+    як і будь-яке інше тіло.
   - `RevokeGrant` без `requestId`, `Rename` і `RenameCancel` без `renameRequest` — помилка
     (`monobank.ErrEmptyResponse`), яка каже, що дію могло бути виконано, і де це перевірити:
     `Grants` чи `GetSettings`. Помилка `nil` від `Rename` і `RenameCancel` означає лише, що банк
     прийняв виклик: дивіться `RenameRequest.Status`.
-  - `SignatureStatus`, `PaymentStatus` і `RevokeGrant`: відповідь з іншим ID, ніж у запиті, —
-    помилка без результату.
+  - `SignatureStatus`, `PaymentStatus`, `CancelPayment` і `RevokeGrant`: відповідь з іншим ID, ніж у
+    запиті, — помилка без результату.
+  - Повторений ключ поля, яке читається, — помилка в `CheckAuth`, `CheckAuthStatus`,
+    `SignatureStatus`, `RegistrationStatus`, `RegistrationCancel`, `RevokeGrant`, `Rename`,
+    `RenameCancel`, `UpdateCompany`, `PaymentStatus` і `CancelPayment`.
   - `SetWebHook`, `SetWebHookWithFilter`, `DeleteWebHook` і `SignatureCancel`: успіх — порожнє
     тіло або цілий JSON без помилки в ньому. Інше тіло, наприклад сторінка проксі, — помилка, яка
     каже, що операцію могло бути виконано.
@@ -923,8 +926,7 @@
   чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
   повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
   помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
-  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
-  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  якщо в ній є `requestId`.
   `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
 - **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
   і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
@@ -2655,9 +2657,7 @@
 - **`corporate.Client.CheckAuthStatus`** — `CheckAuth`, що повертає
   тіло відповіді 200: до коли діє доступ (`ValidUntil`) і чи клієнту
   запропоновано його продовжити (`ProlongStatus`,
-  `ProlongWaitDecision`). Якщо тіло 200 не вдалося розібрати, метод
-  повертає нульовий статус разом із помилкою
-  `corporate.ErrAccessStatusUnreadable`: доступ однаково надано.
+  `ProlongWaitDecision`).
 - **`corporate.AuthReasonOf` і тип `AuthReason`** — причина 401 для
   `X-Request-Id` (`AuthReasonPending`, `AuthReasonRejected`,
   `AuthReasonExpired`, `AuthReasonAccessPeriodExpired`,

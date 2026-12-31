@@ -351,10 +351,15 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var wire signatureStatusWire
-	if err := c.do(req, c.authMaker.New(""), lenient.Into(&wire, strictStatus...), http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&wire, strictStatus...).Once(), http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := wire.response()
+	if id := strings.TrimSpace(out.RequestID); id != "" && id != requestID {
+		seen.Drop()
+
+		return nil, errors.New("corporate: the response is about another request")
+	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {
 		return &out, err
 	}
@@ -362,11 +367,6 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		if err := requireField(seen, fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
 			return &out, err
 		}
-	}
-	if strings.TrimSpace(out.RequestID) != requestID {
-		seen.Drop()
-
-		return nil, errors.New("corporate: the response is about another request")
 	}
 
 	return &out, nil
