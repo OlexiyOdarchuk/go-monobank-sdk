@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"time"
 
@@ -67,6 +68,43 @@ func ExampleAPIError() {
 			fmt.Printf("HTTP %d: %s\n", apiErr.StatusCode, apiErr.ErrorDescription)
 		}
 	}
+}
+
+// What to do after an error of the bank. The server here stands for it, so that
+// the example runs without a token.
+func ExampleAPIError_handling() {
+	bank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Trace-Id", "0af7651916cd43dd")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"errorDescription":"Too many requests"}`)
+	}))
+	defer bank.Close()
+	cli := personal.New("token", monobank.WithBaseURL(bank.URL))
+
+	_, err := cli.ClientInfo(context.Background())
+	apiErr, answered := errors.AsType[*monobank.APIError](err)
+	switch {
+	case err == nil:
+		return
+	case !answered:
+		// No answer of the bank: the network, the context or the settings of
+		// the client.
+		fmt.Println("no answer:", err)
+	case errors.Is(err, monobank.ErrUnauthorized):
+		fmt.Println("the token is not valid, ask for a new one")
+	case apiErr.IsEdgeBlock():
+		fmt.Println("the bank blocks this address, do not repeat")
+	case errors.Is(err, monobank.ErrForbidden):
+		fmt.Println("the token may not do this")
+	case errors.Is(err, monobank.ErrTooManyRequests):
+		// A pause of more than 30 s is not waited out by the SDK.
+		fmt.Println("come back in", apiErr.RetryAfter)
+	default:
+		// Quote the trace id to the support of the bank.
+		fmt.Println(err, apiErr.TraceID)
+	}
+	// Output: come back in 1m0s
 }
 
 // Sentinel-помилки через errors.Is — без необхідності розпаковувати

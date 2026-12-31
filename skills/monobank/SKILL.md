@@ -18,6 +18,7 @@ may describe a newer release.
 | --- | --- | --- |
 | Exchange rates | `bank.New`, `bank.Client.Rates` | None |
 | Public fundraiser | `jar.New`, `jar.Client.ByShortID`, `jar.Client.ByLongID` | None |
+| Donations into a jar as they come | `webhook.NewHandler`; a program without the token: `webhook/relay` | Personal token of the owner |
 | My accounts and transactions | `personal.New`, `personal.Client.ClientInfo` | Personal token |
 | Access granted by customers, monoKEP | `auth.NewCorpAuthMaker`, `corporate.New`, `corporate.Client.Auth` | Company signing key and customer approval |
 | Legal entity's own accounts and payroll | `business.New`, `business.Client.Accounts` | Business token |

@@ -236,10 +236,10 @@ func checkPeriod(from, to time.Time) error {
 // [Client.TransactionsRange] to read all pages, even for a short but
 // busy period. Rate limit: 1 call per 60 s per token.
 //
-// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not after from in whole seconds or is more than
-// 2682000 s after it, is an error matching [bank.ErrInvalidTimeRange], and
-// nothing is sent. A period with a zero to is not checked: it ends by the
-// bank's clock.
+// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not
+// after from in whole seconds or is more than 2682000 s after it, is an error
+// matching [bank.ErrInvalidTimeRange], and nothing is sent. A period with a
+// zero to is not checked: it ends by the bank's clock.
 //
 // An answer of null, not a list, is an error wrapping
 // [monobank.ErrEmptyResponse]. A row without id, time or amount is left out,

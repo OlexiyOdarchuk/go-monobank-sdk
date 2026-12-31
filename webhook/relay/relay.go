@@ -310,10 +310,10 @@ type Relay struct {
 // plain http to another host without AllowInsecure, and for a filter
 // that does not pass [Filter.Validate]; and with [ErrInvalidAccounts]
 // when there are targets, or an API to register them with, but none of
-// Owner, Accounts and AnyAccount, or an id in Accounts is empty; with [ErrInvalidAPIOptions] for API
-// options it refuses, and with an error of the state file when the file
-// exists but cannot be read, or its directory does not exist (then also
-// [fs.ErrNotExist]).
+// Owner, Accounts and AnyAccount, or an id in Accounts is empty; with
+// [ErrInvalidAPIOptions] for API options it refuses, and with an error of the
+// state file when the file exists but cannot be read, or its directory does not
+// exist (then also [fs.ErrNotExist]).
 func New(opts Options) (*Relay, error) {
 	targets := make([]*target, len(opts.Targets))
 	for i, t := range opts.Targets {

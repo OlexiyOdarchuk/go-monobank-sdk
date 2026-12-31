@@ -28,22 +28,21 @@ import (
 // is empty or blank; the IBANs; the dates; the tax number and the document),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
-// not a UUID; no registry; the tax number and the document), the payslip calls [Client.UploadPayslips],
-// [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
-// [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
-// [Client.UploadPayslips] also the number of employees and their rows, and for
-// [Client.DeletePayslips] that the list is not empty), the contacts calls
-// [Client.Contacts] (a limit above 500, a negative offset),
+// not a UUID; no registry; the tax number and the document), the payslip calls
+// [Client.UploadPayslips], [Client.DeletePayslips], [Client.ImportStatus],
+// [Client.DeleteImport], [Client.SendPayslipsToMobile] and [Client.PayslipPDF]
+// (the period; for [Client.UploadPayslips] also the number of employees and
+// their rows, and for [Client.DeletePayslips] that the list is not empty), the
+// contacts calls [Client.Contacts] (a limit above 500, a negative offset),
 // [Client.SearchContacts] (the same, and a query of 1 or 2 characters),
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
-// [Client.ContactByID], [Client.DeleteContact] and
-// [Client.DeleteContactsBatch] (an id that is not a UUID),
-// [Client.CreateContact] (the tax number, the document and the IBAN),
-// [Client.Account], [Client.Statement] (also a limit above 500),
-// [Client.StatementAll] and [Client.AccountBalances] (the IBAN of the account; for the
-// last also the dates). [Client.PreparePayment] also returns it for an Idempotency-Key
-// outside 3 to 256 characters, or with whitespace at its ends or control
-// characters. Each one lists its limits.
+// [Client.ContactByID], [Client.DeleteContact] and [Client.DeleteContactsBatch]
+// (an id that is not a UUID), [Client.CreateContact] (the tax number, the
+// document and the IBAN), [Client.Account], [Client.Statement] (also a limit
+// above 500), [Client.StatementAll] and [Client.AccountBalances] (the IBAN of
+// the account; for the last also the dates). [Client.PreparePayment] also
+// returns it for an Idempotency-Key outside 3 to 256 characters, or with
+// whitespace at its ends or control characters. Each one lists its limits.
 //
 // An IBAN is checked by its form: 2 capital letters, 2 digits and 1 to 30
 // Latin letters or digits, without spaces, and 29 characters in all for UA. Its
@@ -103,7 +102,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //
 // The spec gives Receiver.EDRPOU and Receiver.Name no form, so only the two
 // swapped are refused: a name that is nothing but 8 to 10 digits, and a code
-// without a digit, unless it is all Latin letters, as a passport number may be.
+// without a digit, unless it is all Latin letters. Such a code goes to the bank,
+// which decides: for now it cannot prepare a payment to a recipient by an
+// identity document (monobank staff, API developers' chat, December 2026).
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
 // If it has the id too, also before the place where the answer broke off, the

@@ -106,12 +106,12 @@ obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In
 `monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
 blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
 kept as an error in the same way. A valid `User-Agent` already on the request given to
-`Client.Do` wins. The client checks header names and values before the first attempt and again after the
-request hook. A local refusal never marks the transport as reached. The relay reports a
-bad user agent or base URL in `AccountCheck.Options` without exposing the value.
-`installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
-version from the same package, to its targets, which are not the bank.
+`Client.Do` wins. The client checks header names and values before the first attempt and again
+after the request hook. A local refusal never marks the transport as reached. The relay reports
+a bad user agent or base URL in `AccountCheck.Options` without exposing the value.
+`installment` and `jar` take no request from the caller, so there the `Transport` of the
+caller's `*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`,
+with the version from the same package, to its targets, which are not the bank.
 `TestEveryRequestHasUserAgent` reads the source and fails for a request built without a path to
 the header.
 
@@ -144,36 +144,38 @@ by 60 s and the connection by 10 s, in every package (`internal/transport`, deci
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
 the payment or salary registry it asks about, is the same error. So is one without a balance
-or an amount, without the currency of an account, without the `id` of the contact or operation asked for, or without the result, the
-status or a count of a payslip call, because a zero there would look like data. After a payslip
-upload or send, which take no idempotency key, that error and one of a 200 whose
-body cannot be read to the end or decoded also match `business.ErrOutcomeUnknown`. An `installment` answer
-without the field the call is made for is `ErrIncompleteResponse`: apart from the payslip answers, the
-specs mark no field of these as required, but an empty id, an empty state or a `false` nobody sent would
-look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
-known field at all, because an order not made through the API may lack `store_order_id`.
-After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
-bank may have done the work and that the order has to be read before a repeat. A 200 of
-`ReturnOrder` with a status other than `OK` and an answer of `OrderState`, `ConfirmOrder` or
-`RejectOrder` about another order are that error too. Ids are compared by `internal/sameid`: two
-UUIDs without regard to case, any other text exactly.
+or an amount, without the currency of an account, without the `id` of the contact or operation
+asked for, or without the result, the status or a count of a payslip call, because a zero there
+would look like data. After a payslip upload or send, which take no idempotency key, that error
+and one of a 200 whose body cannot be read to the end or decoded also match
+`business.ErrOutcomeUnknown`. An `installment` answer without the field the call is made for is
+`ErrIncompleteResponse`: apart from the payslip answers, the specs mark no field of these as
+required, but an empty id, an empty state or a `false` nobody sent would look like a result. A
+string of whitespace only counts as missing. The details of an installment order are refused
+only when they have no known field at all, because an order not made through the API may lack
+`store_order_id`. After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error
+also says that the bank may have done the work and that the order has to be read before a
+repeat. A 200 of `ReturnOrder` with a status other than `OK` and an answer of `OrderState`,
+`ConfirmOrder` or `RejectOrder` about another order are that error too. Ids are compared by
+`internal/sameid`: two UUIDs without regard to case, any other text exactly.
 
 One rule holds for the rows of every list (#677; `internal/rowerr`, shared with monobank-rs). A row
 that cannot be read is left out, and the others are given. A call returns them beside an error that
 wraps one `monobank.RowError`, with the index of the row, for each lost one; an iterator yields each
-RowError by itself and goes on. `errors.As` finds a RowError only if nothing but such rows is missing:
-an error that ends a walk or a page early hides those before it (`rowerr.End`) and keeps only their
-text and sentinels (`ErrStatementRowsUnreadable`, `ErrGrantsUnreadable`, `ErrUnreadableRow`,
-`ErrIncompleteResponse`). So a caller who stops at any error loses nothing without knowing, and one who
-goes on after a RowError knows that the list is not complete. A row of a list inside a single object is
-no RowError (`rowerr.Nested`; decision of 2026-12-31): the refunds of one invoice, the returns of an
-order and the balances of an account come beside an error that says so, since by them a merchant decides
-whether to refund again. The offset, the size of a page and the
-search for repeated pages count the lost rows too, by their text: a page of lost rows that came before
-is nothing new, so a bank that repeats it does not hold the walk. A row is lost only for what it is
-read for, its id or its money, so that a sum nobody sent is never 0.00. Still an error of the whole
-call are the accounts, jars and clients of `ClientInfo`, the signers of a signature, the nested lists
-of the payslip answers and the ids of `openbanking.PaymentAuthorisations`.
+RowError by itself and goes on. `errors.As` finds a RowError only if nothing but such rows is
+missing: an error that ends a walk or a page early hides those before it (`rowerr.End`) and
+keeps only their text and sentinels (`ErrStatementRowsUnreadable`, `ErrGrantsUnreadable`,
+`ErrUnreadableRow`, `ErrIncompleteResponse`). So a caller who stops at any error loses nothing
+without knowing, and one who goes on after a RowError knows that the list is not complete. A
+row of a list inside a single object is no RowError (`rowerr.Nested`; decision of 2026-12-31):
+the refunds of one invoice, the returns of an order and the balances of an account come beside
+an error that says so, since by them a merchant decides whether to refund again. The offset,
+the size of a page and the search for repeated pages count the lost rows too, by their text: a
+page of lost rows that came before is nothing new, so a bank that repeats it does not hold the
+walk. A row is lost only for what it is read for, its id or its money, so that a sum nobody
+sent is never 0.00. Still an error of the whole call are the accounts, jars and clients of
+`ClientInfo`, the signers of a signature, the nested lists of the payslip answers and the ids
+of `openbanking.PaymentAuthorisations`.
 
 A `corporate` answer without the id, link or status the call is made for is an error that
 wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
@@ -184,12 +186,13 @@ bank checks the signature with the key from the body; they go without `X-Key-Id`
 
 A date that decides access never reads as "without end" when it cannot be read. In
 `GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
-the rest of the page is kept; `CheckAuth` and `CheckAuthStatus` judge an answer in the same way, and a
-status whose fields could not be read, or that has a `prolongStatus` without a `validUntil`, is
-`ErrAccessStatusUnreadable` in both; the latter returns what could be read with it. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
-access: a status answer without any described field is an error (decision of
-2026-12-31, as in monobank-rs). A missing `expiresAt` is a pointer to
-the zero time too, with no text: only null means "no expiry" (agreed with monobank-rs).
+the rest of the page is kept; `CheckAuth` and `CheckAuthStatus` judge an answer in the same
+way, and a status whose fields could not be read, or that has a `prolongStatus` without a
+`validUntil`, is `ErrAccessStatusUnreadable` in both; the latter returns what could be read
+with it. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
+access: a status answer without any described field is an error (decision of 2026-12-31, as in
+monobank-rs). A missing `expiresAt` is a pointer to the zero time too, with no text: only null
+means "no expiry" (agreed with monobank-rs).
 
 A page of grants is read row by row. A number in a text field is kept as text
 and a value of another type is left empty; a row that is
@@ -202,10 +205,10 @@ into a struct that embeds the type and drop the struct's other fields.
 `corporate.Grants` reads one page per call. `GrantsIter` reads them all, ends with an error on
 a cursor it has already used, and keeps to the documented 10 requests a minute: the client
 remembers when its last ten requests for grants were sent, retries and `Grants` included,
-and the iterator waits before each attempt, ahead of the signature. The company signs the time and path.
-The limit and opaque cursor go in the query, outside the signature. A null or
-blank next cursor ends the list. Only a mask of each request ID comes back, so callers
-retain the original ID for revocation.
+and the iterator waits before each attempt, ahead of the signature. The company signs the time
+and path. The limit and opaque cursor go in the query, outside the signature. A null or blank
+next cursor ends the list. Only a mask of each request ID comes back, so callers retain the
+original ID for revocation.
 
 `corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
 request. The caller chooses the response type according to the grant. For `MonoID` a
@@ -219,42 +222,42 @@ body is therefore encoded by `reqtext.Marshal`, which refuses such text at any d
 field, never the value. Valid text costs a search of the encoded bytes; the walk through the value
 starts only when there is a U+FFFD, and lets through one that the caller wrote. The path and the
 query are checked in the `do` of `business` and `openbanking` and the `send` of `acquiring`;
-`corporate`, `personal` and `jar` check each id, since the error has to match that of the id. A test calls every method with bad text in every field,
-and another one looks for an encoder that is not `reqtext`. Text in a header is not checked: it is
-sent byte for byte.
+`corporate`, `personal` and `jar` check each id, since the error has to match that of the id. A
+test calls every method with bad text in every field, and another one looks for an encoder that
+is not `reqtext`. Text in a header is not checked: it is sent byte for byte.
 
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and every 5xx but 501 and 505, which
 say that the server does not support the request (`retry.Temporary`, one rule for the root client,
-`installment`, `jar` and `PollInvoice`; decision of 2026-12-31, shared with monobank-rs): 3 attempts in
-total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
-`internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
-the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
-that. After a failure of the network it is not known whether the server got the request, so
+`installment`, `jar` and `PollInvoice`; decision of 2026-12-31, shared with monobank-rs): 3
+attempts in total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
+`internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry`
+changes the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option
+for that. After a failure of the network it is not known whether the server got the request, so
 only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
 `Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
 monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. The deletes that
 go through `internal/repeated` are, if no answer began (`internal/lostanswer`; decision of
-2026-12-31): the SDK knows what a 404 on their repeat means. An attempt that
-got no connection sent nothing, so it is retried whatever the request, one marked
-`internal/noretry` included: a call sent once is repeated only when no connection was made.
-`NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
-error's chain (`notsent.Call`), set by the root client, `jar` and `installment` when none of the
-attempts of a call got a connection. The outermost mark counts, and a join has none, so an
-error of a call inside another, or beside another, never gives a false "not sent".
-What says so is not the error but `net/http/httptrace`: during the attempt a connection was
-asked for, none was got and nothing was written (`notsent.Connection`). A call that
-is sent once, and any other write, is repeated after a failed connection only with the
-standard transport, because another one may not report its connections: an `*http.Client`
-whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
-caller's (`notsent.Reports`, asked for each attempt; decision of 2026-12-30). A protocol added with
-`RegisterProtocol` cannot be seen from outside.
-Such an attempt, like one answered with 429 or another refusal, does not count as carried out
-where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
-the rules (decision of 2026-12-30): after an attempt that may have been carried out, which for
-these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
-`DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
+2026-12-31): the SDK knows what a 404 on their repeat means. An attempt that got no connection
+sent nothing, so it is retried whatever the request, one marked `internal/noretry` included: a
+call sent once is repeated only when no connection was made. `NotSent` answers the same
+question for the caller (decision of 2026-12-30): a mark in the error's chain (`notsent.Call`),
+set by the root client, `jar` and `installment` when none of the attempts of a call got a
+connection. The outermost mark counts, and a join has none, so an error of a call inside
+another, or beside another, never gives a false "not sent". What says so is not the error but
+`net/http/httptrace`: during the attempt a connection was asked for, none was got and nothing
+was written (`notsent.Connection`). A call that is sent once, and any other write, is repeated
+after a failed connection only with the standard transport, because another one may not report
+its connections: an `*http.Client` whose `Transport` is nil or an `*http.Transport` itself,
+without a `TLSNextProto` of the caller's (`notsent.Reports`, asked for each attempt; decision
+of 2026-12-30). A protocol added with `RegisterProtocol` cannot be seen from outside. Such an
+attempt, like one answered with 429 or another refusal, does not count as carried out where
+`business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has the
+rules (decision of 2026-12-30): after an attempt that may have been carried out, which for
+these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already
+gone", and any other 4xx leaves the outcome open. `DeleteContactsBatch` takes every such 4xx
+for an unknown outcome, and `openbanking` reads the state.
 
 The error of a call that changes something says once that the operation may have been done
 (#633, agreed with monobank-rs on 2026-12-31) after a lost answer, a time-out after sending, a
@@ -263,47 +266,53 @@ The error of a call that changes something says once that the operation may have
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
 adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
-`MayHaveBeenDone` tells a program the same (#676, agreed with monobank-rs on 2026-12-31). The mark is
-beside `NotSent` in `internal/notsent`, and each text is made together with it: `Openf` for the
-words of a package, `OpenSentinel` for the two `ErrOutcomeUnknown`, `Open` embedded in
-`openbanking.AcceptedError`, `Call.LeaveOpen` in the root client. The outermost answer of a call
-counts, so an error that a read took from another call is not open; unlike `NotSent`, a join is
-looked into. The one error with the mark and without the words is that of an answer into an
-`io.Writer`, which the caller of `Client.Do` words itself. What a request of the application's own
-does is known by its method only, since the mark of a read-only `POST` (`internal/readpost`) is
-internal. `laravelmonobank` does not use it: its 502 means that the bank answered.
+`MayHaveBeenDone` tells a program the same (#676, agreed with monobank-rs on 2026-12-31). The
+mark is beside `NotSent` in `internal/notsent`, and each text is made together with it: `Openf`
+for the words of a package, `OpenSentinel` for the two `ErrOutcomeUnknown`, `Open` embedded in
+`openbanking.AcceptedError`, `Call.LeaveOpen` in the root client. The outermost answer of a
+call counts, so an error that a read took from another call is not open; unlike `NotSent`, a
+join is looked into. The one error with the mark and without the words is that of an answer
+into an `io.Writer`, which the caller of `Client.Do` words itself. What a request of the
+application's own does is known by its method only, since the mark of a read-only `POST`
+(`internal/readpost`) is internal. `laravelmonobank` does not use it: its 502 means that the
+bank answered.
 
 A whole success in which `errCode`, `errorCode` or `errorDescription` says something is an
-error of every call of every package, read or write, whatever stands beside it (#633 and #663, agreed
-with monobank-rs on 2026-12-31). No published spec has one of them in another successful answer.
-`Client.Do` returns it as an `APIError` with the status of the answer, `jar` as its own `APIError`,
-`installment` as `ErrIncompleteResponse` with the field in the text. `lenient.ReadFailure` reads the
-three fields alike: `null`, a blank string, `false`, and a list or an object of nothing but these say
-nothing; any other value does, 0 too. The text of the error has a string or a number as it is, and
-of a value of another type only the name of the field. `internal/errcode` has the rule
-and the marks of a call: each package sends its requests with `Strict`, and `Data` is for the four
-answers in which the `errCode` tells why a payment failed (`InvoiceStatus`, `SyncPayment`,
-`PaymentDirect` and `WalletPayment` in `acquiring`). There one `errCode` is an error if the
-`invoiceId` did not come, whatever else did (`lenient.CodeWithout`), and a repeated one if nothing is
-beside it but what describes an error, which `lenient.Refusal` finds out: `errText`, `message`, a trace
-id, `null`, a blank string, and a list or an object with nothing but these in it do not count. The other
-two fields are always one (decision of 2026-12-31, as in monobank-rs). A state beside such an `errCode`
-is returned with the error. In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an error only with
-nothing beside it too; one that it cannot show always is, and a decoding error names the first field
-there is. An error status that the caller expects is the caller's to read.
+error of every call of every package, read or write, whatever stands beside it (#633 and #663,
+agreed with monobank-rs on 2026-12-31). No published spec has one of them in another successful
+answer. `Client.Do` returns it as an `APIError` with the status of the answer, `jar` as its own
+`APIError`, `installment` as `ErrIncompleteResponse` with the field in the text.
+`lenient.ReadFailure` reads the three fields alike: `null`, a blank string, `false`, and a list
+or an object of nothing but these say nothing; any other value does, 0 too. The text of the
+error has a string or a number as it is, and of a value of another type only the name of the
+field. `internal/errcode` has the rule and the marks of a call: each package sends its requests
+with `Strict`, and `Data` is for the four answers in which the `errCode` tells why a payment
+failed (`InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment` in `acquiring`).
+There one `errCode` is an error if the `invoiceId` did not come, whatever else did
+(`lenient.CodeWithout`), and a repeated one if nothing is beside it but what describes an
+error, which `lenient.Refusal` finds out: `errText`, `message`, a trace id, `null`, a blank
+string, and a list or an object with nothing but these in it do not count. The other two fields
+are always one (decision of 2026-12-31, as in monobank-rs). A state beside such an `errCode` is
+returned with the error. In a caller's own `Client.Do` a field that `v` can show
+(`errcode.Shown`) is an error only with nothing beside it too; one that it cannot show always
+is, and a decoding error names the first field there is. An error status that the caller
+expects is the caller's to read.
 
 A `business`, `corporate` or `personal` write that needs nothing from its answer, deletes included,
-takes an empty body or any whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
-error that says that the operation may have been done (decision of 2026-12-31, agreed with
-monobank-rs). It is read into an `errcode.Unneeded`, by whose type the client knows an empty body to
-be enough: an error that only matches `ErrEmptyResponse` may come from the application's transport. `PayslipPDF` gives only a body that starts with `%PDF-`.
+takes an empty body or any whole JSON value without one of these fields for done. Anything
+else, such as a page of a proxy, is an error that says that the operation may have been done
+(decision of 2026-12-31, agreed with monobank-rs). It is read into an `errcode.Unneeded`, by
+whose type the client knows an empty body to be enough: an error that only matches
+`ErrEmptyResponse` may come from the application's transport. `PayslipPDF` gives only a body
+that starts with `%PDF-`.
 
 A write that finds the id of what it made beside such a field returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
 in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
-`business.PreparePayment`, `CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when the
-answer broke off after the id (`ReadPart`, which the root client calls), and the last two when a field
-beside the id does not decode; the timestamps of a registry, and that of the status, are read leniently and never an error.
+`business.PreparePayment`, `CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same
+when the answer broke off after the id (`ReadPart`, which the root client calls), and the last
+two when a field beside the id does not decode; the timestamps of a registry, and that of the
+status, are read leniently and never an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -313,59 +322,56 @@ The root client adds it once, also for a call without a response body; a package
 words it itself passes an `io.Writer`, and then the client adds nothing. A success status that
 was not expected (202) is no refusal, so its `APIError` says the same; a method that returns only
 an error and expects 200 takes a 204 for done (decision of 2026-12-31). A whole JSON object, list
-or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an attempt with an
-`Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
-slept; a longer one ends the retries, and the error carries the wait
-(`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
-not begun either. That error, and the one of a context that ends, a rate limiter that
-fails or an attempt that cannot be prepared (the authorizer, the body, a header) before a retry,
-wraps both the reason and the last failure. A `Retry-After` date is measured from the `Date` of the
-same answer, however far that is from the local clock, so a device whose clock stands at 1970 waits
-right too; the local clock counts only without a `Date` that can be read (agreed with monobank-rs).
-The text of a failure of the transport is cut like the bank's,
-after 512 characters (`redact.Cut`). `POST` and
-`PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
-a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. Three POSTs only read and are retried like a `GET`:
-`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24),
-`personal.PaymentStatus` and `corporate.RegistrationStatus`. Their `internal/readpost` mark belongs to the
-individual request so another call sharing its context cannot inherit retries. It never
-marks a write unsettled. The method alone does not decide it: a package marks the context of a
-request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
-sends a marked request once (it may try again to connect), whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
-`GET` again by itself when a reused connection breaks before the first byte of the
-response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets an empty body it
-cannot reopen; one with a body only loses `GetBody` (`noretry.DisableReplay`). The cost is
-on HTTP/2, which the default client speaks to the real API: there Go repeats only what
-the protocol says the server did not process (a refused stream, a `GOAWAY`), and a marked
+or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an
+attempt with an `Idempotency-Key` that may have been carried out says so and asks for the same
+key. A `Retry-After` within the cap is slept; a longer one ends the retries, and the error
+carries the wait (`APIError.RetryAfter`). A pause that would last until the context's deadline
+or longer is not begun either. That error, and the one of a context that ends, a rate limiter
+that fails or an attempt that cannot be prepared (the authorizer, the body, a header) before a
+retry, wraps both the reason and the last failure. A `Retry-After` date is measured from the
+`Date` of the same answer, however far that is from the local clock, so a device whose clock
+stands at 1970 waits right too; the local clock counts only without a `Date` that can be read
+(agreed with monobank-rs). The text of a failure of the transport is cut like the bank's, after
+512 characters (`redact.Cut`). `POST` and `PATCH` are retried only with an `Idempotency-Key`
+header or `WithUnsafeRetries`, because a 502 can arrive after the bank has already done the
+work, and a second attempt would be a second payment. Three POSTs only read and are retried
+like a `GET`: `business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24),
+`personal.PaymentStatus` and `corporate.RegistrationStatus`. Their `internal/readpost` mark
+belongs to the individual request so another call sharing its context cannot inherit retries.
+It never marks a write unsettled. The method alone does not decide it: a package marks the
+context of a request for an endpoint that is not safe to repeat (`internal/noretry`), and
+`Client.Do` sends a marked request once (it may try again to connect), whatever the retry
+policy, `WithUnsafeRetries` or an `Idempotency-Key`. The mark also covers the retry below the
+client: `http.Transport` sends a `GET` again by itself when a reused connection breaks before
+the first byte of the response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets
+an empty body it cannot reopen; one with a body only loses `GetBody` (`noretry.DisableReplay`).
+The cost is on HTTP/2, which the default client speaks to the real API: there Go repeats only
+what the protocol says the server did not process (a refused stream, a `GOAWAY`), and a marked
 request now gets an error instead; the repeat that Go 1.26 makes after a `PROTOCOL_ERROR`
-reset, which the server may have processed, is closed too. A `RoundTripper` of the
-caller's that replaces the body or
-`GetBody`, or a retry layer of the caller's own (`WithHTTPDoer`), is outside the mark. The
-mark is internal, so it adds no public API. Marked are, first,
-the writes that move money or create something that can be paid and have no documented
-`Idempotency-Key` (decision of 2026-12-30): in `acquiring` `CreateInvoice`, `CancelInvoice`,
+reset, which the server may have processed, is closed too. A `RoundTripper` of the caller's
+that replaces the body or `GetBody`, or a retry layer of the caller's own (`WithHTTPDoer`), is
+outside the mark. The mark is internal, so it adds no public API. Marked are, first, the writes
+that move money or create something that can be paid and have no documented `Idempotency-Key`
+(decision of 2026-12-30): in `acquiring` `CreateInvoice`, `CancelInvoice`,
 `CancelInvoicePartial`, `FinalizeInvoice`, `FinalizeInvoicePartial`, `PaymentDirect`,
 `SyncPayment`, `WalletPayment`, both `POSTransactionCancel` methods, `SubscriptionCreate` and
 `SubscriptionEdit`; in `openbanking` `CreatePayment` and `StartPaymentAuthorisation`;
 `personal.Client.CreatePayment`. Then the calls that take back something payable, where a
-repeat after a lost answer could report work that was done as a failure or undo a newer
-state: `RemoveInvoice`, `QRResetAmount` and `SubscriptionRemove` in `acquiring`,
+repeat after a lost answer could report work that was done as a failure or undo a newer state:
+`RemoveInvoice`, `QRResetAmount` and `SubscriptionRemove` in `acquiring`,
 `personal.Client.CancelPayment`. The three `business` calls with an `Idempotency-Key` keep
-their retries. Also marked are
-`acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
-letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
-`corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
-a grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
+their retries. Also marked are `acquiring.Client.Receipt` with an email, a `GET` with a side
+effect (the bank sends a letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
+`corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke a
+grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
 lost answer could report work that was done as a failure, and the ones that create something,
-`Auth`, `Register` and `SignatureCreate` in `corporate` and `acquiring.Client.MonoPayKeyImport`,
-where it could create a second one; `WithUnsafeRetries` does not turn these back on. So are
-`openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
-parity with monobank-rs): a second consent may replace the first, and the spec does not say
-how. The `DELETE`s
-in `business` and `openbanking` are retried, and
-a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
+`Auth`, `Register` and `SignatureCreate` in `corporate` and
+`acquiring.Client.MonoPayKeyImport`, where it could create a second one; `WithUnsafeRetries`
+does not turn these back on. So are `openbanking.Client.CreateConsent` and
+`StartConsentAuthorisation` (decision of 2026-12-30, parity with monobank-rs): a second consent
+may replace the first, and the spec does not say how. The `DELETE`s in `business` and
+`openbanking` are retried, and a 4xx on a repeated attempt is read as "already done" per
+endpoint (see their godoc).
 
 A write is repeated only by the SDK's own retries, and every attempt is counted. For that it
 goes through `noretry.DisableReplay`, at the same
@@ -384,25 +390,24 @@ for the pause and the deadline (decision of 2026-12-30). All its requests are `P
 method says nothing; the calls that only read are repeated (state, data, info, paid check,
 client validation, report, guarantee letters), and those that create or change something carry
 the `internal/noretry` mark and are sent once, also when they could not connect. It retries
-after the same statuses (429 and every 5xx but 501 and 505) and after a transport failure: repeating a read is safe even
-if the bank did get the first one. An answer with the expected status whose body cannot be used is not
-asked for again. Each attempt has the timeout of the caller's HTTP client.
-`installment.WithRetry` has the arguments of `monobank.WithRetry`.
+after the same statuses (429 and every 5xx but 501 and 505) and after a transport failure:
+repeating a read is safe even if the bank did get the first one. An answer with the expected
+status whose body cannot be used is not asked for again. Each attempt has the timeout of the
+caller's HTTP client. `installment.WithRetry` has the arguments of `monobank.WithRetry`.
 
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
-default, on the same statuses and a failure of the network, through `internal/retry` with the numbers
-and rules above. `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`.
+default, on the same statuses and a failure of the network, through `internal/retry` with the
+numbers and rules above. `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`.
 `jar.APIError` has no `RetryAfter`, so the wait is not in the error. Of the answers the retry
-goes by the HTTP status only: a 200 with `errCode` `TMR` is
-returned as it is, as is a 404. Only a 200 needs its
-body whole: for another status a body that breaks off does not hide the status, so a 503 with
-one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
-key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
-a jar up, so the SDK treats it as a read and the rule that only keyed `POST`s retry does not
-apply to it: it goes through the same loop, with the request and its body reader built anew for each
-attempt, and it may be sent more than once. `PayLink` sends nothing. What a
-caller gets after the last attempt has the shape it had without retries: the `*APIError`,
-with `ErrRateLimited` wrapped around it for a 429.
+goes by the HTTP status only: a 200 with `errCode` `TMR` is returned as it is, as is a 404.
+Only a 200 needs its body whole: for another status a body that breaks off does not hide the
+status, so a 503 with one is still retried, as in the root client. `ByShortID` is a `POST` with
+no idempotency key. The bank does not document that endpoint, and as far as the SDK has seen it
+only looks a jar up, so the SDK treats it as a read and the rule that only keyed `POST`s retry
+does not apply to it: it goes through the same loop, with the request and its body reader built
+anew for each attempt, and it may be sent more than once. `PayLink` sends nothing. What a
+caller gets after the last attempt has the shape it had without retries: the `*APIError`, with
+`ErrRateLimited` wrapped around it for a 429.
 
 The jar endpoints are in no published spec, so an answer is checked only for what a jar
 cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
@@ -419,8 +424,8 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 A `Limiter` serves waiting calls in the order they came: they stand in a queue, and only
 the first one watches the clock. A cancelled wait leaves the queue and those behind it move
 up. A wait that would last until the context's deadline or longer is refused at once, with
-the marked error of `internal/retrywait`, so that polling and the relay can tell it from a request that
-timed out. The time is an argument of the code that decides, which the tests use.
+the marked error of `internal/retrywait`, so that polling and the relay can tell it from a
+request that timed out. The time is an argument of the code that decides, which the tests use.
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
@@ -433,16 +438,17 @@ marks its request with `internal/noretry`, so it is sent once whatever the retry
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
 24 hours. The receiver and the purpose are checked before the request, only by what the
-spec states (one kind of receiver, its format, 3 to 420 characters). The optional `account` is an opaque debit account ID. The bank checks
-account eligibility, ownership and the stricter purpose rule for `fop` payments.
-The client makes no extra lookup. In the answer to a create any field that does not fit is
-left at its zero value, so it cannot cost the caller the `paymentId`; without a `paymentId`
-the error says that the outcome is unknown. A status needs `paymentId` and `status`. A
-cancel is sent once, and any error after its 200 says that the payment may be cancelled.
-What could be read of an incomplete answer comes beside the error. Status and cancellation use the same model, with the response currency applied
-to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
-the token's statement webhook when none is given; that body is a payment status, not a
-`StatementItem`, and has no documented signature, so the status call is what confirms it.
+spec states (one kind of receiver, its format, 3 to 420 characters). The optional `account` is
+an opaque debit account ID. The bank checks account eligibility, ownership and the stricter
+purpose rule for `fop` payments. The client makes no extra lookup. In the answer to a create
+any field that does not fit is left at its zero value, so it cannot cost the caller the
+`paymentId`; without a `paymentId` the error says that the outcome is unknown. A status needs
+`paymentId` and `status`. A cancel is sent once, and any error after its 200 says that the
+payment may be cancelled. What could be read of an incomplete answer comes beside the error.
+Status and cancellation use the same model, with the response currency applied to the total and
+to each card debit. The bank sends the final status to `callbackUrl`, or to the token's
+statement webhook when none is given; that body is a payment status, not a `StatementItem`, and
+has no documented signature, so the status call is what confirms it.
 
 Statements have no cursor. The range helpers of `personal` and `corporate` share
 `internal/statement`: it splits a range, in whole seconds, into windows of at most 31 days
@@ -460,20 +466,21 @@ an order the corporate spec says not to rely on, so a full page moves `to` to it
 row by `time`. That one second comes again on the next page, and the drain skips one
 row for each it has given: an equal one, else one with the same id and amount (a hold may
 have settled), else one with the same id and an amount of the same sign (it may have settled
-at another amount; 0 goes with either sign), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
-without an id are compared whole, so a hold without one can come twice. When a full page lies
-within one second, the rest of that second cannot be fetched, and the drain stops with
-`bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
-(`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
-stops the drain with an error too. The statement calls themselves refuse a `null` answer and
-leave out a row without `id`, `time` or `amount`, or with one of these, another amount or a currency
-code that cannot be read (`internal/statement.Page`, `bank.ErrStatementRowsUnreadable`);
-`bank.Transaction` does not, because webhooks decode it as well. For the walk a stand-in keeps the
-place of a lost row, so a full page still counts 500, and `Range` gives its error there. A row without
-a readable time has its place at the end of the window, before the other rows of its page; a full page
-in which no row has a time ends the walk with an error. An open-ended `to` is
-fixed when a call, or each range over an iterator, starts. The `personal` helpers also
-wait between their own requests, because the bank allows one statement call a minute.
+at another amount; 0 goes with either sign), unless more such rows are left than were given. A
+payment and its reversal under one id are two rows in any order; rows without an id are
+compared whole, so a hold without one can come twice. When a full page lies within one second,
+the rest of that second cannot be fetched, and the drain stops with `bank.ErrStatementOverflow`
+rather than lose rows without saying so. A row without a time (`time` missing or `null`, read
+as the zero time) cannot be placed in the window, so it stops the drain with an error too. The
+statement calls themselves refuse a `null` answer and leave out a row without `id`, `time` or
+`amount`, or with one of these, another amount or a currency code that cannot be read
+(`internal/statement.Page`, `bank.ErrStatementRowsUnreadable`); `bank.Transaction` does not,
+because webhooks decode it as well. For the walk a stand-in keeps the place of a lost row, so a
+full page still counts 500, and `Range` gives its error there. A row without a readable time
+has its place at the end of the window, before the other rows of its page; a full page in which
+no row has a time ends the walk with an error. An open-ended `to` is fixed when a call, or each
+range over an iterator, starts. The `personal` helpers also wait between their own requests,
+because the bank allows one statement call a minute.
 
 `business.StatementAll` pages the corp-api statement, which has no offset either, from the
 oldest operation to the newest. Each page continues from the second of the last row, and
@@ -481,19 +488,21 @@ the rows of that second already given are skipped by a count of each, as a whole
 between two pages, with another amount too, so what is left of them is then matched by the fields
 that stay (id, time, reverse flag, receipt, external reference, counterparty), only if the page has
 the whole second, exactly as many such rows, and no more rows with that id, time and flag than were
-given: a hold can get a receipt as it closes, and then a new row would pass for it. When that is not so, a row comes twice rather than
-not at all (decision of 2026-12-31). The spec does not say whether the bounds
-it is sent are included, so the walk asks for a second more on each side (not for one in the
-future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
+given: a hold can get a receipt as it closes, and then a new row would pass for it. When that
+is not so, a row comes twice rather than not at all (decision of 2026-12-31). The spec does not
+say whether the bounds it is sent are included, so the walk asks for a second more on each side
+(not for one in the future when `to` is zero, unless one second is left) and drops what is
+there; when a page shows that the lower bound is included, that one is sent exactly. A page
 that is not oldest first, or a row outside the period, ends the walk with
-`business.ErrStatementOrder`: the documented order of the iterator is oldest first, so it
-does not page a bank that answers the other way round. A largest page within one second does
-not show the order, so before it is reported as an overflow the walk checks once that nothing
-older was hidden. A row that cannot be read keeps its place if its time can be read: a stand-in with that
-time moves the walk, as in `internal/statement`, and its `monobank.RowError` comes there. One without a
-time, or with one that does not fit between its neighbours, gives its error before the operations of its
-page. When such rows fill a full page, alone or with rows of one second, nothing tells whether that second
-is too full or what they hid, so the walk ends with an error that says so, after theirs.
+`business.ErrStatementOrder`: the documented order of the iterator is oldest first, so it does
+not page a bank that answers the other way round. A largest page within one second does not
+show the order, so before it is reported as an overflow the walk checks once that nothing older
+was hidden. A row that cannot be read keeps its place if its time can be read: a stand-in with
+that time moves the walk, as in `internal/statement`, and its `monobank.RowError` comes there.
+One without a time, or with one that does not fit between its neighbours, gives its error
+before the operations of its page. When such rows fill a full page, alone or with rows of one
+second, nothing tells whether that second is too full or what they hid, so the walk ends with
+an error that says so, after theirs.
 
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
@@ -509,14 +518,14 @@ than the one asked for is `monobank.ErrEmptyResponse` (the first one given settl
 bank counts from 0), unless it is the last page in answer to one past the end: that ends the
 walk, as a page without rows and with a `totalPages` below the page asked for does. Rows with such
 a `totalPages` and the `currentPage` asked for contradict each other, and that is the same error,
-also in the first answer of a walk. Without a `currentPage` such a `totalPages` is that error only if
-a row is new (#677): neither given before nor, for a charge without a readable date or a lost row,
-one of the page before, which a bank may give once more. The same error ends it when more
-pages are promised but, in answers without `currentPage`, the same page came three times in a
-row, or ten pages in a row had no new row. A row that an earlier page has given is not given
-again: a subscription by its id, a charge, which has none, by the moment of `chargedAt` with the
-status, the amount and the currency. A charge without a readable date is never taken for another
-one.
+also in the first answer of a walk. Without a `currentPage` such a `totalPages` is that error
+only if a row is new (#677): neither given before nor, for a charge without a readable date or
+a lost row, one of the page before, which a bank may give once more. The same error ends it
+when more pages are promised but, in answers without `currentPage`, the same page came three
+times in a row, or ten pages in a row had no new row. A row that an earlier page has given is
+not given again: a subscription by its id, a charge, which has none, by the moment of
+`chargedAt` with the status, the amount and the currency. A charge without a readable date is
+never taken for another one.
 
 ## Data and errors
 
@@ -539,10 +548,11 @@ one.
   tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
   and commission from the account in either case, and cashback only if decoding
   tagged it.
-- A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
-  rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
-  the SDK does not know is read. In an answer 0 is no currency, as if none had come. What another number
-  is depends on the field (#707); a value of another JSON type follows the rules of its field.
+- A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs).
+  `currency.Parse` has the rule, and `internal/ccy` applies it to the numbers in answers and
+  requests. A code in the range that the SDK does not know is read. In an answer 0 is no
+  currency, as if none had come. What another number is depends on the field (#707); a value of
+  another JSON type follows the rules of its field.
 
   | The code is of | 0 or missing | below 0 or above 999 |
   |---|---|---|
@@ -550,21 +560,27 @@ one.
   | `personal.PaymentStatus`, `CancelPayment` | 0 | 0, reported |
   | `jar.ByShortID`, which sends it as text | 0 | 0, reported |
   | `acquiring.QRDetails`, an entry of `CancelList` in the state of an invoice | 0 | 0, reported |
-  | `PaymentDirect`, `WalletPayment`, `SyncPayment`, `T2PPaymentStatus` | 0 | 0, reported (`T2PPaymentStatus.Currency` keeps the text) |
-  | a row of the `business` statement | 0 in `Amount` | 0 in `Amount`; `CurrencyCode` keeps the text, so nothing is reported |
-  | a row of the statement of `personal` and `corporate`, a rate | 0 | the row is left out, reported |
-  | a row of the lists of `acquiring`, `business.Accounts` | the row is left out | the row is left out, reported |
-  | `InvoiceStatus`, `SubscriptionStatus`, `jar.ByLongID`, `business.Account` | an error | an error, reported |
+  | `PaymentDirect`, `WalletPayment`, `SyncPayment`, `T2PPaymentStatus` | 0 | 0, reported
+  (`T2PPaymentStatus.Currency` keeps the text) |
+  | a row of the `business` statement | 0 in `Amount` | 0 in `Amount`; `CurrencyCode` keeps the
+  text, so nothing is reported |
+  | a row of the statement of `personal` and `corporate`, a rate | 0 | the row is left out,
+  reported |
+  | a row of the lists of `acquiring`, `business.Accounts` | the row is left out | the row is
+  left out, reported |
+  | `InvoiceStatus`, `SubscriptionStatus`, `jar.ByLongID`, `business.Account` | an error | an
+  error, reported |
   | a webhook event | `OnUnparsed`, but 0 in `CancelList` | `OnUnparsed` |
 
-  `SyncPayment` reads the refunds one by one, as `InvoiceStatus` does: one that cannot be used is an error
-  beside the result, which has the others, because a merchant counts them before the next refund
-  (decision of 2026-12-31, as in monobank-rs). It goes beside another error of the answer too.
+  `SyncPayment` reads the refunds one by one, as `InvoiceStatus` does: one that cannot be used
+  is an error beside the result, which has the others, because a merchant counts them before
+  the next refund (decision of 2026-12-31, as in monobank-rs). It goes beside another error of
+  the answer too.
 
   The calls read the optional ones so (`lenient.Into`, `withoutOddCurrency` in `acquiring`); the
-  `UnmarshalJSON` of the models refuses them, because webhooks decode with it. `undocopt.Answer.Currencies`
-  puts into the report what a call read as 0 without `lenient.Into`. The filter of the relay follows its
-  own protocol, 0 to 999.
+  `UnmarshalJSON` of the models refuses them, because webhooks decode with it.
+  `undocopt.Answer.Currencies` puts into the report what a call read as 0 without
+  `lenient.Into`. The filter of the relay follows its own protocol, 0 to 999.
 - `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
   an estimate, not a rate of the bank, as its godoc says; it is rounded once.
 - A 200 without what the call was made for is an error wrapping
@@ -586,37 +602,40 @@ one.
   when that fails looks for the members that do not fit. What the call needs is named there and
   stays strict: ids, and the lists of accounts, jars, managed clients and signers with their TIN and
   EDRPOU. It is the call that is lenient, not the models, so a webhook still refuses such an event.
-  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `CancelPayment`,
-  `RevokeGrant`) is an error without a result. `Rename` and `RenameCancel` check the state the spec
-  promises (decision of 2026-12-31, as in monobank-rs), and return the result beside the error.
-  `Rename` needs a `renameRequest` with a status and the name asked for, spaces aside, or the change
-  may have been requested; the name is compared first, because a refusal of an older request says
-  nothing of this one. One that is declined, not signed, canceled, expired or failed is an error with
-  that status, and an unknown status is none. `RenameCancel` needs `canceled`. The letter case does
-  not matter. `IsSigned` is false while a listed signer lacks `tin` or `signature`.
-- A field that the SDK reads and that comes twice in one object, in any letter case as `encoding/json`
-  reads it, is an error in every answer of a package (`lenient.Repeated`): which value the bank means
-  is not known. The three error fields count at the top of every answer, and in a row only if its
-  model has them. An id that `acquiring` compares with the one asked for counts too, also when the
-  result has no field for it. If a value of a repeated error field at the top is filled, the answer is
-  the bank's refusal, an `APIError` with the last filled one, and the empty ones do not matter; if all
-  are empty, it is the error of the repeated field. The last filled value may be neither a text nor a
-  number: then the refusal has no code (as in monobank-rs). Where the errCode is data (`InvoiceStatus`,
-  `PollInvoice`, `SyncPayment`, `PaymentDirect`, `WalletPayment`), it is always the error of the
-  repeated field, except in an answer with nothing but a repeated filled errCode and what describes an
-  error, which is a refusal there too. In a row of a list it costs that row. Equal keys inside `metadata` are no error, as they are the
-  merchant's own data (decision of 2026-12-31). A type with its own decoder names what it reads by
-  `ReadsAs` or `ChecksRepeats`, or is reviewed in `decoders_test.go`. After a write the error says
-  that it may have been done, and the result with the id comes beside it if the id came once. A
-  repeated key that the SDK does not read is no error, and no report is made of either. One cheap pass
-  over the bytes tells whether an answer can have such a key at all, so nearly every answer is decoded
-  as before. `Client.Do` with a type of the application does not look for them.
+  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`,
+  `CancelPayment`, `RevokeGrant`) is an error without a result. `Rename` and `RenameCancel`
+  check the state the spec promises (decision of 2026-12-31, as in monobank-rs), and return the
+  result beside the error. `Rename` needs a `renameRequest` with a status and the name asked
+  for, spaces aside, or the change may have been requested; the name is compared first, because
+  a refusal of an older request says nothing of this one. One that is declined, not signed,
+  canceled, expired or failed is an error with that status, and an unknown status is none.
+  `RenameCancel` needs `canceled`. The letter case does not matter. `IsSigned` is false while a
+  listed signer lacks `tin` or `signature`.
+- A field that the SDK reads and that comes twice in one object, in any letter case as
+  `encoding/json` reads it, is an error in every answer of a package (`lenient.Repeated`):
+  which value the bank means is not known. The three error fields count at the top of every
+  answer, and in a row only if its model has them. An id that `acquiring` compares with the one
+  asked for counts too, also when the result has no field for it. If a value of a repeated
+  error field at the top is filled, the answer is the bank's refusal, an `APIError` with the
+  last filled one, and the empty ones do not matter; if all are empty, it is the error of the
+  repeated field. The last filled value may be neither a text nor a number: then the refusal
+  has no code (as in monobank-rs). Where the errCode is data (`InvoiceStatus`, `PollInvoice`,
+  `SyncPayment`, `PaymentDirect`, `WalletPayment`), it is always the error of the repeated
+  field, except in an answer with nothing but a repeated filled errCode and what describes an
+  error, which is a refusal there too. In a row of a list it costs that row. Equal keys inside
+  `metadata` are no error, as they are the merchant's own data (decision of 2026-12-31). A type
+  with its own decoder names what it reads by `ReadsAs` or `ChecksRepeats`, or is reviewed in
+  `decoders_test.go`. After a write the error says that it may have been done, and the result
+  with the id comes beside it if the id came once. A repeated key that the SDK does not read is
+  no error, and no report is made of either. One cheap pass over the bytes tells whether an
+  answer can have such a key at all, so nearly every answer is decoded as before. `Client.Do`
+  with a type of the application does not look for them.
 - One byte order mark before the JSON of an answer or of an error body is skipped
   (`jsonfield.WithoutMark`; RFC 8259, section 8.1), not a second one and not one inside. It is taken
   away once, where a body enters the JSON readers, so the bytes that a caller gets (`APIError.Body`,
-  `openbanking.AcceptedError.Body`, a file, `*[]byte` of `Client.Do`) are as they came. The body of a
-  webhook keeps it, as the signature covers the bytes, and is then not JSON (decision of 2026-12-31,
-  as in monobank-rs).
+  `openbanking.AcceptedError.Body`, a file, `*[]byte` of `Client.Do`) are as they came. The
+  body of a webhook keeps it, as the signature covers the bytes, and is then not JSON (decision
+  of 2026-12-31, as in monobank-rs).
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
@@ -644,7 +663,8 @@ one.
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
-  parses, or its base64, and in `RequestTestCertificate` with an ECDSA key. The block alone is sent, as base64.
+  parses, or its base64, and in `RequestTestCertificate` with an ECDSA key. The block alone is
+  sent, as base64.
 - `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
   webhook handler and callers decode the same types, and a method on one is promoted into
   the structs that embed it. A write needs its id and status (or the page's URL), a row of
@@ -652,51 +672,52 @@ one.
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. So does an answer about another object than the one asked for,
   wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs; ids of
-  the bank exactly, `externalPaymentId`, which the application makes, by `internal/sameid`), and one without its list, except for the list of
-  terminals, which the spec lets be absent, and one beside a `totalItems` of 0. The error of a write says that the operation may have been
-  done and comes with what was read; so does that of a body that broke off, unless a whole
-  JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`
-  is an `APIError` from the root client, but for the `errCode` of the four answers that have it as
+  the bank exactly, `externalPaymentId`, which the application makes, by `internal/sameid`),
+  and one without its list, except for the list of terminals, which the spec lets be absent,
+  and one beside a `totalItems` of 0. The error of a write says that the operation may have
+  been done and comes with what was read; so does that of a body that broke off, unless a whole
+  JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription` is an
+  `APIError` from the root client, but for the `errCode` of the four answers that have it as
   data. A write without a body in the spec needs nothing: an empty body or any whole JSON value
-  without one of these is a success, and anything else (an HTML page, a body that broke off, which
-  could have held one) is an error that says the same (decision of 2026-12-31, shared with
-  monobank-rs). A bad row of any list, or of the refund history in `InvoiceStatus`, is left out, and
-  the others are returned next to an error, so that the answer is not taken for a complete one.
-  `ReconcileStatement` cannot see such rows, so a statement with an error must not go to it.
-  `PollInvoice` waits out a 408, a 429, a 5xx but 501 and 505, and a request without a whole answer
-  until its deadline; any other error ends it, and so do a certificate that does not verify, a side that
-  does not speak TLS and one without a common TLS version (`crypto/tls` has no type for the last, so it is
-  told by the text). When the context ends it, the error also wraps the failure
-  of the last finished poll, if that one failed (decision of 2026-12-31).
+  without one of these is a success, and anything else (an HTML page, a body that broke off,
+  which could have held one) is an error that says the same (decision of 2026-12-31, shared
+  with monobank-rs). A bad row of any list, or of the refund history in `InvoiceStatus`, is
+  left out, and the others are returned next to an error, so that the answer is not taken for a
+  complete one. `ReconcileStatement` cannot see such rows, so a statement with an error must
+  not go to it. `PollInvoice` waits out a 408, a 429, a 5xx but 501 and 505, and a request
+  without a whole answer until its deadline; any other error ends it, and so do a certificate
+  that does not verify, a side that does not speak TLS and one without a common TLS version
+  (`crypto/tls` has no type for the last, so it is told by the text). When the context ends it,
+  the error also wraps the failure of the last finished poll, if that one failed (decision of
+  2026-12-31).
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
-  body's `errorCode` (corp-api) or, when that is blank or gives no code, `errCode` (acquiring, a relay),
-  cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
-  `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
-  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is not
-  blank (a number in the first is a text too). `Error()` shows the status, the method, the route template, the code and the
-  description, and neither the body nor the values of the path; `fmt` with every verb, `slog`
-  and `encoding/json` keep to the same (decision of 2026-12-30). `IsEdgeBlock` and
-  `IsVPNBlocked` go by rules shared with monobank-rs, which the bank does not document. An
-  answer with an expected status has to be one JSON value and not `null`; an error about it
-  names the method, the route, the status and the field. What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
-  the form agreed with monobank-rs), so that the text stays on one line and readable in logs; a
-  code and a description are cut there to 512 characters. The fields are not
-  escaped or cut to this limit. `acquiring.APIError`
-  and `jar.APIError` do the same with their code and text, and `installment.APIError` with
-  its message and trace id, each cut in the text to 512 characters.
-  `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the
-  root one is. The codes of `acquiring` and `jar` are read the same way (a number keeps the text
-  it was written with) and have the same limit of 512 characters. In both a rate limit
-  (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
-  is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
-  send it with a 200 too. `openbanking.Messages` returns the entries of the body's
-  `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
-  Berlin Group standard gives the list; the spec states only the first. The first of them
-  fills `ErrorCode` and `ErrorDescription`, and `Error()` shows these two; when there is none
-  it says so. The root client learns the form from the context of the call
-  (`internal/errmessage`).
+  body's `errorCode` (corp-api) or, when that is blank or gives no code, `errCode` (acquiring,
+  a relay), cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a
+  code `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`; Its
+  `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is not
+  blank (a number in the first is a text too). `Error()` shows the status, the method, the
+  route template, the code and the description, and neither the body nor the values of the
+  path; `fmt` with every verb, `slog` and `encoding/json` keep to the same (decision of
+  2026-12-30). `IsEdgeBlock` and `IsVPNBlocked` go by rules shared with monobank-rs, which the
+  bank does not document. An answer with an expected status has to be one JSON value and not
+  `null`; an error about it names the method, the route, the status and the field. What the
+  bank sent is escaped in the text of the error (`internal/banktext`, the set and the form
+  agreed with monobank-rs), so that the text stays on one line and readable in logs; a code and
+  a description are cut there to 512 characters. The fields are not escaped or cut to this
+  limit. `acquiring.APIError` and `jar.APIError` do the same with their code and text, and
+  `installment.APIError` with its message and trace id, each cut in the text to 512 characters.
+  `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar` have
+  their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the root
+  one is. The codes of `acquiring` and `jar` are read the same way (a number keeps the text it
+  was written with) and have the same limit of 512 characters. In both a rate limit
+  (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`) is any 429 or `TMR` at any status:
+  `TMR` is documented only under 429, but the jar endpoints send it with a 200 too.
+  `openbanking.Messages` returns the entries of the body's `apiClientMessages` or, when none of
+  them is an object, of `tppMessages`, the name the Berlin Group standard gives the list; the
+  spec states only the first. The first of them fills `ErrorCode` and `ErrorDescription`, and
+  `Error()` shows these two; when there is none it says so. The root client learns the form
+  from the context of the call (`internal/errmessage`).
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
   never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
@@ -721,86 +742,84 @@ one.
   stores a row with both with an error and does not pay it, and the search answers 400, as it
   does without a registry. The spec has no such rule for `CreateSalaryRegistry` and
   `CreateContact`, so there only a blank value or half a document is refused. One bad row
-  stops the whole registry or batch before it is sent. Every IBAN of a `business` request, those in a
-  path too, has the form of one (29 characters for `UA`; the check digits are the bank's to verify),
-  and an `inn` is 10 digits, as the spec says for the recipient search. The spec gives the receiver's
-  code and name no form, so only the two swapped are refused: a name of nothing but 8 to 10 digits, or
-  a code without a digit that is not all Latin letters, as a passport number may be. Control
-  characters are refused in names, codes and references; the purpose of a payment and the attributes
-  of a payslip may have line breaks and tabs. `additionalInfo` follows its pattern `.{6,130}`, which
-  takes a tab. Values that only look something up, delete payslips or finalize a registry are not
-  checked for control characters: they may name what was made before the check (#678, as in
-  monobank-rs but for `additionalInfo`, the attributes and the lookups).
-  `business.StatementAll` with
-  `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
-  `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
-  empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after
-  `ErrNilRequest` and the two logo errors; an empty `Logo` is omitted from the body, so it does not count as a
-  field. `Permissions` is the full desired set and by the spec removed permissions stop at
-  once, so an empty value would remove every permission; the SDK refuses it so that this
-  cannot happen by accident. The spec gives the update's email and phone no format, so they
-  are left to the bank. It does give the logo's type, size and proportions (PNG or JPEG, up
-  to 200 KB in `Register` and 100 KB in `UpdateCompany`, square within 5 px). Both calls
-  check the size (`corporate.ErrLogoTooLarge`) and then the type by the first bytes, which
-  are the same in every PNG and every JPEG (`corporate.ErrLogoWrongType`, with a text that
-  holds nothing of the logo). `Register` refuses an empty logo with the same error, as the
-  field is required; the proportions are left to the bank. A QR cart of `installment` is
-  checked against what its schema states: `store_order_id` is a UUID in the hyphenated form,
-  in either case and not nil (`ErrInvalidStoreOrderID`), and `qr_id` and `result_callback`
-  are not blank (`ErrEmptyQRID`, `ErrEmptyResultCallback`). The limits of `products` are the
-  same in the schema of an order, so `CreateOrder` shares them: at least one product
-  (`ErrEmptyProducts`), a name of 1 to 500 characters that is not blank
-  (`ErrInvalidProductName`), the minimums of `count` and `sum` (`ErrBelowMinimum`) and the
-  int32 of `count` (`ErrInvalidProductCount`). An order is checked against its schemas too:
-  `store_order_id` is free-form with 1 to 64 characters (`ErrInvalidStoreOrderID`),
-  `client_phone` is `+` and 1 to 15 digits, `total_sum` is at least 1 UAH, the invoice has a number,
-  a real `YYYY-MM-DD` date, one of the two sources and a `point_id` of at most 50 characters
-  (`ErrInvalidInvoice`), `available_programs` has one item with parts from 3 to 25
-  (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`).
-  Some rules are the SDK's own, for values that cannot be right, and the godoc says so:
-  refusing the nil UUID of a QR cart; text of whitespace only in the fields of a QR cart, a
-  product name, and the `store_order_id`, invoice number and `point_id` of an order; a phone
-  of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
-  of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
-  of an order (`ErrBelowMinimum`). `ReturnOrder` follows the same rules: `order_id` and
-  `store_return_id`, both required, are not empty or whitespace only (`ErrEmptyOrderID`,
-  `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
-  (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
-  order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
-  letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a the id is a UUID to the bank. A supplied invoice date must be a real
-  YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  stops the whole registry or batch before it is sent. Every IBAN of a `business` request,
+  those in a path too, has the form of one (29 characters for `UA`; the check digits are the
+  bank's to verify), and an `inn` is 10 digits, as the spec says for the recipient search. The
+  spec gives the receiver's code and name no form, so only the two swapped are refused: a name
+  of nothing but 8 to 10 digits, or a code without a digit that is not all Latin letters, as a
+  passport number may be. Control characters are refused in names, codes and references; the
+  purpose of a payment and the attributes of a payslip may have line breaks and tabs.
+  `additionalInfo` follows its pattern `.{6,130}`, which takes a tab. Values that only look
+  something up, delete payslips or finalize a registry are not checked for control characters:
+  they may name what was made before the check (#678, as in monobank-rs but for
+  `additionalInfo`, the attributes and the lookups). `business.StatementAll` with `to` before
+  `from` yields one error matching `bank.ErrInvalidTimeRange` and
+  `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an empty
+  or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest` and the
+  two logo errors; an empty `Logo` is omitted from the body, so it does not count as a field.
+  `Permissions` is the full desired set and by the spec removed permissions stop at once, so an
+  empty value would remove every permission; the SDK refuses it so that this cannot happen by
+  accident. The spec gives the update's email and phone no format, so they are left to the
+  bank. It does give the logo's type, size and proportions (PNG or JPEG, up to 200 KB in
+  `Register` and 100 KB in `UpdateCompany`, square within 5 px). Both calls check the size
+  (`corporate.ErrLogoTooLarge`) and then the type by the first bytes, which are the same in
+  every PNG and every JPEG (`corporate.ErrLogoWrongType`, with a text that holds nothing of the
+  logo). `Register` refuses an empty logo with the same error, as the field is required; the
+  proportions are left to the bank. A QR cart of `installment` is checked against what its
+  schema states: `store_order_id` is a UUID in the hyphenated form, in either case and not nil
+  (`ErrInvalidStoreOrderID`), and `qr_id` and `result_callback` are not blank (`ErrEmptyQRID`,
+  `ErrEmptyResultCallback`). The limits of `products` are the same in the schema of an order,
+  so `CreateOrder` shares them: at least one product (`ErrEmptyProducts`), a name of 1 to 500
+  characters that is not blank (`ErrInvalidProductName`), the minimums of `count` and `sum`
+  (`ErrBelowMinimum`) and the int32 of `count` (`ErrInvalidProductCount`). An order is checked
+  against its schemas too: `store_order_id` is free-form with 1 to 64 characters
+  (`ErrInvalidStoreOrderID`), `client_phone` is `+` and 1 to 15 digits, `total_sum` is at least
+  1 UAH, the invoice has a number, a real `YYYY-MM-DD` date, one of the two sources and a
+  `point_id` of at most 50 characters (`ErrInvalidInvoice`), `available_programs` has one item
+  with parts from 3 to 25 (`ErrInvalidPrograms`), and `edrpou_code` has only digits
+  (`ErrInvalidEDRPOUCode`). Some rules are the SDK's own, for values that cannot be right, and
+  the godoc says so: refusing the nil UUID of a QR cart; text of whitespace only in the fields
+  of a QR cart, a product name, and the `store_order_id`, invoice number and `point_id` of an
+  order; a phone of more than 15 digits (ITU-T E.164), in the client checks too; a
+  `seller_phone` that is not of the form of `client_phone` (`ErrInvalidPhone`); a negative
+  `nds` or `ext_initial_sum` of an order (`ErrBelowMinimum`). `ReturnOrder` follows the same
+  rules: `order_id` and `store_return_id`, both required, are not empty or whitespace only
+  (`ErrEmptyOrderID`, `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not
+  negative (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only
+  an order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
+  letter calls, which then refuse an invoice number of whitespace only (`ErrInvalidInvoice`, an
+  empty one is not set and is left out). The SDK leaves whether the id is a the id is a UUID to
+  the bank. A supplied invoice date must be a real YYYY-MM-DD date after the number check
+  (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`store_name`, `iban_account`) are left to the bank. A `result_callback` has the form that
   `internal/webhookurl` asks of a webhook address (`ErrInvalidResultCallback`);
-  `WithInsecureResultCallback` lets http through and lifts no other rule. The checks
-  run in a fixed order, which the godoc states, and the first fault gives the error.
-  `acquiring` does the same with the limits its spec states, after its older checks
-  (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
-  `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
-  `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
-  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
-  payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
-  are counted in the shortest text that reads back as the same number, which is what
-  `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
-  `WalletPayment` and `SyncPayment`, their required fields, the form of a card's number (12 to 19
-  digits), expiry (`mmyy`), CVV (3 or 4 digits) and ECI (1 to 3 digits, may be empty), the form of a subscription's
-  interval, its only action, the page of a list, a blank monopay key or email, the two
-  languages of a POS refund. An initiation kind the SDK does not know goes out.
-  `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
-  2026-12-30). Rules the bank may relax (hold only in UAH, debit only on a QR desk,
-  no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
-  The errors of these checks never hold a value, and neither do the older ones of
-  `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
-  `ErrInvalidPaymentType` the field and the two types it takes, `ErrInvalidPeriod` says that
-  `from` is before 1970 or after `to`, and a basket error names the field that is wrong and,
-  from `Basket.Add` and `AddItem`, the position of the line, counted from 0 as in
-  `BasketOrder[i]`; `BasketItem.Validate` on its own gives no position. What they leave
-  out is the name of the line, its numbers, the amounts and the dates. The errors of webhook
-  verification and polling are not refusals of a request and keep what the bank sent: the
-  `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with the age, and the last
-  status of `ErrPollTimeout`.
+  `WithInsecureResultCallback` lets http through and lifts no other rule. The checks run in a
+  fixed order, which the godoc states, and the first fault gives the error. `acquiring` does
+  the same with the limits its spec states, after its older checks (payment type, amount,
+  `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and `WalletPayment` refuse a `Destination`
+  or `Comment` over 280 code points, more than 10 `Metadata` entries, and a discount `Value`
+  that is under 0.01, has more than two decimals or, for `VALUE`, is not whole; a verification
+  invoice has to save the card, and a payment-direct by the client needs a `RedirectURL`.
+  `Value` is a `float64`, so its decimals are counted in the shortest text that reads back as
+  the same number, which is what `encoding/json` sends. The other rules share
+  `ErrInvalidRequest`: one source of payment in `WalletPayment` and `SyncPayment`, their
+  required fields, the form of a card's number (12 to 19 digits), expiry (`mmyy`), CVV (3 or 4
+  digits) and ECI (1 to 3 digits, may be empty), the form of a subscription's interval, its
+  only action, the page of a list, a blank monopay key or email, the two languages of a POS
+  refund. An initiation kind the SDK does not know goes out. `FinalizeInvoice` needs an amount
+  (`ErrInvalidAmount`), as the spec requires it (decision of 2026-12-30). Rules the bank may
+  relax (hold only in UAH, debit only on a QR desk, no `withAppUrl` for either a QR desk or a
+  verification) are in the godoc and not checked. The errors of these checks never hold a
+  value, and neither do the older ones of `acquiring`: `ErrInvalidAmount` names the request
+  field (`CancelRequest.Amount`) and the rule, `ErrInvalidPaymentType` the field and the two
+  types it takes, `ErrInvalidPeriod` says that `from` is before 1970 or after `to`, and a
+  basket error names the field that is wrong and, from `Basket.Add` and `AddItem`, the position
+  of the line, counted from 0 as in `BasketOrder[i]`; `BasketItem.Validate` on its own gives no
+  position. What they leave out is the name of the line, its numbers, the amounts and the
+  dates. The errors of webhook verification and polling are not refusals of a request and keep
+  what the bank sent: the `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with
+  the age, and the last status of `ErrPollTimeout`.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
@@ -849,15 +868,15 @@ one.
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
   `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
-  of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
-  that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
-  unexported fields, and for a verb that does not fit it dereferences a pointer to a
-  struct. So `monobank.Client` keeps its authorizer behind a pointer to the interface,
-  and `installment`, the authorizers and `laravelmonobank.Monobank` (its webhook path
-  secrets) keep a token or secret behind a pointer to a string; fmt prints both as an
-  address for every verb (the corporate key's scalar is itself a pointer).
-  Reflection-based dumpers that bypass methods are not covered. The optional request
-  logger writes method, URL, status and duration, and a URL can contain an account id.
+  of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for
+  the types that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods
+  on unexported fields, and for a verb that does not fit it dereferences a pointer to a struct.
+  So `monobank.Client` keeps its authorizer behind a pointer to the interface, and
+  `installment`, the authorizers and `laravelmonobank.Monobank` (its webhook path secrets) keep
+  a token or secret behind a pointer to a string; fmt prints both as an address for every verb
+  (the corporate key's scalar is itself a pointer). Reflection-based dumpers that bypass
+  methods are not covered. The optional request logger writes method, URL, status and duration,
+  and a URL can contain an account id.
 
 ## Webhooks and callbacks
 
@@ -894,8 +913,9 @@ only the UTS #46 table maps, such as U+2102, still pass; the `xn--` form of a na
 does. The relay applies the same check to its targets and to `IngressURL`; its host and
 port are written as for a target registered over HTTP. A target already in its state file is
 held back with a report and does not stop the start. An empty address is refused too,
-because to the bank it means "remove the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
-does not contain the address, because its path may hold a secret.
+because to the bank it means "remove the webhook"; `DeleteWebHook` sends it on purpose. A
+refusal is a sentinel error whose text does not contain the address, because its path may hold
+a secret.
 
 `personal.Client.SetWebHookWithFilter` is the same request with a `filter` member, for a
 relay that takes targets over HTTP: `POST /personal/webhook` reads `{"webHookUrl",
@@ -956,16 +976,17 @@ like any other. The deduper has the hash of both bodies as the key.
 
 The acquiring handler does the same with an invoice state it cannot read or that lacks
 `invoiceId`, `status`, `amount` or `ccy`, or has a refund without a `status`: it goes to
-`OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
-have the event.
+`OnUnparsed`, and without that function the answer is 400 and `OnError` gets the reason and the
+link. It is not 200, as nobody would have the event.
 
 So do `installment`, `corporate.BankRequestHandler` with `X-Sign` and `X-Key-Id`, and, with
 all its `X-Bank-*` headers, `business`. An answer given before the
-body is read closes the connection (`bodyread.Begin`). Only the personal and the corporate handler have to know
-first whether the body is empty, as an empty `POST` is answered 200 whatever its headers are:
-`Body.Empty` goes by `Content-Length`, and for a body without one reads a byte
-for at most 1 s, or less under a shorter `BodyTimeout` or server `ReadTimeout`. Behind a
-`ResponseWriter` that cannot set a read deadline only the server's `ReadTimeout` bounds that.
+body is read closes the connection (`bodyread.Begin`). Only the personal and the corporate
+handler have to know first whether the body is empty, as an empty `POST` is answered 200
+whatever its headers are: `Body.Empty` goes by `Content-Length`, and for a body without one
+reads a byte for at most 1 s, or less under a shorter `BodyTimeout` or server `ReadTimeout`.
+Behind a `ResponseWriter` that cannot set a read deadline only the server's `ReadTimeout`
+bounds that.
 
 In every handler what a signature covers is acted on only after it verified: until then no
 function but `OnError` is called, the deduper is not asked and the delivery takes no place in
@@ -982,39 +1003,38 @@ comes from a provider the caller passes in; the handler caches it and throttles
 refetching (the next call 30 s after a success, 5 s after a failure), so requests with a
 wrong signature cost at most one call to the bank per 30 s while the bank answers. A key
 fetch of a handler goes outside the client's rate limiter: `internal/keyfetch` marks that
-one request, retries included. A direct `ServerKey` or `PubKey` waits for a slot. The constructors do no I/O: the key is loaded on the
-first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
-startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
-method, an oversized body or a missing `X-Sign` is answered without the key; while it
-cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
-(zero bytes, the test request the corporate spec describes for a webhook address) with
-200 whatever its `X-Sign` is, again without the key, and calls neither the deduper,
-the relay nor the caller's functions; the personal spec describes a `GET` check instead,
-and monobank support (December 2026) said no test request is sent when the personal
-address is set. A body of one space or `{}` is not empty and is verified as any
-other. Concurrent requests share one fetch, which is not tied to the request that
-started it. A request waits for it until 3 s after its arrival, inside monobank's 5 s budget for the whole
+one request, retries included. A direct `ServerKey` or `PubKey` waits for a slot. The
+constructors do no I/O: the key is loaded on the first `POST` that needs it, or when the caller
+calls `Warm`, which is recommended at startup to fail early and to keep the fetch out of the
+first delivery. A `GET`, another method, an oversized body or a missing `X-Sign` is answered
+without the key; while it cannot be fetched, a `POST` gets 503. The personal handler also
+answers an empty `POST` (zero bytes, the test request the corporate spec describes for a
+webhook address) with 200 whatever its `X-Sign` is, again without the key, and calls neither
+the deduper, the relay nor the caller's functions; the personal spec describes a `GET` check
+instead, and monobank support (December 2026) said no test request is sent when the personal
+address is set. A body of one space or `{}` is not empty and is verified as any other.
+Concurrent requests share one fetch, which is not tied to the request that started it. A
+request waits for it until 3 s after its arrival, inside monobank's 5 s budget for the whole
 response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
-fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and
-its key serves the next delivery. A provider that never returns is abandoned at that
-bound; after four such calls the
-handler stops calling it until one returns. Both handlers share this logic through
-`internal/keycache`. A signature that no key can verify (not base64, or not of the length
-or form its API uses) is refused with 401 before the key is needed.
+fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and its
+key serves the next delivery. A provider that never returns is abandoned at that bound; after
+four such calls the handler stops calling it until one returns. Both handlers share this logic
+through `internal/keycache`. A signature that no key can verify (not base64, or not of the
+length or form its API uses) is refused with 401 before the key is needed.
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
 the same key cache and the same 503 rule below, but it does not parse: it passes the
 verified raw body to the caller. It deduplicates like `webhook`, with the types of that
 package, and the key is `bank-request|` with `statementItem.id`, which the spec names for filtering
 repeats out, or with the body's SHA-256. The prefix keeps it apart from the keys of
-`webhook.Handler`, so one store can serve both and each handles an event once. With `Accounts` set it reads only
-`data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
-such an event without an account, other bodies and event types added later pass unfiltered,
-as only the raw body is passed on and the caller can judge it. The handler is not meant for a
-monoKEP callback, which has a handler of its own (below). Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
-corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
-handler it answers an empty `POST` (the bank's test request when the webhook is set) with
-200 whatever its headers are.
+`webhook.Handler`, so one store can serve both and each handles an event once. With `Accounts`
+set it reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
+describes; such an event without an account, other bodies and event types added later pass
+unfiltered, as only the raw body is passed on and the caller can judge it. The handler is not
+meant for a monoKEP callback, which has a handler of its own (below). Unlike the personal
+handler, `BankRequestHandler` requires `X-Key-Id`, as the corporate spec does, and accepts only
+the 64-byte `r||s` signature. Like the personal handler it answers an empty `POST` (the bank's
+test request when the webhook is set) with 200 whatever its headers are.
 
 `corporate.SignatureCallbackHandler` serves the request to a monoKEP callback URL
 (`SignatureCreateRequest.CallbackURL`), on a path of its own. The spec (v261113) does not
@@ -1026,21 +1046,22 @@ status are not given to the caller, who ignores ids not received from
 control character or over 1 KiB is refused with 400. `OnRequestID` runs like `OnRequest`
 above, bounded by `EventTimeout` (30 s) and not by the request, but repeats and parallel
 callbacks of one id are not merged. For `WaitForHandlers` a callback counts while
-`OnRequestID` runs, as it has no signature to check first. A callback may never arrive, so the caller also polls
-the state while the request is valid (72 h).
+`OnRequestID` runs, as it has no signature to check first. A callback may never arrive, so the
+caller also polls the state while the request is valid (72 h).
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
-with the store's secret, so it needs no key cache: it checks the form of the `signature` header, reads the body, checks the signature with
-`Client.VerifyCallback`, parses the body with `ParseCallback` and passes it to `OnEvent`.
-It serializes callbacks by `order_id` within the process, and `OnEvent` gets the same
-detached context, bounded by `EventTimeout`. Deduplication works as in `acquiring`: the
-same default, options (`Dedup`, `DedupContext`, `DedupClaim`, `NoDedup`) and answers; the
-package has its own copies of the types, as `webhook` and `acquiring` do. The key is
-`order_id|state|order_sub_state` (`DedupKey`, the key of monobank-rs), built from the
-parsed callback after its signature verified. The signature covers no time, so the deduper
-does not stop a replayed callback; the godoc says to read `OrderState` before acting. The
-spec documents neither a timeout for the answer nor redelivery after an error, so the
-godoc points to polling `OrderState` for a callback that did not arrive or failed.
+with the store's secret, so it needs no key cache: it checks the form of the `signature`
+header, reads the body, checks the signature with `Client.VerifyCallback`, parses the body with
+`ParseCallback` and passes it to `OnEvent`. It serializes callbacks by `order_id` within the
+process, and `OnEvent` gets the same detached context, bounded by `EventTimeout`. Deduplication
+works as in `acquiring`: the same default, options (`Dedup`, `DedupContext`, `DedupClaim`,
+`NoDedup`) and answers; the package has its own copies of the types, as `webhook` and
+`acquiring` do. The key is `order_id|state|order_sub_state` (`DedupKey`, the key of
+monobank-rs), built from the parsed callback after its signature verified. The signature covers
+no time, so the deduper does not stop a replayed callback; the godoc says to read `OrderState`
+before acting. The spec documents neither a timeout for the answer nor redelivery after an
+error, so the godoc points to polling `OrderState` for a callback that did not arrive or
+failed.
 
 `business.WebhookHandler` receives the payment events of corp-api. The bank sends a bearer
 token, issued by the company's token endpoint (`business.TokenHandler` below, or the
@@ -1082,9 +1103,9 @@ as it came and the event with the last value, so what it selects does not depend
 
 A verified body of `business` is read by a table of fields over `internal/eventjson`, not
 `encoding/json`: a missing `reverse` must not read as `false`. A blank id, `currencyCode` or status
-cannot be read either, and the first of them in this order is the reason; an unknown currency code is
-given as it came. What cannot be read goes to `OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
-the application may keep it.
+cannot be read either, and the first of them in this order is the reason; an unknown currency
+code is given as it came. What cannot be read goes to `OnUnparsed`, which is required, because
+a 200 is final. Each body has its own buffer, so the application may keep it.
 
 Unlike in the other handlers deduplication cannot be switched off (there is no `NoDedup`).
 A deduper whose check fails is answered 503, a temporary failure, as in the other handlers;
@@ -1248,17 +1269,17 @@ monobank-rs implements too; both must select the same events. It reads filter JS
 into a tree that keeps repeated keys, because `encoding/json` matches names without regard
 to case, keeps the last of two equal keys, reads `null` into a pointer as "unset" and takes
 `-0` for an `int64`, and the protocol refuses all four; it also refuses a lone UTF-16
-surrogate escape such as `\ud800`, which `encoding/json` reads as U+FFFD. A filter is matched against the raw
-event body, not `bank.Transaction`, which cannot tell an absent field from its zero value:
-an event without a field the filter tests does not match it. Of the body only `type`,
-`data`, `account`, `statementItem`, `amount`, `currencyCode`, `mcc` and `hold` are read, as
-monobank-rs reads them; a key that is absent, of another JSON type, out of range or repeated
-in its object fails only the filters that test it, and a body without the string `type`
-`StatementItem` passes only the empty filter. Events are read leniently, unlike filters, by
-`internal/eventjson`: the body only has to follow the RFC 8259 grammar, and invalid UTF-8,
-a lone surrogate, a number nothing can hold or any depth of nesting in a value that is not
-read does not hide the keys that are (the handler's age check reads the time the same way).
-Skipped values are checked with a stack on the heap, so nesting has no limit.
+surrogate escape such as `\ud800`, which `encoding/json` reads as U+FFFD. A filter is matched
+against the raw event body, not `bank.Transaction`, which cannot tell an absent field from its
+zero value: an event without a field the filter tests does not match it. Of the body only
+`type`, `data`, `account`, `statementItem`, `amount`, `currencyCode`, `mcc` and `hold` are
+read, as monobank-rs reads them; a key that is absent, of another JSON type, out of range or
+repeated in its object fails only the filters that test it, and a body without the string
+`type` `StatementItem` passes only the empty filter. Events are read leniently, unlike filters,
+by `internal/eventjson`: the body only has to follow the RFC 8259 grammar, and invalid UTF-8, a
+lone surrogate, a number nothing can hold or any depth of nesting in a value that is not read
+does not hide the keys that are (the handler's age check reads the time the same way). Skipped
+values are checked with a stack on the heap, so nesting has no limit.
 
 The relay is an option of the handler, not a wrapper around it: `webhook.Options.Relay`
 is an interface (`Stopping`, `Forward`) declared in `webhook`, which `relay.New`
@@ -1275,24 +1296,24 @@ bank delivers the event again. `Forward` marks those two errors with `relayseal.
 which the handler finds with `errors.As`; the type is internal, so the public API did not
 grow for it, and the store's error and the context error stay reachable through
 `errors.Is`. A signed body `Parse` refuses is given to `Forward` too
-and then to `OnUnparsed`. `Forward` never waits for a target: it asks the account rule (below), checks its own record of
-relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
-monobank support (December 2026) said a transaction id is unique across the client's
-accounts, so the id alone identifies a transaction, and the account stays in the key
-for monobank-rs compatibility; the body's SHA-256 for an event without an id; in memory
-and optionally in a `ContextDeduper`), serialized per key with `internal/keylock`, and
-queues the event. The targets are chosen twice. The first choice only ends `Forward` early
-when nobody needs the event. The final one, in `enqueueAll`, is made under the hold of
-`api.mu` under which the event is queued, with no wait between, so a change of the targets
-comes before both or after both: while another URL takes a slot, the event is queued for
-exactly one of the two. Queued is not delivered: what the old URL has not sent when the new
-one is saved is dropped and reported, not moved. `Match` is the caller's function and is never
-called under a lock: its answers are kept from the first choice, and a target that a changed
-filter brings in later is asked with `gate` and `api.mu` released, before the choice is made
-again. Only the lock of the event's record key is held then, which nothing but a repeat of the
-event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
-it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
-after a failed `OnEvent`, is not queued again.
+and then to `OnUnparsed`. `Forward` never waits for a target: it asks the account rule (below),
+checks its own record of relayed events (`relay|<data.account>|<statementItem.id>`, as
+monobank-rs keys it; monobank support (December 2026) said a transaction id is unique across
+the client's accounts, so the id alone identifies a transaction, and the account stays in the
+key for monobank-rs compatibility; the body's SHA-256 for an event without an id; in memory and
+optionally in a `ContextDeduper`), serialized per key with `internal/keylock`, and queues the
+event. The targets are chosen twice. The first choice only ends `Forward` early when nobody
+needs the event. The final one, in `enqueueAll`, is made under the hold of `api.mu` under which
+the event is queued, with no wait between, so a change of the targets comes before both or
+after both: while another URL takes a slot, the event is queued for exactly one of the two.
+Queued is not delivered: what the old URL has not sent when the new one is saved is dropped and
+reported, not moved. `Match` is the caller's function and is never called under a lock: its
+answers are kept from the first choice, and a target that a changed filter brings in later is
+asked with `gate` and `api.mu` released, before the choice is made again. Only the lock of the
+event's record key is held then, which nothing but a repeat of the event waits for. If nobody
+needs the event by then, it is not recorded, so a later delivery of it can still be relayed. A
+repeat of an event already queued, such as the bank's redelivery after a failed `OnEvent`, is
+not queued again.
 
 An event at the hop limit, or with a malformed counter, is processed and not queued. Its
 record key goes into `Relay.held` (`internal/memdedup`, the last 10,000, in memory only).
@@ -1321,12 +1342,12 @@ nothing away. What it does not list is someone else's only for events that arriv
 read began; a later one may be of a jar made since. An answer without accounts is a failed
 read that tells nothing about the ids it lacks, but those it names, and its clientId, are
 used. The reason of a failed read is in the reports of the events that waited for it and of
-those that come within the minute; the read itself reports nothing. An event whose account stays unknown (the
-time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
-one report to `OnError`, without the id; one of an account known to be someone else's is
-silent. While the relay is stopping, the
-former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
-owner's clientId from the same place, under the same limit.
+those that come within the minute; the read itself reports nothing. An event whose account
+stays unknown (the time ran out, the read failed, or the last one was under a minute ago) is
+not relayed and is one report to `OnError`, without the id; one of an account known to be
+someone else's is silent. While the relay is stopping, the former is refused with 503 like the
+event of a known account, and not reported. The account-token check reads the owner's clientId
+from the same place, under the same limit.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -1394,22 +1415,22 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. It checks all addresses of the host before it dials any, then tries
 them in the resolver's order, the next one when one fails or has not answered for 300 ms
-(`targetDialer.race`); the first connection wins, and the whole takes 5 s at most. The table of answers and error codes is in the package
-documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
-characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
-bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
-Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
-controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
-escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
-lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
-unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
-the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
-#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
-is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
-refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
-HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
-starts no goroutines; one timer callback is described under "Background work".
+(`targetDialer.race`); the first connection wins, and the whole takes 5 s at most. The table of
+answers and error codes is in the package documentation ("HTTP API"). An error text quotes the
+name of an unknown field as a JSON string, cut to 64 characters, as monobank-rs does in body
+errors (`BAD_REQUEST`). The characters that `internal/banktext.IsHidden` names, which are also
+the ones the text of a bank error escapes (controls including DEL and the C1 controls, U+2028
+and U+2029, the Default_Ignorable_Code_Point characters such as zero-width characters,
+bidirectional controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are
+written as JSON escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF
+as a lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so the
+two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362, #368). The
+bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set is shared. A
+path with a malformed percent escape gets no protocol answer: `net/http` refuses it before any
+handler runs (a plain-text 400 over HTTP/1.1, a stream reset over HTTP/2), while monobank-rs
+answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no goroutines; one timer
+callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `AdoptExisting` are in one list with those from code, each with an owner: a key id,
@@ -1486,21 +1507,23 @@ the rate limiter, also when the context ends in it), and the address and filter 
 `personal.SetWebHook` and `SetWebHookWithFilter`. That line is the call of the transport.
 Past it, the target stays exactly when the text says that the result is unknown and
 `MayHaveBeenDone` is true, a mark that `notsent.Openf` adds with the text (#702, decision of
-2026-12-31, as in monobank-rs): when the client says so of the error, when an attempt that it told the
-tracker of may have been carried out, which `Client.Do` marks for each one, because the retry loop
-returns only the last outcome, and when nothing rules it out. Ruled out it is by a 4xx but 408, and by a
-call that got no connection (`IsNotSent`), which only the transport of net/http can show. A 429 counts
-only if the client told the tracker of one: another is of a request that the relay knows nothing of. So
-with `WithUnsafeRetries` a 4xx after a 5xx is an unknown result, and one after a 429 a refusal.
-The tracker does not see what a caller's own `WebhookClient` sends by another path
-or without the ctx, so such a client returns a 4xx `APIError` only when all its attempts
-were refused, and otherwise an error of its own without one. An adoption that is given up
-leaves a target to delete by id, or it gets events once the bank sends them to the relay.
-Set a `StateFile` when adopting: without one a restart loses the old URL. Its errors have
-the bank's status and error code, never the bank's text, which may repeat a webhook's URL.
-Changes of keys and targets are refused once `Shutdown` was called, checked under the change
-lock (a revocation also before it holds anything), and `Shutdown` waits for the one that has
-the lock, so the state file is not written after it returns.
+2026-12-31, as in monobank-rs): when the client says so of the error, when an attempt that it
+told the tracker of may have been carried out, which `Client.Do` marks for each one, because
+the retry loop returns only the last outcome, and when nothing rules it out. Ruled out it is by
+a 4xx but 408, and by a call that got no connection (`IsNotSent`), which only the transport of
+net/http can show. A 429 counts only if the client told the tracker of one: another is of a
+request that the relay knows nothing of. So with `WithUnsafeRetries` a 4xx after a 5xx is an
+unknown result, and one after a 429 a refusal. The tracker does not see what a caller's own
+`WebhookClient` sends by another path or without the ctx, so such a client returns a 4xx
+`APIError` only when all its attempts were refused, and otherwise an error of its own without
+one. An adoption that is given up leaves a target to delete by id, or it gets events once the
+bank sends them to the relay. When the result of a call is unknown and the bank refuses the
+next one, the target stays too, because the relay had it before that call. Set a `StateFile`
+when adopting: without one a restart loses the old URL. Its errors have the bank's status and
+error code, never the bank's text, which may repeat a webhook's URL. Changes of keys and
+targets are refused once `Shutdown` was called, checked under the change lock (a revocation
+also before it holds anything), and `Shutdown` waits for the one that has the lock, so the
+state file is not written after it returns.
 
 One relay at a time has a state file (`statelock.go`). `New`, once the options are checked and
 before it reads anything, locks `<StateFile>.lock` (`flock`, or `LockFileEx` on Windows): the
@@ -1510,7 +1533,9 @@ the file it has locked. The path is not cleaned,
 so the system finds the directory as it does for the rename of a save. The attempts do not block and
 are 100 ms apart, on the goroutine that called `New`, so nothing is left behind after the 30 s
 (the same in monobank-rs). `Shutdown` gives the lock up while it holds the change lock, after the
-workers have ended: that is the last moment at which anything may write. A `Shutdown` that returns
+workers have ended: that is the last moment at which anything may write. The port of the old
+process is free only after that, when `http.Server.Shutdown` closes the listener, so a new
+process on the same machine tries `net.Listen` again for a while. A `Shutdown` that returns
 early, because another one is at work, does not give it up, and a `New` that fails later does.
 The end of the process frees it in any case; a child process does not inherit it. The lock file is
 never deleted: one that waits has it open, and the next would lock another file.
@@ -1625,9 +1650,10 @@ The SDK starts goroutines in four packages, at ten `go` statements.
   schedules deliveries and waits for retries, up to 600 s per wait. It exits on
   cancellation or when no attempts are in flight and the queue is empty or holds
   only retries due after the shutdown deadline; a nonempty queue held during a save
-  otherwise keeps it alive. A target with nothing queued or in flight has no goroutines, so an idle relay has none of its own; the next delivery
-  starts a worker again. Idle keep-alive connections of its HTTP client have
-  `net/http` goroutines of their own until `Shutdown` closes them.
+  otherwise keeps it alive. A target with nothing queued or in flight has no goroutines, so an
+  idle relay has none of its own; the next delivery starts a worker again. Idle keep-alive
+  connections of its HTTP client have `net/http` goroutines of their own until `Shutdown`
+  closes them.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
   target. Each makes one POST with a 5 s timeout and exits after recording delivery,
   requeueing the job or reporting a drop.
@@ -1661,19 +1687,18 @@ The SDK starts goroutines in four packages, at ten `go` statements.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
 work, and `WaitForHandlers` of the handler after it. Give the relay one context with a
-timeout and the other two another, and a container a grace period longer than the sum of the
-two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
-relay sets its stop flag under a lock that `Forward` holds for reading from its stop
-check through its last enqueue; a full queue is reported to `OnError` after that lock is
-released, so `Shutdown` does not wait for the callback. A delivery is either queued
-before draining starts or refused with 503. If the shutdown context ends first, the
-relay cancels in-flight attempts and still waits for the workers and attempts to exit.
-It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
-returns, no goroutine of the relay is left (nor an idle connection of its HTTP client),
-except a read of client-info whose reader ignores its context, and then only when the
-shutdown context has ended.
-Another exception is a concurrent call: a second `Shutdown` whose own context ends while
-it waits for the first returns at once with that error.
+timeout and the other two another, 15 s longer than `EventTimeout`, and a container a grace
+period longer than the sum of the two. The defaults are too short: Docker gives 10 s,
+Kubernetes 30 s. The relay sets its stop flag under a lock that `Forward` holds for reading
+from its stop check through its last enqueue; a full queue is reported to `OnError` after that
+lock is released, so `Shutdown` does not wait for the callback. A delivery is either queued
+before draining starts or refused with 503. If the shutdown context ends first, the relay
+cancels in-flight attempts and still waits for the workers and attempts to exit. It closes idle
+HTTP connections and counts unsent jobs as dropped. When `Shutdown` returns, no goroutine of
+the relay is left (nor an idle connection of its HTTP client), except a read of client-info
+whose reader ignores its context, and then only when the shutdown context has ended. Another
+exception is a concurrent call: a second `Shutdown` whose own context ends while it waits for
+the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: the worker of a target (the queues and
 mailbox events of its expired key), an `attempt` (a dropped job, a retry that overflows the
@@ -1744,20 +1769,21 @@ field that did not come, puts an `undocopt.Answer` into the call's context (`Wat
 use, so the report is about that one and not about an optional field that is odd too. An optional
 field that `lenient.Into` left out is reported at the end of the call as an unknown value, with the
 JSON type that came, and a statement row that was left out as an answer that does not decode.
-A missing field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
-sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
-answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
-An error status whose body has one of the codes of `relay/1` as its `errCode` (`internal/relaycode`; a
-test in `webhook/relay` compares the list with the code and its documentation) is passed over when the
-application set the base URL of a `personal` client: it comes from a relay, which documents it (decision
-of 2026-12-31). A relay serves no other API, so the other clients report such a code, and a repeated
-`errCode` is not a relay's either.
-Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be
-used, the package passes it over itself. No report changes the result of a call, its error, its
-retries or what the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in
-`internal/undoc` compares them for every method. A test in the package checks that every enum and
-decoder its response types reach is described, and that the walk reaches every enum.
-`corporate.RenameCause` is no enum there: the spec allows the operator's comment in it.
+A missing field gives one warn for each endpoint and field; the payload has no form for it, so
+it is neither sent nor given to `OnReport`. A body that broke off or was not read to its end is
+passed over. An answer with an `errCode`, an `errorCode` or an `errorDescription` is an error
+before it is decoded, so nothing is reported of its fields. An error status whose body has one
+of the codes of `relay/1` as its `errCode` (`internal/relaycode`; a test in `webhook/relay`
+compares the list with the code and its documentation) is passed over when the application set
+the base URL of a `personal` client: it comes from a relay, which documents it (decision of
+2026-12-31). A relay serves no other API, so the other clients report such a code, and a
+repeated `errCode` is not a relay's either. Four calls of `acquiring` have the `errCode` as
+data beside the state; when such an answer cannot be used, the package passes it over itself.
+No report changes the result of a call, its error, its retries or what the hooks, the debug log
+and `otelmonobank` see; `client_calls_test.go` in `internal/undoc` compares them for every
+method. A test in the package checks that every enum and decoder its response types reach is
+described, and that the walk reaches every enum. `corporate.RenameCause` is no enum there: the
+spec allows the operator's comment in it.
 
 A key that the model lacks (`newfields.go`) breaks nothing, so it is looked for only when the
 application asked for the reports, by `OnReport` or `Autoreport`. A look walks the whole body
@@ -1779,12 +1805,13 @@ A webhook receiver fills an `undoc.Delivery`, only after it has verified the sig
 `business` the access token and the signature), so a delivery the bank did not sign leaves
 nothing in the state above. Its `Values`, `UnknownType` and `Unparsed` look at the event
 before the application's function, which may change it, and give an `undoc.Sighting` or nil;
-the headers and the body are copied only when something was seen. The report needs the status of the answer, so `Serve` notes it and `Answered` builds the
-report and logs the warn on a goroutine of its own: neither a large body nor a slow logger holds
-up the answer. What another delivery shows while that goroutine works is dropped, and reported
-when it comes again. There is no report when the application's function panics. Only a body
-that does not decode is `unparsed`; one with a missing or empty field goes to `OnUnparsed` as
-before and is not reported. The unsigned monoKEP callback and `webhook/relay` report nothing.
+the headers and the body are copied only when something was seen. The report needs the status
+of the answer, so `Serve` notes it and `Answered` builds the report and logs the warn on a
+goroutine of its own: neither a large body nor a slow logger holds up the answer. What another
+delivery shows while that goroutine works is dropped, and reported when it comes again. There
+is no report when the application's function panics. Only a body that does not decode is
+`unparsed`; one with a missing or empty field goes to `OnUnparsed` as before and is not
+reported. The unsigned monoKEP callback and `webhook/relay` report nothing.
 
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary, `go
 run`, a debug build, an SDK version that is not a release, a base URL that the application set

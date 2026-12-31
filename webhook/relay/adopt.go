@@ -282,7 +282,9 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // is true for it, as for no other error of AdoptExisting. So it is when ctx
 // ends once the request was given to the HTTP client. After such an error,
 // and when the process stops halfway, call AdoptExisting again: it finds out
-// what the bank has, and does what is left. To give the adoption up instead, delete
+// what the bank has, and does what is left. When the bank refuses that second
+// call, the target stays too, because the relay had it before the call. To give
+// the adoption up instead, delete
 // the target whose owner is "adopted" by its id: while its URL is served,
 // it gets events as soon as the bank sends them to the relay, also after
 // another webhook was adopted.

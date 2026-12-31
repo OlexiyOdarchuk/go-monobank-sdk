@@ -75,9 +75,10 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 // uses the current time ("if not exist, will be using current
 // time").
 //
-// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not after from in whole seconds or is more than 2682000 s
-// after it, is an error matching [bank.ErrInvalidTimeRange], and nothing is
-// sent. A period with a zero to is not checked: it ends by the bank's clock.
+// A from that is not after 1970-01-01 UTC (an unset one), and a to that is not
+// after from in whole seconds or is more than 2682000 s after it, is an error
+// matching [bank.ErrInvalidTimeRange], and nothing is sent. A period with a
+// zero to is not checked: it ends by the bank's clock.
 //
 // The spec gives no rate limit for this call. All statement calls share one
 // key of a monobank.KeyedLimiter; to limit each client separately, set

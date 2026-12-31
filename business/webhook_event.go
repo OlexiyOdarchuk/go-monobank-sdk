@@ -54,8 +54,9 @@ type WebhookEvent struct {
 	// They are for auditing: a repeated delivery may have new ones, so tell
 	// repeats by [WebhookEvent.DedupKey]. Per bank support (2026-12-24),
 	// DeliveryID is unique per attempt. A transfer between accounts of the
-	// same company produces two events. The answer about reversals was
-	// ambiguous, so continue to handle a reversed payment separately.
+	// same company produces two events. The answer about reversals in
+	// events was ambiguous, so handle a reversed payment separately. In the
+	// statement a reversal is an operation of its own, see [StatementItem].
 	EventID, DeliveryID string
 	// Type is X-Bank-Event-Type. It tells the direction of the payment.
 	Type WebhookEventType

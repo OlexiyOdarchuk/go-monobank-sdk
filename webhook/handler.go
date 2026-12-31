@@ -173,9 +173,14 @@ type Options struct {
 	// relay needs its 0.5 s, and OnEvent starts at most 1 s after them. The
 	// deduper's record gets 2 s of its own after OnEvent.
 	//
+	// OnUnknownType can start later, because it runs also when the deduper
+	// fails. If a Claim takes its 2 s and returns a token with its error, the
+	// Release of that token has 2 s more. The checks are then over within
+	// 7.5 s of the arrival, and OnUnknownType starts within 8.5 s.
+	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
-	// context that lasts 10 s longer than EventTimeout, to let
+	// context that lasts 15 s longer than EventTimeout, to let
 	// deliveries finish, and give a container a grace period longer
 	// than that. The defaults are too short: Docker gives 10 s (docker stop
 	// --timeout, stop_grace_period), Kubernetes 30 s
@@ -228,8 +233,8 @@ type Options struct {
 	// runs as OnEvent does; the deduper's key is "sha256:" and the hex
 	// SHA-256 of the body. The body has no time that MaxEventAge checks. One
 	// without a paymentId, status, amount or ccy that can be read, or with a
-	// key that its object has twice, goes to OnUnparsed. When OnPayment is not set, the body goes where an event of
-	// an unknown type goes.
+	// key that its object has twice, goes to OnUnparsed. When OnPayment is not
+	// set, the body goes where an event of an unknown type goes.
 	OnPayment func(ctx context.Context, payment *personal.PaymentStatus) error
 
 	// OnUnparsed is optional. It receives a signed event that [Parse]
@@ -447,11 +452,12 @@ type Options struct {
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
 //     body too large → 413, at once when Content-Length says so; a body
-//     that did not arrive whole or in time → 408; an account outside [Options.Accounts] → 200 without
-//     OnEvent or OnUnparsed; OnEvent returned an error → 500;
-//     otherwise 200. A signed body [Parse] refuses, or one without an id, a
-//     time, an amount or a currency, goes to [Options.OnUnparsed] in place
-//     of OnEvent: 200, or 500 when it returns an error.
+//     that did not arrive whole or in time → 408; an account outside
+//     [Options.Accounts] → 200 without OnEvent or OnUnparsed; OnEvent returned
+//     an error → 500; otherwise 200. A signed body [Parse] refuses, or one
+//     without an id, a time, an amount or a currency, goes to
+//     [Options.OnUnparsed] in place of OnEvent: 200, or 500 when it returns an
+//     error.
 //   - The final state of a payment goes to [Options.OnPayment], with the
 //     same answers, and an event of a type the SDK does not know to
 //     [Options.OnUnknownEvent].
@@ -696,7 +702,7 @@ func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
 // OnEvent runs. With a relay, call its
-// Shutdown before both. Give both a context that lasts 10 s longer than
+// Shutdown before both. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

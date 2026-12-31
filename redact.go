@@ -122,10 +122,9 @@ func templateURL(u *url.URL) string {
 	return singleLine(u.Scheme + "://" + u.Host + routeTemplate(u.Path))
 }
 
-// singleLine drops line breaks, so that a URL cannot start a forged log
-// record. A URL from url.Parse has none; this does not rely on that, and
-// strings.ReplaceAll is the form CodeQL's go/log-injection query
-// recognizes as a sanitizer.
+// singleLine drops line breaks, so that the URL takes one line of a log. The
+// parts of a template have none; this does not rely on that. CodeQL's
+// go/log-injection query knows strings.ReplaceAll as a step that removes them.
 func singleLine(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
 }

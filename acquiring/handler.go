@@ -102,10 +102,10 @@ type WebhookHandlerOptions struct {
 	// get wrong or not at all: one [ParseWebhook] refuses, such as one with a
 	// key that its object has twice at any depth, or one without an
 	// invoiceId, a status, an amount or a ccy, or with a refund without a
-	// status (see [UnparsedWebhook]). A body of another kind, such as one for a subscription's address, has no
-	// invoiceId either. A nil error → 200: the event does not come again, so
-	// store its Body first. An error → 500, and Mono delivers the event
-	// again.
+	// status (see [UnparsedWebhook]). A body of another kind, such as one for a
+	// subscription's address, has no invoiceId either. A nil error → 200: the
+	// event does not come again, so store its Body first. An error → 500, and
+	// Mono delivers the event again.
 	//
 	// When OnUnparsed is not set, the answer is 400 and OnError receives an
 	// error wrapping [ErrWebhookUnparsed] whose text is
@@ -151,7 +151,7 @@ type WebhookHandlerOptions struct {
 	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers],
-	// with a context that lasts 10 s longer than EventTimeout, to let
+	// with a context that lasts 15 s longer than EventTimeout, to let
 	// deliveries finish; a server WriteTimeout or Mono hanging up only means
 	// the answer does not arrive.
 	EventTimeout time.Duration
@@ -285,16 +285,15 @@ type WebhookHandlerOptions struct {
 //   - POST checks the form of X-Sign first: a missing one, or one that is
 //     not base64 of DER, → 401, whatever the body is. An answer given
 //     before the body is read closes the connection.
-//   - Then it reads the body (size-capped), loads the merchant key if it is not cached yet, verifies X-Sign
-//     (refetching the key once, throttled, if the first verify
-//     fails), optionally checks the age, parses the invoice
-//     state, filters duplicates via the deduper, and runs OnEvent.
-//     Bad signature → 401, or 503 when the
-//     key cannot be refetched yet (below); key unavailable → 503; a
-//     body that did not arrive whole or in time → 408; oversized body →
-//     413, at once when Content-Length says so; older than
-//     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent
-//     error → 500; otherwise 200.
+//   - Then it reads the body (size-capped), loads the merchant key if it is not
+//     cached yet, verifies X-Sign (refetching the key once, throttled, if the
+//     first verify fails), optionally checks the age, parses the invoice state,
+//     filters duplicates via the deduper, and runs OnEvent. Bad signature →
+//     401, or 503 when the key cannot be refetched yet (below); key unavailable
+//     → 503; a body that did not arrive whole or in time → 408; oversized body
+//     → 413, at once when Content-Length says so; older than
+//     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent error →
+//     500; otherwise 200.
 //   - A signed event that cannot be read, or without an invoiceId, a
 //     status, an amount or a ccy, or with a refund without a status, goes to
 //     [WebhookHandlerOptions.OnUnparsed] in place of OnEvent: 200, or 500
@@ -480,7 +479,7 @@ func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
 // finished or ctx ends. Call it when the program stops, after
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
-// OnEvent runs. Give both a context that lasts 10 s longer than
+// OnEvent runs. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

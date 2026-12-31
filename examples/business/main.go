@@ -65,9 +65,10 @@ func main() {
 	fmt.Println()
 	fmt.Println("# Recent operations on", maskIBAN(accs[0].IBAN))
 	for _, op := range items {
-		fmt.Printf("  %s · %+8s · %-9s · %s\n",
+		// The description and the counterparty are personal data.
+		fmt.Printf("  %s · %+8s · %s\n",
 			time.Unix(op.Time.Unix(), 0).Format(time.RFC3339),
-			op.Amount, op.Status, op.Description)
+			op.Amount, op.Status)
 	}
 }
 

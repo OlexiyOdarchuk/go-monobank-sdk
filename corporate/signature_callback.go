@@ -56,7 +56,7 @@ type SignatureCallbackOptions struct {
 	// OnRequestID that ignores ctx runs on. The handler answers after
 	// OnRequestID returns. When the program stops, call http.Server.Shutdown
 	// and then [SignatureCallbackHandler.WaitForHandlers], with a context that
-	// lasts longer than EventTimeout.
+	// lasts 15 s longer than EventTimeout.
 	EventTimeout time.Duration
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
@@ -152,7 +152,8 @@ func NewSignatureCallbackHandler(opts SignatureCallbackOptions) (*SignatureCallb
 // callback it runs for, or until ctx ends. Call it when the program stops, after
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the sender has closed, and the program would end while
-// OnRequestID runs. Give both a context that lasts longer than EventTimeout.
+// OnRequestID runs. Give both a context that lasts 15 s
+// longer than EventTimeout.
 //
 // A callback has no signature, so it counts from the call of OnRequestID on;
 // a request the handler refuses never counts. WaitForHandlers stops nothing: a

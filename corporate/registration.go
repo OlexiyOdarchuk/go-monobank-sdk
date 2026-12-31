@@ -240,10 +240,10 @@ func checkLogoType(logo []byte) error {
 // as 400 errors too, are left to the bank: the format of Email is not checked.
 //
 // An empty Pubkey means the key of the client's maker
-// ([github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth.CorpAuthMaker.PublicKeyPEM]); another key than the maker's is
-// [ErrPublicKeyMismatch]. A maker of your own without PublicKeyPEM cannot
-// tell its key: then Pubkey is required ([ErrNoPublicKey]) and is sent as
-// given, unparsed.
+// ([github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth.CorpAuthMaker.PublicKeyPEM]);
+// another key than the maker's is [ErrPublicKeyMismatch]. A maker of your own
+// without PublicKeyPEM cannot tell its key: then Pubkey is required
+// ([ErrNoPublicKey]) and is sent as given, unparsed.
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
@@ -291,7 +291,8 @@ type RegistrationStatusResponse struct {
 // The bank reports an application it did not save (one with this key
 // already exists) as HTTP 200 with status FAILED; Register returns
 // [ErrRegistrationFailed] for it, never a response. If the answer has an
-// errCode, an errorCode or an errorDescription too, the error also wraps the *monobank.APIError with it.
+// errCode, an errorCode or an errorDescription too, the error also wraps the
+// *monobank.APIError with it.
 //
 // A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
 // [ErrLogoTooLarge], an empty logo or one that does not start as a PNG or a

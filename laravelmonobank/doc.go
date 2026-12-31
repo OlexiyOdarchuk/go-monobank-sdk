@@ -134,8 +134,8 @@
 // webhooks' EventTimeout: its default of 20 s is less than the default
 // EventTimeout of 30 s, so the program would end while OnEvent still runs.
 // An accepted event takes at most EventTimeout and 7 s more (3 s of waiting,
-// 2 s for the deduper's check, 2 s for its record), and 4 s on top with a
-// relay that has a Record store: 37 s or 41 s by default, so 45 is enough.
+// 2 s for the deduper's check, 2 s for its record), or 8.5 s more with a relay
+// that has a Record store: 37 s or 38.5 s by default, so 45 is enough.
 //
 // Behind an http.Server of its own the application stops its relay first,
 // if it has one, then the server, then calls [Monobank.WaitForHandlers], and

@@ -19,7 +19,7 @@ func ExampleNew() {
 	}
 	for _, a := range info.Accounts {
 		// Balance.String() форматує як "12.50 UAH".
-		fmt.Printf("%s · %s\n", a.IBAN, a.Balance)
+		fmt.Printf("%s · %s\n", a.Type, a.Balance)
 	}
 }
 

@@ -54,10 +54,12 @@ import (
 // amount and the status it had first. When it is not certain that it is the same
 // operation, it comes twice rather than not at all: without an id, if one of
 // those fields changed too, such as a receipt that came as the hold closed, or if
-// the page has more operations with that id, time and flag than were yielded. A page whose times go down is not what the spec
-// promises, and the iterator then yields an error wrapping
-// [ErrStatementOrder] and stops rather than guess which operations it
-// would miss. Operations are yielded oldest first.
+// the page has more operations with that id, time and flag than were yielded. A
+// page whose times go down is not what the spec promises, and the iterator then
+// yields an error wrapping [ErrStatementOrder] and stops rather than guess
+// which operations it would miss. Operations are yielded oldest first. A
+// reversal is never taken for a repeat of the operation it reverses. For the
+// ones that were pending read their period again later, see [StatementItem].
 //
 // An operation that cannot be read, or has no amount or no time, gives a
 // [monobank.RowError], and the iterator goes on. The error comes in the place of

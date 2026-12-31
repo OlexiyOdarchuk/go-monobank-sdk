@@ -66,7 +66,8 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 //     [ErrLogoWrongType];
 //   - an update that sets no field (a nil Email, Phone and Permissions, an
 //     empty Logo and RemoveLogo false), and a Permissions that is empty or
-//     blank or has a character that is not an ASCII letter, match [ErrInvalidCompanyUpdate]; the text names the field.
+//     blank or has a character that is not an ASCII letter, match
+//     [ErrInvalidCompanyUpdate]; the text names the field.
 //
 // Permissions is the full desired set, one character per permission:
 // removed permissions apply at once, added ones that the bank grants
@@ -120,9 +121,9 @@ func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*
 
 // checkCompanyUpdate refuses an update with no field set, one whose
 // permission set is empty, which the spec would read as removing every
-// permission, and one with a permission that Auth refuses too. A field counts as set when it is sent: a nil pointer and an
-// empty Logo are omitted from the body, so an update with only those would
-// go out as {}.
+// permission, and one with a permission that Auth refuses too. A field counts
+// as set when it is sent: a nil pointer and an empty Logo are omitted from the
+// body, so an update with only those would go out as {}.
 func checkCompanyUpdate(in *UpdateCompanyRequest) error {
 	if in.Permissions != nil && strings.TrimSpace(*in.Permissions) == "" {
 		return fmt.Errorf("%w: Permissions is empty or blank, which would remove every permission; leave it nil to keep them",

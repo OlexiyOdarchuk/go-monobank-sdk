@@ -67,7 +67,8 @@ func ExampleClient_Auth() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Client:", info.Name)
+	// Printed as a whole, the answer is masked.
+	fmt.Println("Client:", info)
 }
 
 func ExampleClient_SignatureCreate() {

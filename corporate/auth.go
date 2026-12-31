@@ -302,10 +302,11 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 //
 // Only an answer that the spec describes confirms the access: a 200 with an
 // empty JSON object or with an object that has validUntil or prolongStatus,
-// a null one, which is read as absent, included. Any other body is an error, an empty one too, and so is a
-// status answer without any described field. One with an errCode, an errorCode
-// or an errorDescription that is not blank is a [monobank.APIError],
-// and a repeated key of a field that is read is an error too.
+// a null one, which is read as absent, included. Any other body is an error, an
+// empty one too, and so is a status answer without any described field. One
+// with an errCode, an errorCode or an errorDescription that is not blank is a
+// [monobank.APIError], and a repeated key of a field that is read is an error
+// too.
 //
 // CheckAuth judges the answer as [Client.CheckAuthStatus] does and returns the
 // same errors, [ErrAccessStatusUnreadable] included: a status answer whose
@@ -373,15 +374,15 @@ const ProlongWaitDecision ProlongStatus = "waitDecision"
 
 // AccessStatus is the body of a 200 from GET /personal/auth/request.
 type AccessStatus struct {
-	// ValidUntil is when the access ends; zero for access without an
-	// end, for which the bank returns an empty object, and when the answer
-	// has no validUntil; a null one is read as absent. With a
-	// [ProlongStatus] beside it the zero time comes with
-	// [ErrAccessStatusUnreadable], since an offer to prolong means that there
-	// is an end. A time in the past is returned as it is: compare it with the
-	// current time. Granted access
-	// lasts 90 days, and a day before the end the client is offered to
-	// prolong it.
+	// ValidUntil is when the access ends. It is zero when the answer has no
+	// validUntil, or null in its place: the bank returns an empty object for
+	// access without an end. When a [ProlongStatus] comes without a
+	// ValidUntil, or validUntil is not a date, the zero time comes with
+	// [ErrAccessStatusUnreadable] and does not mean access without an end.
+	//
+	// A time in the past is returned as it is: compare it with the current
+	// time. Granted access lasts 90 days, and a day before the end the client
+	// is offered to prolong it.
 	ValidUntil time.Time `json:"validUntil,omitzero"`
 	// ProlongStatus is [ProlongWaitDecision] while the client has not
 	// answered the offer to prolong; empty otherwise.
@@ -478,7 +479,10 @@ const (
 	// AuthReasonExpired: the request expired. Create a new one.
 	AuthReasonExpired AuthReason = "X-Request-Id expired"
 	// AuthReasonAccessPeriodExpired: the 90 days of granted access are
-	// over. Create a new request.
+	// over. Stop the requests for this client and create a new request for
+	// access. The SDK does not repeat a request after this answer. To see
+	// the end in advance, watch [AccessStatus.ValidUntil] or
+	// [GrantInfo.ExpiresAt], and spread the requests for many clients over time.
 	AuthReasonAccessPeriodExpired AuthReason = "X-Request-Id access period expired"
 	// AuthReasonPermissionDenied: the statement of this account needs a
 	// permission the access does not have ("s", "f" or "j", by account

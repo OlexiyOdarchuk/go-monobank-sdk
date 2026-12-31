@@ -304,7 +304,7 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The handler answers after the function returned. When the program stops,
 // call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers], with
-// a context that lasts 10 s longer than EventTimeout, and give a container a grace
+// a context that lasts 15 s longer than EventTimeout, and give a container a grace
 // period longer than that: see the program examples/business-webhook. See
 // [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
@@ -481,7 +481,7 @@ func webhookRefused(err error) *webhookProblem {
 // finished or ctx ends. Call it when the program stops, after
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
-// OnEvent runs. Give both a context that lasts 10 s longer than
+// OnEvent runs. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

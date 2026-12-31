@@ -2,7 +2,7 @@
 // a webhook relay, using the same client as for the bank.
 //
 // The organizer runs the relay and issues a relay key whose scope is
-// credits to the event's jar. The desk's receiver has to be running: the
+// credits to the event's jar: that is the program in the directory owner. The desk's receiver has to be running: the
 // relay sends it a GET, which it must answer with 200. It verifies events
 // with the key from the bank (bank.New()), not from the relay.
 //

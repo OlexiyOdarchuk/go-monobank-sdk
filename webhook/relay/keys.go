@@ -467,7 +467,8 @@ func (r *Relay) Keys() ([]KeyInfo, error) {
 // An expired key is gone, as a revoked one is: [ErrKeyNotFound].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest],
-// [webhook.ErrShuttingDown] once Shutdown was called, or the error of the state file, then leaving the key unchanged.
+// [webhook.ErrShuttingDown] once Shutdown was called, or the error of the state
+// file, then leaving the key unchanged.
 func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo, error) {
 	a := r.api
 	if a == nil {

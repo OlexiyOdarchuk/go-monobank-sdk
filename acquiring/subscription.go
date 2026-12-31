@@ -266,7 +266,8 @@ type SubscriptionPaymentsOptions struct {
 // active subscription. Confirm the outcome before creating another.
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
-// If it has the subscriptionId or the pageUrl too, the result comes with the error: something may have been created.
+// If it has the subscriptionId or the pageUrl too, the result comes with the
+// error: something may have been created.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

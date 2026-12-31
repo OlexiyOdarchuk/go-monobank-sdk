@@ -270,8 +270,8 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // for a call that only reads. An
 // answer whose JSON object came whole before the connection broke is no
 // error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart] and
-// has an errCode, an errorCode or an errorDescription. A call that only reads is repeated after an answer that
-// broke off, see [WithRetry].
+// has an errCode, an errorCode or an errorDescription. A call that only reads
+// is repeated after an answer that broke off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
 // value.

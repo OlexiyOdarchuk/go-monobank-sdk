@@ -1,13 +1,13 @@
 // Command jar демонструє публічний lookup банок (jars) monobank: повна
 // інформація по longJarId (з URL віджета банки) та резолв коротких
-// share-посилань send.monobank.ua/<clientId> у longJarId.
+// share-посилань send.monobank.ua/jar/<clientId> у longJarId.
 //
 // Usage:
 //
 //	# знаючи longJarId з URL віджета:
 //	LONG_JAR_ID=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA go run ./examples/jar
 //
-//	# або знаючи лише short clientId з send.monobank.ua/<id>:
+//	# або знаючи лише short clientId з send.monobank.ua/jar/<id>:
 //	JAR_CLIENT_ID=AAAAAAAAAA go run ./examples/jar
 //
 // The ids above are placeholders: use the ones from your own jar.
@@ -78,7 +78,6 @@ func main() {
 	}
 	fmt.Printf("  jarId:     %s\n", info.JarID)
 	fmt.Printf("  title:     %s\n", info.Title)
-	fmt.Printf("  owner:     %s\n", info.OwnerName)
 	fmt.Printf("  amount:    %d (minor units of ccy %d)\n", info.Amount, info.Currency)
 	fmt.Printf("  goal:      %d\n", info.Goal)
 	if info.Goal > 0 {

@@ -29,9 +29,13 @@ import (
 // both bounds in whole seconds. [Client.StatementAll] sends a larger page
 // size, and 0, as [StatementMaxLimit].
 //
-// The spec states no maximum window, unlike the 31-day limit of the
-// Personal/Corporate Open API; it is not known whether the server
-// enforces one.
+// A period of more than 31 days is sent as it is: the spec states no maximum,
+// unlike the 31-day limit of the Personal and Corporate Open API. This is not
+// checked against the live API.
+//
+// An operation that was pending keeps its time when it is done or declined, so
+// read a period that had pending operations again: see [StatementItem], which
+// also tells about reversals.
 //
 // A row that cannot be read is left out, and a [monobank.RowError] comes beside
 // the others. So is one without an amount, or with null for it; the error then

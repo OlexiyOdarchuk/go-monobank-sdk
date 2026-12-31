@@ -44,18 +44,18 @@ func main() {
 		log.Fatalf("ClientInfo: %s", safeErr)
 	}
 
-	fmt.Printf("# %s (%s)\n", info.Name, info.ID)
-	fmt.Println()
 	fmt.Println("## Accounts")
 	for _, a := range info.Accounts {
-		fmt.Printf("  %-12s %s · balance %s · %d cards\n",
-			a.Type, a.IBAN, a.Balance, len(a.CardMasks))
+		// The IBAN, the owner's name and the ids are personal data: they stay
+		// out of the output.
+		fmt.Printf("  %-12s balance %s · %d cards\n",
+			a.Type, a.Balance, len(a.CardMasks))
 	}
 	if len(info.Jars) > 0 {
 		fmt.Println()
 		fmt.Println("## Jars")
 		for _, j := range info.Jars {
-			fmt.Printf("  %s · %s / %s\n", j.Title, j.Balance, j.Goal)
+			fmt.Printf("  %s / %s\n", j.Balance, j.Goal)
 		}
 	}
 
@@ -76,10 +76,9 @@ func main() {
 	// The rows do not carry the account currency.
 	txs.SetAccountCurrency(info.Accounts[0].Currency)
 	for _, t := range txs {
-		fmt.Printf("  %s · %+8s · %-16s · %s\n",
+		fmt.Printf("  %s · %+8s · %s\n",
 			t.Time.Format(time.RFC3339),
-			t.Amount, t.MCCCode().Category(),
-			t.Description)
+			t.Amount, t.MCCCode().Category())
 	}
 	if len(txs) == 0 {
 		fmt.Println("  (no transactions in window)")
