@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +22,14 @@ import (
 // method was to return. With something beside it the model reads the answer.
 // The rule is the one of #633.
 func TestEveryCall_errCodeInSuccess(t *testing.T) {
+	// GrantsIter paces its requests: 10 a minute.
+	synctest.Test(t, checkErrCodeInSuccess)
+}
+
+func checkErrCodeInSuccess(t *testing.T) {
+	t.Helper()
+	// The clock starts in 2000, and the walk asks for statements of 2026.
+	time.Sleep(time.Until(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)))
 	bank := &replies{}
 	writes := writeCalls(t, bank)
 	delete(writes, "openbanking.RequestTestCertificate")
