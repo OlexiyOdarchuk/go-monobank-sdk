@@ -408,8 +408,10 @@ three times in a row is `monobank.ErrEmptyResponse`.
 `acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
 `totalPages`, with the rules of monobank-rs. Another `currentPage` than the one asked for is
 `monobank.ErrEmptyResponse` (the first one given settles whether the bank counts from 0), and so
-is the same page three times in a row with more promised. A subscription is given once, by its
-id; a charge has no id, so each one is given.
+is the same page three times in a row with more promised. A row that an earlier page has given
+is not given again: a subscription by its id, a charge, which has none, by the moment of
+`chargedAt` with the status, the amount and the currency. A charge without a readable date is
+always given.
 
 ## Data and errors
 

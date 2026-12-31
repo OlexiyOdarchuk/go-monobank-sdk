@@ -16,12 +16,13 @@ import (
 // The rules and the limits here are those of PageWalk in monobank-rs
 // (crates/monobank-acquiring/src/pages.rs), as #655 asks.
 
-// pageBody is a page for both iterators, with a row for each id. A charge
-// has no id, so there the row is told by its chargedAt. pagination is JSON.
+// pageBody is a page for both iterators, with a row for each id, a letter. A
+// charge has no id, so there the letter is the second of its chargedAt.
+// pagination is JSON.
 func pageBody(pagination string, ids ...string) string {
 	rows := make([]string, len(ids))
 	for i, id := range ids {
-		rows[i] = fmt.Sprintf(`{"subscriptionId":%q,"chargedAt":%q,"status":"success","amount":2,"ccy":980}`, id, id)
+		rows[i] = fmt.Sprintf(`{"subscriptionId":%q,"chargedAt":"2026-01-01T00:00:%02dZ","status":"success","amount":2,"ccy":980}`, id, id[0]-'a')
 	}
 	list := "[" + strings.Join(rows, ",") + "]"
 
@@ -61,7 +62,12 @@ func walkPayments(t *testing.T, first int, bodies ...string) walked {
 		SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0), Page: first,
 	}) {
 		require.NoError(t, out.err, "the walk goes on after its last error")
-		out.ids, out.err = out.ids+p.ChargedAt, err
+		if out.err = err; err != nil {
+			continue
+		}
+		at, err := p.ChargedAtTime()
+		require.NoError(t, err)
+		out.ids += string(rune('a' + at.Second()))
 	}
 	out.asked = *asked
 
@@ -125,19 +131,18 @@ func TestSubscriptionsAll_samePageInARow(t *testing.T) {
 	)
 	a, b, empty := pageBody(total, "a"), pageBody(total, "b"), pageBody(total)
 	for name, tc := range map[string]struct {
-		bodies   []string
-		ids      string // of the subscriptions
-		payments string // a charge has no id to be left out by
-		fails    bool
+		bodies []string
+		ids    string
+		fails  bool
 	}{
-		"three":                 {[]string{a, a, a}, "a", "aa", true},
-		"another between":       {[]string{a, a, b, a, a, a}, "ab", "aabaa", true},
-		"an empty between":      {[]string{a, a, empty, a}, "a", "aa", true},
-		"the third is the last": {[]string{pageBody(last, "a"), pageBody(last, "a"), pageBody(last, "a")}, "a", "aaa", false},
+		"three":                 {[]string{a, a, a}, "a", true},
+		"another between":       {[]string{a, a, b, a, a, a}, "ab", true},
+		"an empty between":      {[]string{a, a, empty, a}, "a", true},
+		"the third is the last": {[]string{pageBody(last, "a"), pageBody(last, "a"), pageBody(last, "a")}, "a", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for i, got := range []walked{walkSubscriptions(t, 1, tc.bodies...), walkPayments(t, 1, tc.bodies...)} {
-				assert.Equal(t, []string{tc.ids, tc.payments}[i], got.ids)
+			for _, got := range []walked{walkSubscriptions(t, 1, tc.bodies...), walkPayments(t, 1, tc.bodies...)} {
+				assert.Equal(t, tc.ids, got.ids)
 				assert.Equal(t, len(tc.bodies), got.asked)
 				if !tc.fails {
 					require.NoError(t, got.err)
@@ -178,24 +183,51 @@ func TestSubscriptionsAll_samePageWithBadRows(t *testing.T) {
 	assert.Equal(t, 3, asked)
 }
 
-func TestSubscriptionListAll_rowGivenOnce(t *testing.T) {
+func TestSubscriptionsAll_rowGivenOnce(t *testing.T) {
 	const total = `{"totalPages":3}`
-	got := walkSubscriptions(t, 1, pageBody(total, "a", "b"), pageBody(total, "b", "c"), pageBody(total, "a", "d"))
-	require.NoError(t, got.err)
-	assert.Equal(t, "abcd", got.ids)
+	for _, walk := range []func(*testing.T, int, ...string) walked{walkSubscriptions, walkPayments} {
+		got := walk(t, 1, pageBody(total, "a", "b"), pageBody(total, "b", "c"), pageBody(total, "a", "d"))
+		require.NoError(t, got.err)
+		assert.Equal(t, "abcd", got.ids)
 
-	// Rows alike on one page are the bank's own.
-	got = walkSubscriptions(t, 1, pageBody(total, "a", "a"), pageBody(total, "a", "b", "b"), pageBody(total, "b"))
-	require.NoError(t, got.err)
-	assert.Equal(t, "aabb", got.ids)
+		// Rows alike on one page are the bank's own.
+		got = walk(t, 1, pageBody(total, "a", "a"), pageBody(total, "a", "b", "b"), pageBody(total, "b"))
+		require.NoError(t, got.err)
+		assert.Equal(t, "aabb", got.ids)
+	}
 }
 
-// The API gives a charge no id, and two charges can be alike: each is given.
-func TestSubscriptionPaymentsAll_everyChargeIsGiven(t *testing.T) {
-	const total = `{"totalPages":2}`
-	got := walkPayments(t, 1, pageBody(total, "a", "b"), pageBody(total, "b", "c"))
-	require.NoError(t, got.err)
-	assert.Equal(t, "abbc", got.ids)
+// The API gives a charge no id: its moment tells it, with the status, the
+// amount and the currency the same. Without a readable moment nothing does.
+func TestSubscriptionPaymentsAll_whatTellsACharge(t *testing.T) {
+	const first = `{"chargedAt":"2026-01-01T10:00:00Z","status":"failed","amount":2,"ccy":980}`
+	for name, tc := range map[string]struct {
+		first, second string
+		given         int
+	}{
+		"the same":                 {first, first, 1},
+		"the same moment":          {first, `{"chargedAt":"2026-01-01T12:00:00.000+02:00","status":"failed","amount":2,"ccy":980}`, 1},
+		"another moment":           {first, `{"chargedAt":"2026-01-01T10:00:01Z","status":"failed","amount":2,"ccy":980}`, 2},
+		"a part of a second":       {first, `{"chargedAt":"2026-01-01T10:00:00.001Z","status":"failed","amount":2,"ccy":980}`, 2},
+		"another status":           {first, `{"chargedAt":"2026-01-01T10:00:00Z","status":"success","amount":2,"ccy":980}`, 2},
+		"another amount":           {first, `{"chargedAt":"2026-01-01T10:00:00Z","status":"failed","amount":3,"ccy":980}`, 2},
+		"another currency":         {first, `{"chargedAt":"2026-01-01T10:00:00Z","status":"failed","amount":2,"ccy":840}`, 2},
+		"no date":                  {`{"status":"failed","amount":2,"ccy":980}`, `{"status":"failed","amount":2,"ccy":980}`, 2},
+		"a null date":              {`{"chargedAt":null,"status":"failed","amount":2,"ccy":980}`, `{"chargedAt":null,"status":"failed","amount":2,"ccy":980}`, 2},
+		"an unreadable date":       {`{"chargedAt":"yesterday","status":"failed","amount":2,"ccy":980}`, `{"chargedAt":"yesterday","status":"failed","amount":2,"ccy":980}`, 2},
+		"year 1, which is no date": {`{"chargedAt":"0001-01-01T00:00:00Z","status":"failed","amount":2,"ccy":980}`, `{"chargedAt":"0001-01-01T00:00:00Z","status":"failed","amount":2,"ccy":980}`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page := func(row string) string { return `{"payments":[` + row + `],"pagination":{"totalPages":2}}` }
+			given := 0
+			for _, err := range pages(t, page(tc.first), page(tc.second)).SubscriptionPaymentsAll(t.Context(),
+				acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0)}) {
+				require.NoError(t, err)
+				given++
+			}
+			assert.Equal(t, tc.given, given)
+		})
+	}
 }
 
 func TestSubscriptionListAll_stopOnAnotherPage(t *testing.T) {

@@ -550,13 +550,16 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 
 // SubscriptionPaymentsAll lazily iterates every page of
 // [Client.SubscriptionPayments] for a specific subscription. Errors come as
-// in [Client.SubscriptionListAll]. The API gives a charge no id, so every
-// charge of every page is given: one that moved to the next page while the
-// walk runs comes twice. Tell it by ChargedAt, see [SubscriptionPayment].
+// in [Client.SubscriptionListAll].
+//
+// A charge that an earlier page has given, because a new one moved it to the
+// next page while the walk runs, is not given again. The API gives a charge
+// no id, so it is told by the moment of ChargedAt with the status, the amount
+// and the currency; one whose status changed in between comes again with the
+// new status. A charge without a readable ChargedAt is always given.
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
-		noID := func(SubscriptionPayment) string { return "" } // the API gives a charge none
-		walkPages(ctx, opts.Page, noID, yield, func(page int) (*rowsPage[SubscriptionPayment], error) {
+		walkPages(ctx, opts.Page, chargeKey, yield, func(page int) (*rowsPage[SubscriptionPayment], error) {
 			cur := opts
 			cur.Page = page
 			resp, current, err := c.subscriptionPayments(ctx, cur)
@@ -567,4 +570,15 @@ func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionP
 			return &rowsPage[SubscriptionPayment]{resp.Payments, resp.Pagination.TotalPages, current}, err
 		})
 	}
+}
+
+// chargeKey tells a charge from the others of its subscription, "" if it has
+// no readable date: charges alike may then be two.
+func chargeKey(p SubscriptionPayment) string {
+	at, ok := readDate(p.ChargedAt)
+	if !ok {
+		return ""
+	}
+
+	return fmt.Sprintf("%s %s %d %d", at.UTC().Format(time.RFC3339Nano), p.Status, p.Amount, p.Currency)
 }

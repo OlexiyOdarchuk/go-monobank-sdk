@@ -692,8 +692,8 @@ func (o object) currentPage() *int {
 
 // walkPages yields the rows of every page from the given one on. fetch
 // returns a page, nil if there is none to go on from, and what is wrong with
-// it. key returns the id the API gives a row, "" if it gives none: a row
-// that an earlier page has given is left out by it. The walk ends with an
+// it. key returns what tells a row from every other one, "" if nothing does:
+// a row that an earlier page has given is left out by it. The walk ends with an
 // error if the bank does not follow the page number: another currentPage
 // than the one asked for, or the same page maxSamePages times in a row while
 // more are promised. So it does after maxEmptyPages in a row: the number of
