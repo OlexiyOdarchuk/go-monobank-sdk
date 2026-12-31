@@ -408,7 +408,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // answers other than 200 may make the bank switch the statement webhook
 // off, so give payments a CallbackURL of their own.
 //
-// An answer with an errCode is an error. If it has the paymentId too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the paymentId too, the result comes
 // with the error: something may have been created.
 //
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1create/post
@@ -599,7 +600,9 @@ func (a *paymentAnswer) Write(p []byte) (int, error) {
 //
 // An answer without a paymentId or a status, {} and null included, is an
 // error wrapping [monobank.ErrEmptyResponse]: it says nothing sure about the
-// payment. The [PaymentStatus] beside the error holds what could be read.
+// payment. The [PaymentStatus] beside the error holds what could be read. An
+// answer about another payment is an error without a result, and so is one with
+// a repeated key of a field that is read.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1status/post
 func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	if err := checkPaymentID(paymentID); err != nil {
@@ -608,11 +611,20 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	var out PaymentStatus
-	if err := c.postPayment(ctx, "/personal/payment/status", true, paymentIDRequest{paymentID}, &out); err != nil {
+	if err := c.postPayment(ctx, "/personal/payment/status", true, paymentIDRequest{paymentID}, lenient.Strict(&out)); err != nil {
 		return nil, err
 	}
 
-	return &out, checkStatus(seen, &out)
+	if ofAnotherPayment(&out, paymentID) {
+		seen.Drop()
+
+		return nil, errAnotherPayment
+	}
+	if err := checkStatus(seen, &out); err != nil {
+		return &out, err
+	}
+
+	return &out, nil
 }
 
 // CancelPayment cancels a payment still awaiting confirmation. The bank
@@ -626,12 +638,14 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // [Client.PaymentStatus].
 //
 // An error after a 200 says that the payment may be cancelled: the answer
-// could not be read, or has no paymentId or no status. Do not repeat the
+// could not be read, is about another payment, has a repeated key of a field that
+// is read, or has no paymentId or no status. Do not repeat the
 // cancel, read [Client.PaymentStatus]. For a missing field the error wraps
 // [monobank.ErrEmptyResponse], and the [PaymentStatus] beside it holds what
 // could be read.
 //
-// An answer with an errCode is an error. If it has the paymentId too, the
+// An answer with an errCode, an errorCode or an errorDescription that is not
+// blank is an error. If it has the paymentId of this payment too, the
 // result comes with the error: the payment may be cancelled.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
@@ -645,7 +659,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		switch {
 		case !answer.received:
 			var out PaymentStatus
-			if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" {
+			if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" && !ofAnotherPayment(&out, paymentID) {
 				return &out, err
 			}
 
@@ -658,10 +672,15 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
+	err := jsonfield.Unmarshal(answer.body.Bytes(), lenient.Strict(&out))
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
 		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
+	}
+	if ofAnotherPayment(&out, paymentID) {
+		seen.Drop()
+
+		return nil, maybeCancelled(errAnotherPayment)
 	}
 	if err := checkStatus(seen, &out); err != nil {
 		return &out, maybeCancelled(err)
@@ -689,6 +708,15 @@ type paymentIDRequest struct {
 // accepted with 200, does not tell the state of the payment.
 func maybeCancelled(err error) error {
 	return fmt.Errorf("personal: the payment may be cancelled, read its status instead of repeating the cancel: %w", err)
+}
+
+var errAnotherPayment = jsonfield.Unusable(errors.New("personal: the response is about another payment"))
+
+// ofAnotherPayment reports whether the answer names another payment than id.
+func ofAnotherPayment(p *PaymentStatus, id string) bool {
+	got := strings.TrimSpace(p.PaymentID)
+
+	return got != "" && got != strings.TrimSpace(id)
 }
 
 // checkStatus refuses an answer that does not name the payment or its state.

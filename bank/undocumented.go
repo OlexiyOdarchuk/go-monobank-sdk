@@ -51,7 +51,7 @@ func describe(r *undoc.Registry) {
 	// The identity data that the same endpoint gives with other permissions.
 	r.Unread(reflect.TypeFor[ClientInfo](), "fName", "lName", "mName", "birthDay", "gender", "inn", "documentType",
 		"passportNumber", "passportSeries", "addressOfBirth", "addressOfRegistration", "phoneNumber", "email")
-	r.ReadsLike(reflect.TypeFor[currency.Code](), reflect.TypeFor[ccy.Code]())
+	r.ReadsLike(reflect.TypeFor[currency.Code](), reflect.TypeFor[ccy.CodeOrText]())
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
 }
@@ -63,8 +63,8 @@ type (
 	rateModel  struct {
 		rateFields
 
-		CurrencyCodeA ccy.Code `json:"currencyCodeA"`
-		CurrencyCodeB ccy.Code `json:"currencyCodeB"`
+		CurrencyCodeA ccy.CodeOrText `json:"currencyCodeA"`
+		CurrencyCodeB ccy.CodeOrText `json:"currencyCodeB"`
 	}
 
 	managedClientFields ManagedClient
@@ -78,10 +78,10 @@ type (
 	transactionModel  struct {
 		transactionFields
 
-		MCC         numericCode    `json:"mcc"`
-		OriginalMCC numericCode    `json:"originalMcc"`
-		Currency    ccy.CodeOrText `json:"currencyCode"`
-		EDRPOU      codeText       `json:"counterEdrpou"`
+		MCC         numericCode      `json:"mcc"`
+		OriginalMCC numericCode      `json:"originalMcc"`
+		Currency    ccy.CodeOrDigits `json:"currencyCode"`
+		EDRPOU      codeText         `json:"counterEdrpou"`
 	}
 )
 

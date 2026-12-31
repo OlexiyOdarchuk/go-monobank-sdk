@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
@@ -289,7 +290,7 @@ type RegistrationStatusResponse struct {
 // The bank reports an application it did not save (one with this key
 // already exists) as HTTP 200 with status FAILED; Register returns
 // [ErrRegistrationFailed] for it, never a response. If the answer has an
-// errCode too, the error also wraps the *monobank.APIError with it.
+// errCode, an errorCode or an errorDescription too, the error also wraps the *monobank.APIError with it.
 //
 // A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
 // [ErrLogoTooLarge], an empty logo or one that does not start as a PNG or a
@@ -444,5 +445,5 @@ func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM [
 		mark(req)
 	}
 
-	return c.do(req, withoutKeyID{c.authMaker.New("")}, out, http.StatusOK)
+	return c.do(req, withoutKeyID{c.authMaker.New("")}, lenient.Strict(out), http.StatusOK)
 }

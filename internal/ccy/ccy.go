@@ -72,3 +72,26 @@ func (c *CodeOrText) UnmarshalJSON(data []byte) error {
 
 // ReadsAs says which type a report of undocumented behaviour gives.
 func (*CodeOrText) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }
+
+// CodeOrDigits is a [Code] that may also come as text with its digits, but not
+// with its letters: webhooks decode it, and an event with
+// something else in the field is one that could not be read.
+type CodeOrDigits currency.Code
+
+// UnmarshalJSON implements [json.Unmarshaler].
+func (c *CodeOrDigits) UnmarshalJSON(data []byte) error {
+	var s string
+	if len(data) != 0 && data[0] == '"' {
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if _, err := strconv.Atoi(s); err != nil {
+			return errNotACode
+		}
+	}
+
+	return (*CodeOrText)(c).UnmarshalJSON(data)
+}
+
+// ReadsAs says which type a report of undocumented behaviour gives.
+func (*CodeOrDigits) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }

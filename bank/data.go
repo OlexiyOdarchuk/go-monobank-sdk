@@ -226,9 +226,9 @@ func (a *Account) UnmarshalJSON(data []byte) error {
 		raw
 		// Shallower than raw's fields, so encoding/json fills these: a
 		// nil pointer tells an absent (or null) amount from a zero one.
-		Balance     *int64   `json:"balance"`
-		CreditLimit *int64   `json:"creditLimit"`
-		Currency    ccy.Code `json:"currencyCode"`
+		Balance     *int64         `json:"balance"`
+		CreditLimit *int64         `json:"creditLimit"`
+		Currency    ccy.CodeOrText `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
@@ -275,8 +275,8 @@ func (j *Jar) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		// Shallower than raw.Balance; see [Account.UnmarshalJSON].
-		Balance  *int64   `json:"balance"`
-		Currency ccy.Code `json:"currencyCode"`
+		Balance  *int64         `json:"balance"`
+		Currency ccy.CodeOrText `json:"currencyCode"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
@@ -697,11 +697,11 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 		// Shallower than raw.Time, so encoding/json fills this one: a
 		// nil pointer tells a null time from a value, and null never
 		// reaches epoch.Seconds, which fails on it.
-		Time        *epoch.Seconds  `json:"time"`
-		MCC         numericCode     `json:"mcc"`
-		OriginalMCC numericCode     `json:"originalMcc"`
-		Currency    ccy.CodeOrText  `json:"currencyCode"`
-		EDRPOU      json.RawMessage `json:"counterEdrpou"`
+		Time        *epoch.Seconds   `json:"time"`
+		MCC         numericCode      `json:"mcc"`
+		OriginalMCC numericCode      `json:"originalMcc"`
+		Currency    ccy.CodeOrDigits `json:"currencyCode"`
+		EDRPOU      json.RawMessage  `json:"counterEdrpou"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err

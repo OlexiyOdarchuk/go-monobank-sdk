@@ -36,9 +36,10 @@ type Rate struct {
 	RateCross     float64       `json:"rateCross"`
 }
 
-// UnmarshalJSON decodes Rate. A currency code that is neither 0 nor 1 to 999
-// is an error. A null date leaves Date zero, as an absent
-// one does; epoch.Seconds alone would fail on it.
+// UnmarshalJSON decodes Rate. A null date leaves Date zero, as an absent
+// one does; epoch.Seconds alone would fail on it. A currency code may also be
+// text, with its digits or its letters. One that is neither 0 nor 1 to 999 is
+// an error.
 func (r *Rate) UnmarshalJSON(data []byte) error {
 	type raw Rate
 	var aux struct {
@@ -46,8 +47,8 @@ func (r *Rate) UnmarshalJSON(data []byte) error {
 		// Shallower than raw.Date, so encoding/json fills this one: null
 		// leaves the pointer nil and never reaches epoch.Seconds.
 		Date          *epoch.Seconds `json:"date"`
-		CurrencyCodeA ccy.Code       `json:"currencyCodeA"`
-		CurrencyCodeB ccy.Code       `json:"currencyCodeB"`
+		CurrencyCodeA ccy.CodeOrText `json:"currencyCodeA"`
+		CurrencyCodeB ccy.CodeOrText `json:"currencyCodeB"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err

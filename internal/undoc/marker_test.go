@@ -163,9 +163,10 @@ func assertNoMarker(t *testing.T, where, text string) {
 	// Each digit run of an amount, even in part, and parts of the others.
 	// Addresses are cut out first: a part may sit in one without a leak.
 	// The full markers above are checked on the raw text, addresses included.
-	noAddresses := pointerAddress.ReplaceAllString(unescaped, "0x")
 	for _, m := range []string{"98765", "45678", "7f3a", "Петр", "Ivan", "kKGV", "UA21"} {
-		if strings.Contains(noAddresses, m) {
+		// The slow replace only for a text that has the part at all: none of
+		// them can come from putting "0x" in the place of an address.
+		if strings.Contains(unescaped, m) && strings.Contains(pointerAddress.ReplaceAllString(unescaped, "0x"), m) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
 	}

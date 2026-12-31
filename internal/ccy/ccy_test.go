@@ -30,13 +30,18 @@ func TestDecode(t *testing.T) {
 		`"980"`: {none, 980}, `"008"`: {none, 8}, `"UAH"`: {none, 980}, `"000"`: {none, none}, `"0"`: {none, none},
 		`"1000"`: {none, none}, `"-1"`: {none, none}, `"+980"`: {none, none}, `""`: {none, none}, `" "`: {none, none}, `"MARK"`: {none, none},
 	} {
-		number, text := ccy.Code(7), ccy.CodeOrText(7)
+		number, text, digits := ccy.Code(7), ccy.CodeOrText(7), ccy.CodeOrDigits(7)
+		ofDigits := want.text
+		if in == `"UAH"` {
+			ofDigits = none
+		}
 		for got, tc := range map[json.Unmarshaler]struct {
 			value func() int
 			want  int
 		}{
 			&number: {func() int { return int(number) }, want.number},
 			&text:   {func() int { return int(text) }, want.text},
+			&digits: {func() int { return int(digits) }, ofDigits},
 		} {
 			err := json.Unmarshal([]byte(in), got)
 			if tc.want != none {

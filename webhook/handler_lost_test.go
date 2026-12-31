@@ -120,6 +120,7 @@ func TestHandler_incompleteEventsGoToOnUnparsed(t *testing.T) {
 		"currency 1000":     {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":1000`), currencyRange},
 		"currency below 0":  {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":-980`), currencyRange},
 		"currency \"000\"":  {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":"000"`), "data.statementItem.currencyCode: expected an integer, got a string"},
+		"currency letters":  {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":"UAH"`), "data.statementItem.currencyCode: expected an integer, got a string"},
 		"null currency":     {statementBody(acc, `"id":"tx","time":1,"amount":1,"currencyCode":null`), "data.statementItem.currencyCode: missing"},
 		"no statement item": {`{"type":"StatementItem","data":{"account":"acc"}}`, "data.statementItem: missing"},
 		"only a type":       {`{"type":"StatementItem"}`, "data.statementItem: missing"},

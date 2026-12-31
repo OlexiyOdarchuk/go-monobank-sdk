@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -40,20 +41,24 @@ const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","
 	"merchantId":"m","shortQrId":"q","subscriptionId":"s","payments":[],"wallet":[],"key":"k","iban":"UA1","balance":1,
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
-	"found":true,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
+	"found":true,"renameRequest":{"id":"r"},"validUntil":null,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
 	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
-	"installment.ReturnOrder":           `"status":"OK"`,
-	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
-	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
 	"acquiring.MonoPayKeyImport":        `"result":{"keyId":"k"}`,
 	"acquiring.Receipt":                 `"file":"JVBERi0="`,
 	"business.Account":                  `"currency":980`,
+	"personal.PaymentStatus":            `"paymentId":"a1"`, // the id that was asked for, as in those below
+	"personal.CancelPayment":            `"paymentId":"a1"`,
+	"corporate.SignatureStatus":         `"requestId":"a1"`,
+	"corporate.RevokeGrant":             `"requestId":"a1"`,
 	"business.ImportStatus":             `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
 	"business.SendPayslipsToMobile":     `"result":{"status":"ok","employeesSent":1}`,
 	"openbanking.Consent":               `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
 	"business.UploadPayslips":           `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
+	"installment.ReturnOrder":           `"status":"OK"`,
+	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
+	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
 }
 
 // errorFields are the fields in which the APIs say what went wrong. A 2xx with
@@ -187,7 +192,9 @@ func checkErrCodeInSuccess(t *testing.T) {
 			}
 			good := completeAnswer
 			if own, ok := ofItsOwn[name]; ok {
-				good += "," + own
+				// A field that is read must not come twice.
+				key, _, _ := strings.Cut(own, ":")
+				good = regexp.MustCompile(key+`:"[^"]*",`).ReplaceAllString(good, "") + "," + own
 			}
 			if !notAnObject[name] {
 				err, _ = ask("{" + good + "}")
@@ -333,7 +340,7 @@ func TestWrites_idBesideAnErrCode(t *testing.T) {
 			return idOf(out, func() string { return out.PaymentID }), err
 		}},
 		"personal.CancelPayment": {`"paymentId":"%s"`, func() (string, error) {
-			out, err := own.CancelPayment(ctx, "p")
+			out, err := own.CancelPayment(ctx, "made-1")
 
 			return idOf(out, func() string { return out.PaymentID }), err
 		}},

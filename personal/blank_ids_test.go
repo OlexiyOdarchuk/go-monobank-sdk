@@ -64,7 +64,7 @@ func TestBlankPaymentIDs_surroundingSpacesAreSent(t *testing.T) {
 				var body map[string]any
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				got = append(got, body[tc.field])
-				_, _ = w.Write([]byte(`{"paymentId":"p","status":"awaiting_confirmation"}`))
+				_, _ = w.Write([]byte(`{"paymentId":"a b","status":"awaiting_confirmation"}`))
 			}))
 			defer srv.Close()
 			cli := personal.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
