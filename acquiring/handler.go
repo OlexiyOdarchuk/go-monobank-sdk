@@ -556,16 +556,20 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 	}
 	inv, reason := readWebhookEvent(body)
 	if inv == nil {
-		u := &UnparsedWebhook{Body: body, Reason: reason}
+		u, seen := &UnparsedWebhook{Body: body, Reason: reason}, h.delivered(r, body).Unparsed()
 		if h.opts.OnUnparsed == nil {
 			// Not acknowledged, as nobody has the event.
-			h.reportError(u.err())
-			http.Error(w, "malformed payload", http.StatusBadRequest)
+			seen.Serve(w, func(w http.ResponseWriter) {
+				h.reportError(u.err())
+				http.Error(w, "malformed payload", http.StatusBadRequest)
+			})
 
 			return
 		}
 		key := unparsedKey(body)
-		h.deliver(w, r, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
+		seen.Serve(w, func(w http.ResponseWriter) {
+			h.deliver(w, r, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
+		})
 
 		return
 	}
@@ -574,8 +578,10 @@ func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []b
 		// out of it on the way: the bank sent the event like this.
 		h.reportError(fmt.Errorf("age not checked: %w", age))
 	}
-	h.deliver(w, r, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
-		func(ctx context.Context) error { return h.opts.OnEvent(ctx, inv) })
+	h.delivered(r, body).Values(*inv).Serve(w, func(w http.ResponseWriter) {
+		h.deliver(w, r, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
+			func(ctx context.Context) error { return h.opts.OnEvent(ctx, inv) })
+	})
 }
 
 // checkAge compares modifiedDate of a verified body with MaxAge. The error

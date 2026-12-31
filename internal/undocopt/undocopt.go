@@ -4,7 +4,10 @@
 // Only the package knows its models and how its errors look, and the root
 // client is what sees most of the answers. As with package acquiringopt,
 // package monobank is to install the function below, so that nothing is added
-// to its exported API. It does not yet: Of is nil and Set does nothing.
+// to its exported API. It does not install Of yet, so Set does nothing.
+//
+// The webhook receivers ask here whether their keys come from the SDK's own
+// client; packages monobank and bank install the functions for that.
 package undocopt
 
 import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -31,4 +34,24 @@ func Set(client any, p func() *Package) {
 	if Of != nil {
 		*Of(client) = p
 	}
+}
+
+// Changed gives which of the base URL and the HTTP client of client, a
+// *monobank.Client, are not those it would have by itself; baseURL is that of
+// its API. Package monobank sets it when it is initialized.
+var Changed func(client any, baseURL string) undoc.Options
+
+// BankKeys gives Changed for keys when that is package bank's own client, the
+// one the bank's key can come from without the application in between.
+// Package bank sets it when it is initialized.
+var BankKeys func(keys any) (changed undoc.Options, ok bool)
+
+// Via is what a receiver whose keys are the bank's reports with.
+func Via(keys any) undoc.Via {
+	if BankKeys == nil {
+		return undoc.Via{}
+	}
+	changed, ok := BankKeys(keys)
+
+	return undoc.Via{Options: changed, KeysFromBank: ok}
 }

@@ -57,6 +57,9 @@ type state struct {
 	outside map[[sha256.Size]byte]struct{}
 	// behaviours are what [Answer] has built a report for.
 	behaviours map[answerKey]behaviour
+	// crowded is when a report was last built for a behaviour that did not
+	// fit in there.
+	crowded time.Time
 }
 
 // window counts the deliveries started since start. A window lasts an hour
@@ -251,6 +254,18 @@ func put(set *map[string]struct{}, key string) {
 		*set = map[string]struct{}{}
 	}
 	(*set)[key] = struct{}{}
+}
+
+// StateForTests is what the process has kept of the reports: the sizes of
+// the sets, the deliveries of the hour, and how many reports were built.
+// Only tests call it.
+func StateForTests() [7]int {
+	mu.Lock()
+	defer mu.Unlock()
+
+	return [...]int{
+		len(st.warned), len(st.sent), len(st.called), len(st.outside), len(st.behaviours), st.window.count, int(built.Load()),
+	}
 }
 
 // ResetForTests forgets the settings and every set, and starts

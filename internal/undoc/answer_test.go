@@ -241,8 +241,8 @@ func TestAnswerValues_AnotherWhere(t *testing.T) {
 	assert.Len(t, c.look(t, new(clientInfo), body), 1)
 }
 
-// What the process remembers is bounded; past that a report is built each
-// time.
+// What the process remembers is bounded; past that one report a minute is
+// built for all the behaviours it does not remember.
 func TestAnswerValues_BoundedMemory(t *testing.T) {
 	fresh(t)
 	body := accounts("newCard")
@@ -267,8 +267,30 @@ func TestAnswerValues_BoundedMemory(t *testing.T) {
 	own := errors.New("x")
 	_, n := unparsedAt(t, `{"clientId":[]}`, 0, own)
 	assert.Equal(t, 1, n)
-	assert.Equal(t, 1024+5, all())
-	assert.Equal(t, 6, all())
+	assert.Equal(t, 1023+1, all())
+	assert.Zero(t, all())
+	c.at.Now = c.at.Now.Add(time.Minute - 1)
+	assert.Zero(t, all())
+	other := errors.New("without a place, where nothing was seen yet")
+	unparsed := func(after time.Duration) int {
+		u := answerOf(registry(), 200, clientInfo{}, `{"clientId":[]}`)
+		u.Where, u.Action = whereStatement, undoc.ReturnedDecodeError
+		u.at.Now = u.at.Now.Add(after)
+		before := undoc.Built()
+		u.at.Unparsed(u.Answer, other)
+
+		return undoc.Built() - before
+	}
+	assert.Zero(t, unparsed(time.Minute-1))
+	c.at.Now = c.at.Now.Add(1)
+	assert.Equal(t, 1, all())
+	assert.Zero(t, unparsed(time.Minute+time.Second), "one for all of them")
+	assert.Equal(t, 1, unparsed(2*time.Minute))
+	c.at.Now = c.at.Now.Add(time.Minute)
+	assert.Zero(t, all())
+	c.at.Now = c.at.Now.Add(-time.Hour)
+	assert.Equal(t, 1, all(), "the clock went back")
+	assert.Equal(t, 1024, undoc.StateForTests()[4], "remembered")
 
 	// What is in it is still kept up to date.
 	_, n = unparsedAt(t, `{"clientId":[]}`, time.Minute, own)

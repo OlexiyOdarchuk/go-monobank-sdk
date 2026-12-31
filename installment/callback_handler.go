@@ -417,13 +417,15 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 
 	info, err := ParseCallback(body)
 	if err != nil {
-		h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
-		http.Error(w, "malformed callback", http.StatusBadRequest)
+		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
+			h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
+			http.Error(w, "malformed callback", http.StatusBadRequest)
+		})
 
 		return
 	}
 
-	h.deliver(w, r, info)
+	h.delivered(r, body).Values(*info).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, info) })
 }
 
 // deliver runs OnEvent for a verified callback, one at a time per

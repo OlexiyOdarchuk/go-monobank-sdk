@@ -215,7 +215,7 @@ func (n *node) undescribed(path string, enums map[string]bool, above map[*node]b
 	case n.kind != leafNode:
 	case n.jt == 0:
 		out = append(out, path+": the decoder of "+n.typ.String())
-	case n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
+	case n.jt == String && n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
 		out = append(out, path+": the enum "+n.typ.String())
 	}
 	for _, f := range n.fields {
