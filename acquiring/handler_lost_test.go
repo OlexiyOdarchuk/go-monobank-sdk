@@ -106,6 +106,13 @@ func TestWebhookHandler_unparsed(t *testing.T) {
 		`{"invoiceId":7,"status":"success","amount":4200,"ccy":980}`:                   "invoiceId: expected a string, got a number",
 		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":1,"cancelList":{}}`:   "cancelList: expected an array, got an object",
 		`{"subscriptionId":"s2_AbrCdXyZ13","status":"active","amount":4200,"ccy":980}`: "invoiceId: missing",
+		// The spec requires the status of a refund too.
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[null]}`:                                "cancelList[].status: missing",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{}]}`:                                  "cancelList[].status: missing",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980}]}`:              "cancelList[].status: missing",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{"status":null}]}`:                     "cancelList[].status: missing",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{"status":"success"},{"status":" "}]}`: "cancelList[].status: missing",
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{"status":7}]}`:                        "cancelList[].status: expected a string, got a number",
 		// A key that comes twice, also in another letter case.
 		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"invoiceId":""}`: "invoiceId: repeated",
 		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"INVOICEID":""}`: "invoiceId: repeated",
@@ -151,10 +158,12 @@ func TestWebhookHandler_readable(t *testing.T) {
 		`{"invoiceId":"p2_x","status":"created","amount":0,"ccy":980}`,
 		`{"invoiceId":"p2_x","status":"somethingNew","amount":1,"ccy":980}`,
 		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"modifiedDate":"yesterday"}`,
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":null}`,
+		`{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980,"cancelList":[{"status":"processing"},{"status":"somethingNew"}]}`,
 	} {
 		assert.Equal(t, http.StatusOK, s.post(body), body)
 	}
-	assert.Len(t, s.seen, 3)
+	assert.Len(t, s.seen, 5)
 	assert.Empty(t, s.errs)
 }
 

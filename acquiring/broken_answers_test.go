@@ -242,10 +242,31 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, body := range []string{
-				``, ` `, `{}`, `null`, `[]`, `"ok"`, `<html>`, `{"status":"ok"}`, `{"errCode":null}`, `{"errCode":""}`, `{"errCode":" "}`,
-				`{"errCode":{}}`, `{"status":`,
+				``, " \n", `{}`, `null`, `[]`, `"ok"`, `true`, `12`, ` {"status":"ok"} `, `{"errCode":null}`, `{"errCode":""}`, `{"errCode":" "}`,
+				`{"errCode":{}}`,
 			} {
 				require.NoError(t, tc.call(t.Context(), answering(body)), body)
+			}
+			// A page of a proxy does not say that the bank did anything.
+			for _, body := range []string{
+				`<html>SECRET</html>`, `OK`, `{"status":`, `{"status":"ok"} SECRET`, `{}{}`, `{"errCode":"INTERNAL_ERROR"} SECRET`,
+			} {
+				sent := 0
+				c := acquiring.New("tok", monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond),
+					monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+						sent++
+
+						return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+					})))
+				err := tc.call(t.Context(), c)
+				require.Error(t, err, body)
+				assert.Equal(t, 1, strings.Count(err.Error(), mayHaveBeenDone), "%s: %v", body, err)
+				assert.Equal(t, 1, sent, body)
+				assert.False(t, monobank.NotSent(err), body)
+				assert.Contains(t, err.Error(), tc.id)
+				assert.NotContains(t, err.Error(), "SECRET")
+				assert.NotContains(t, err.Error(), "card-token-y")
+				assert.Equal(t, strings.Contains(body, "INTERNAL_ERROR"), strings.Contains(err.Error(), "INTERNAL_ERROR"), "%s: %v", body, err)
 			}
 			for _, body := range []string{`{}`, `[]`, `"ok"`, `{"status":"ok"} `, `{"errCode":""}`} {
 				require.NoError(t, tc.call(t.Context(), breakingOff(t, body)), "a whole value came: %s", body)

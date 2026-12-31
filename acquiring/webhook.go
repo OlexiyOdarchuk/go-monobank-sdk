@@ -37,7 +37,8 @@ var (
 	// a genuine delivery that arrives late is stale too.
 	ErrWebhookStale = errors.New("acquiring: webhook modifiedDate is older than maxAge")
 	// ErrWebhookNoTimestamp is returned by [VerifyWebhookFresh] when
-	// modifiedDate is absent or cannot be parsed.
+	// modifiedDate is absent, cannot be parsed or is in year 1, which is no
+	// date.
 	ErrWebhookNoTimestamp = errors.New("acquiring: webhook is missing a parseable modifiedDate")
 )
 
@@ -169,7 +170,8 @@ func decodeSignature(xSign string) ([]byte, error) {
 
 // parseModifiedDate tolerates the small set of layouts Mono has been
 // seen to use for modifiedDate over the years. Accepts RFC3339 with
-// optional milli/nano fractions and an optional trailing Z.
+// optional milli/nano fractions and an optional trailing Z. One in year 1 is no
+// date, see [noDate].
 func parseModifiedDate(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, ErrWebhookNoTimestamp
@@ -181,7 +183,7 @@ func parseModifiedDate(s string) (time.Time, error) {
 		"2006-01-02T15:04:05Z",
 		"2006-01-02 15:04:05",
 	} {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := time.Parse(layout, s); err == nil && !noDate(t) {
 			return t, nil
 		}
 	}
@@ -231,8 +233,8 @@ func bodyModifiedDate(body []byte) (time.Time, error) {
 //
 // Returns [ErrBadSignature] / [ErrBadSignatureEncoding] /
 // [ErrMissingPubKey] for crypto failures, [ErrWebhookNoTimestamp]
-// when modifiedDate is missing, repeated or unparseable, and [ErrWebhookStale]
-// when the payload is too old.
+// when modifiedDate is missing, repeated, unparseable or in year 1, which is no
+// date, and [ErrWebhookStale] when the payload is too old.
 func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge time.Duration) error {
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
 		return err
@@ -266,7 +268,9 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // [WebhookHandler] does. A ccy of 0 is no currency either: Currency is 0 when
 // the ccy was absent, null or 0. A blank one is an error. A number that is no
 // currency code, below 0 or over int32, is left as it came. In CancelList,
-// where the spec does not require a ccy, a blank one is 0 too.
+// where the spec does not require a ccy, a blank one is 0 too. An entry of
+// CancelList that is null or has no status is left with an empty Status, though
+// the spec requires one: a refund that is not known to be done.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —
