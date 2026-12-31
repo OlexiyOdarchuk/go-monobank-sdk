@@ -23,6 +23,9 @@
 // code says why. Public jars have no published spec, so package jar reports no
 // status and no error body.
 //
+// A webhook event whose currency number is no currency code gives no report;
+// the clients do report such a number in an answer.
+//
 // An answer without a field that the call needs gives the warn only: a report
 // has no form for it, so it is not sent and [Config].OnReport does not get it.
 //

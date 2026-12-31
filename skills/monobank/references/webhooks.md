@@ -230,7 +230,7 @@ An application with its own token endpoint returns from `Tokens` every access to
 issued that has not expired.
 
 Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and
-then the handler's `WaitForHandlers`, with one context for both that lasts 10 s longer
+then the handler's `WaitForHandlers`, with one context for both that lasts 15 s longer
 than `EventTimeout` (30 s by default): over HTTP/2 `Shutdown` does not wait for an event whose
 connection the bank has closed. With a relay call its `Shutdown` before both, with a timeout
 of its own. After the first signal call the `stop` function that

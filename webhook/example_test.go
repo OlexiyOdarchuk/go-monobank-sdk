@@ -62,10 +62,11 @@ func ExampleNewHandler() {
 
 	// Let the events in progress finish. Shutdown does not wait for all of
 	// them over HTTP/2, so WaitForHandlers comes after it. Give both
-	// 10 s more than the default EventTimeout of 30 s, and the container a
-	// grace period longer than that. The defaults are too short: Docker gives 10 s (docker stop --timeout,
-	// stop_grace_period), Kubernetes 30 s (terminationGracePeriodSeconds).
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	// 15 s more than the default EventTimeout of 30 s, and the container a
+	// grace period longer than that. The defaults are too short: Docker gives
+	// 10 s (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds).
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Print(err)

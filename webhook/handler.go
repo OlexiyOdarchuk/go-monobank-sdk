@@ -173,9 +173,14 @@ type Options struct {
 	// relay needs its 0.5 s, and OnEvent starts at most 1 s after them. The
 	// deduper's record gets 2 s of its own after OnEvent.
 	//
+	// OnUnknownType can start later, because it runs also when the deduper
+	// fails. If a Claim takes its 2 s and returns a token with its error, the
+	// Release of that token has 2 s more. The checks are then over within
+	// 7.5 s of the arrival, and OnUnknownType starts within 8.5 s.
+	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
-	// context that lasts 10 s longer than EventTimeout, to let
+	// context that lasts 15 s longer than EventTimeout, to let
 	// deliveries finish, and give a container a grace period longer
 	// than that. The defaults are too short: Docker gives 10 s (docker stop
 	// --timeout, stop_grace_period), Kubernetes 30 s
@@ -696,7 +701,7 @@ func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
 // OnEvent runs. With a relay, call its
-// Shutdown before both. Give both a context that lasts 10 s longer than
+// Shutdown before both. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

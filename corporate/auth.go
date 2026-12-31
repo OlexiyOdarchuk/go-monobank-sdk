@@ -373,15 +373,15 @@ const ProlongWaitDecision ProlongStatus = "waitDecision"
 
 // AccessStatus is the body of a 200 from GET /personal/auth/request.
 type AccessStatus struct {
-	// ValidUntil is when the access ends; zero for access without an
-	// end, for which the bank returns an empty object, and when the answer
-	// has no validUntil; a null one is read as absent. With a
-	// [ProlongStatus] beside it the zero time comes with
-	// [ErrAccessStatusUnreadable], since an offer to prolong means that there
-	// is an end. A time in the past is returned as it is: compare it with the
-	// current time. Granted access
-	// lasts 90 days, and a day before the end the client is offered to
-	// prolong it.
+	// ValidUntil is when the access ends. It is zero when the answer has no
+	// validUntil, or null in its place: the bank returns an empty object for
+	// access without an end. When a [ProlongStatus] comes without a
+	// ValidUntil, or validUntil is not a date, the zero time comes with
+	// [ErrAccessStatusUnreadable] and does not mean access without an end.
+	//
+	// A time in the past is returned as it is: compare it with the current
+	// time. Granted access lasts 90 days, and a day before the end the client
+	// is offered to prolong it.
 	ValidUntil time.Time `json:"validUntil,omitzero"`
 	// ProlongStatus is [ProlongWaitDecision] while the client has not
 	// answered the offer to prolong; empty otherwise.

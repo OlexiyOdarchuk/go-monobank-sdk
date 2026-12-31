@@ -1496,6 +1496,8 @@ The tracker does not see what a caller's own `WebhookClient` sends by another pa
 or without the ctx, so such a client returns a 4xx `APIError` only when all its attempts
 were refused, and otherwise an error of its own without one. An adoption that is given up
 leaves a target to delete by id, or it gets events once the bank sends them to the relay.
+When the result of a call is unknown and the bank refuses the next one, the target stays
+too, because the relay had it before that call.
 Set a `StateFile` when adopting: without one a restart loses the old URL. Its errors have
 the bank's status and error code, never the bank's text, which may repeat a webhook's URL.
 Changes of keys and targets are refused once `Shutdown` was called, checked under the change
@@ -1510,7 +1512,9 @@ the file it has locked. The path is not cleaned,
 so the system finds the directory as it does for the rename of a save. The attempts do not block and
 are 100 ms apart, on the goroutine that called `New`, so nothing is left behind after the 30 s
 (the same in monobank-rs). `Shutdown` gives the lock up while it holds the change lock, after the
-workers have ended: that is the last moment at which anything may write. A `Shutdown` that returns
+workers have ended: that is the last moment at which anything may write. The port of the old
+process is free only after that, when `http.Server.Shutdown` closes the listener, so a new
+process on the same machine tries `net.Listen` again for a while. A `Shutdown` that returns
 early, because another one is at work, does not give it up, and a `New` that fails later does.
 The end of the process frees it in any case; a child process does not inherit it. The lock file is
 never deleted: one that waits has it open, and the next would lock another file.
@@ -1661,7 +1665,7 @@ The SDK starts goroutines in four packages, at ten `go` statements.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
 work, and `WaitForHandlers` of the handler after it. Give the relay one context with a
-timeout and the other two another, and a container a grace period longer than the sum of the
+timeout and the other two another, 15 s longer than `EventTimeout`, and a container a grace period longer than the sum of the
 two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
 relay sets its stop flag under a lock that `Forward` holds for reading from its stop
 check through its last enqueue; a full queue is reported to `OnError` after that lock is

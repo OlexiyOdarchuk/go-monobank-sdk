@@ -11,9 +11,9 @@
 //		log.Fatal(err)
 //	}
 //
-// On SIGTERM or an interrupt the program waits up to 40 s for the events in
+// On SIGTERM or an interrupt the program waits up to 45 s for the events in
 // progress; a second signal ends it at once. In a container set a grace
-// period longer than 40 s. The defaults are too short: Docker gives 10 s
+// period longer than 45 s. The defaults are too short: Docker gives 10 s
 // (docker stop --timeout, stop_grace_period), Kubernetes 30 s
 // (terminationGracePeriodSeconds).
 package main
@@ -113,11 +113,11 @@ func serve(srv *http.Server, h *webhook.Handler) error {
 	}
 	stop() // a second signal ends the process at once
 
-	// Let the events in progress finish: give them 10 s more than the default
+	// Let the events in progress finish: give them 15 s more than the default
 	// EventTimeout of 30 s, for the waits around the function. Over HTTP/2
 	// Shutdown does not wait for an event whose connection the bank has
 	// closed; WaitForHandlers does.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	return errors.Join(srv.Shutdown(shutdownCtx), h.WaitForHandlers(shutdownCtx))
 }

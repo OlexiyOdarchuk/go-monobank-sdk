@@ -254,7 +254,7 @@ type BankRequestOptions struct {
 	//
 	// The handler answers after OnRequest returns. When the program stops,
 	// call http.Server.Shutdown and then
-	// [BankRequestHandler.WaitForHandlers], with a context that lasts 10 s
+	// [BankRequestHandler.WaitForHandlers], with a context that lasts 15 s
 	// longer than EventTimeout, to let requests finish; a server
 	// WriteTimeout or the bank hanging up only means the answer does not
 	// arrive.
@@ -652,7 +652,7 @@ func (h *BankRequestHandler) KeyID() string {
 // finished or ctx ends. Call it when the program stops, after
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
-// OnRequest runs. Give both a context that lasts 10 s longer than
+// OnRequest runs. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

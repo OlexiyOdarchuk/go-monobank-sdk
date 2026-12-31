@@ -131,7 +131,7 @@ type CallbackHandlerOptions struct {
 	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [CallbackHandler.WaitForHandlers],
-	// with a context that lasts 10 s longer than EventTimeout, to let
+	// with a context that lasts 15 s longer than EventTimeout, to let
 	// callbacks finish.
 	EventTimeout time.Duration
 
@@ -387,7 +387,7 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 // finished or ctx ends. Call it when the program stops, after
 // http.Server.Shutdown: over HTTP/2 Shutdown does not wait for a handler
 // whose connection the bank has closed, and the program would end while
-// OnEvent runs. Give both a context that lasts 10 s longer than
+// OnEvent runs. Give both a context that lasts 15 s longer than
 // EventTimeout.
 //
 // A delivery counts from the moment its signature is verified until

@@ -39,8 +39,9 @@
 //
 // Idempotency: mutating endpoints with Idempotency-Key
 // (PreparePayment, CreateSalaryRegistry, SubmitSalaryRegistryBatch)
-// expect a fresh UUID v4 for each logical attempt — repeating with the
-// same key is safe.
+// take a UUID v4 made with [NewIdempotencyKey] once for each payment,
+// registry or batch, not for each attempt: repeating with the same key is
+// safe.
 //
 // Rate limits: corp-api tracks quotas per company. The current
 // remaining count is in the X-Rate-Limit-Remaining header; 429

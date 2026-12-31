@@ -466,7 +466,8 @@
 // account's webhook already, and keeps that program as a target. When it
 // is unknown whether the bank switched, also when an earlier attempt may
 // have taken effect, the target stays and the call can be made again; when
-// the bank refused, or the client sent nothing, the target is undone. If the
+// the bank refused, or the client sent nothing, the target is undone, unless
+// the relay had it before the call. If the
 // program sets its own URL at the bank again, the relay gets no more
 // events: give it a relay key and the relay's address, and check
 // [Relay.BankWebhookPointsHere] now and then.
@@ -570,7 +571,11 @@
 // the old one for the new one. Stop the old process first (in Kubernetes,
 // the strategy Recreate). If the new one starts while the old one is still
 // shutting down, the old one has 30 s for the rest: keep the ctx of
-// Shutdown, and what the program does before it, below that.
+// Shutdown, and what the program does before it, below that. On one machine
+// the state file is free before the port is: Shutdown of the relay comes
+// before the one of http.Server, which closes the listener. So when
+// [net.Listen] of the new process finds the address in use, try it again for
+// a while.
 //
 // The lock file has mode 0600. If it exists and this user may not open it,
 // for example because the relay once ran as another user, New fails at once

@@ -28,7 +28,8 @@ var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // ErrGrantsUnreadable is returned by [Client.Grants] beside the page when a
 // row of it is not a JSON object, or its nextCursor is not a text. The text
-// names the rows. [Client.GrantsIter] ends with it.
+// names the rows. [Client.GrantsIter] goes on after a row, and ends with it when
+// the cursor could not be read.
 var ErrGrantsUnreadable = errors.New("corporate: a part of the page of grants could not be read")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
@@ -39,8 +40,8 @@ var ErrGrantsUnreadable = errors.New("corporate: a part of the page of grants co
 // ExpiresAt is nil only when the bank sends null, which the spec defines as no
 // expiry. When the bank leaves the field out or sends a value that is not
 // RFC 3339, the end is not known and ExpiresAt points to the zero time, so a
-// check against the clock takes the grant as ended and never as one without
-// an end; ExpiresAt.IsZero() tells it from a real date. This is how
+// comparison with the current time counts the grant as ended.
+// ExpiresAt.IsZero() tells it from a real date. This is how
 // [Client.Grants] and [Client.GrantsIter] read an answer; json.Unmarshal into
 // a GrantInfo follows the rules of encoding/json.
 type GrantInfo struct {
@@ -235,9 +236,7 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // counts, invalid ones and automatic retries included, and with the default
 // retry policy one call makes up to three attempts (see [monobank.WithRetry]).
 // A limiter set with [monobank.WithRateLimiter] is waited on before each
-// attempt, so it counts attempts rather than calls. A request that net/http's
-// transport sends again by itself within an attempt, for example after a
-// reused connection breaks, does not pass through the limiter.
+// attempt, so it counts attempts rather than calls.
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {
