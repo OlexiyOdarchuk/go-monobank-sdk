@@ -405,6 +405,12 @@ older was hidden.
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
 three times in a row is `monobank.ErrEmptyResponse`.
 
+`acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
+`totalPages`, with the rules of monobank-rs. Another `currentPage` than the one asked for is
+`monobank.ErrEmptyResponse` (the first one given settles whether the bank counts from 0), and so
+is the same page three times in a row with more promised. A subscription is given once, by its
+id; a charge has no id, so each one is given.
+
 ## Data and errors
 
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
