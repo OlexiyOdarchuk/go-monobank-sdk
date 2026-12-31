@@ -362,7 +362,7 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
-// [*monobank.APIError] with a 4xx status other than 408 and 429 means the
+// [*monobank.APIError] with a 4xx status other than 408 means the
 // bank refused this request. After any other error, a timeout, a 5xx or an
 // answer that cannot be decoded included, the payment may have been
 // created. Repeating the call with the same ExternalID is then safe: the
@@ -453,7 +453,8 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
+		return nil, outcomeUnknown(seen.Named(
+			fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err)))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
 		return &out, outcomeUnknown(seen.Missing("paymentId", nofield.Error("the response has no paymentId")))
@@ -546,6 +547,17 @@ func (a *paymentAnswer) ReadFrom(r io.Reader) (int64, error) {
 	return a.body.ReadFrom(r)
 }
 
+// Bytes, Len and Truncate let [monobank.Client.Do] see a refusal in the answer
+// and take it back; the error is then its own.
+func (a *paymentAnswer) Bytes() []byte { return a.body.Bytes() }
+
+func (a *paymentAnswer) Len() int { return a.body.Len() }
+
+func (a *paymentAnswer) Truncate(n int) {
+	a.body.Truncate(n)
+	a.received = false
+}
+
 func (a *paymentAnswer) Write(p []byte) (int, error) {
 	a.received = true
 
@@ -582,7 +594,7 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // The request is sent once, also with [monobank.WithUnsafeRetries]:
 // the bank answers 400 to a cancel of a payment that no longer awaits
 // confirmation, so a repeat would report a cancel that worked as a
-// failure. After a timeout, a 408, a 429 or a 5xx read
+// failure. After a timeout, a 408 or a 5xx read
 // [Client.PaymentStatus].
 //
 // An error after a 200 says that the payment may be cancelled: the answer
@@ -612,7 +624,8 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
+		return nil, maybeCancelled(seen.Named(
+			fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err)))
 	}
 	if err := checkStatus(seen, &out); err != nil {
 		return &out, maybeCancelled(err)

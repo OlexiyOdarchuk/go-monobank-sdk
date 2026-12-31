@@ -125,7 +125,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, seen.Missing("id", errNoIDOfWrite)
+		return nil, noIDOfWrite(seen)
 	}
 
 	return &out, nil
@@ -272,7 +272,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, seen.Missing("id", errNoIDOfWrite)
+		return nil, noIDOfWrite(seen)
 	}
 
 	return &out, nil

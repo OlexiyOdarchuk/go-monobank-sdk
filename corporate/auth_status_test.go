@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 )
 
@@ -205,4 +206,23 @@ func TestAuth_permissionsToOwnMaker(t *testing.T) {
 	_, err := c.Auth(context.Background(), "", "ps", auth.PermSt, auth.PermFOP)
 	require.NoError(t, err)
 	assert.Equal(t, []auth.Permission{"p", "s", "f"}, got)
+}
+
+// A status answer with an errCode is an error.
+func TestCheckAuthStatus_errCode(t *testing.T) {
+	statusOf := func(t *testing.T, body string) (*AccessStatus, error) {
+		t.Helper()
+
+		return newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }).
+			CheckAuthStatus(t.Context(), "rq-1")
+	}
+	for _, body := range []string{`{"errCode":"X"}`, `{"errCode":"X","validUntil":"2026-05-01T00:00:00Z"}`, `{"prolongStatus":5,"errCode":7}`} {
+		status, err := statusOf(t, body)
+		var answer *monobank.APIError
+		require.ErrorAs(t, err, &answer, body)
+		require.NotErrorIs(t, err, ErrAccessStatusUnreadable, body)
+		assert.Nil(t, status, body)
+	}
+	_, err := statusOf(t, `{"errCode":null,"validUntil":"2026-05-01T00:00:00Z"}`)
+	require.NoError(t, err)
 }

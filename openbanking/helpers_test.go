@@ -726,3 +726,14 @@ func TestAccountCalls_limiterKey(t *testing.T) {
 		assert.False(t, limited(t, with(name, "c1"), with("ConsentStatus", "c1")), "%s: another call", name)
 	}
 }
+
+// The spec requires no field of this answer.
+func TestRequestTestCertificate_errCode(t *testing.T) {
+	for _, body := range []string{`{"errCode":"Q7"}`, `{"errCode":"Q7","status":"pending"}`} {
+		cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body))
+		_, err := cli.RequestTestCertificate(t.Context(), validCertificateRequest())
+		var accepted *AcceptedError
+		require.ErrorAs(t, err, &accepted, body)
+		require.ErrorContains(t, err, "Q7", body)
+	}
+}

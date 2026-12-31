@@ -41,7 +41,7 @@ func ExampleClient_CancelInvoicePartial() {
 		InvoiceID: "p2_4Lq8sXv2mT", ExtRef: "refund-7-3", Amount: 1_500,
 	})
 	if err != nil {
-		log.Print("store a 4xx other than 408 and 429 as refused, anything else as unknown")
+		log.Print("store a 4xx other than 408 as refused, anything else as unknown")
 		return
 	}
 	// Store the status with the attempt: failure counts as Refused.
@@ -49,7 +49,7 @@ func ExampleClient_CancelInvoicePartial() {
 }
 
 // refundAttempt is your record of one request. Refused is set by the
-// attempt's own answer (status failure, or a 4xx other than 408 and 429), or
+// attempt's own answer (status failure, or a 4xx other than 408), or
 // by a person who learned from the bank that the attempt failed. If they
 // learned that it was done, mark the whole refund as done.
 type refundAttempt struct {

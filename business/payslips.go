@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -326,6 +327,7 @@ func (c *Client) PayslipPDF(ctx context.Context, identification, period string) 
 	}
 	req.Header.Set("Accept", "application/pdf")
 
+	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var body []byte
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
 		return nil, err
