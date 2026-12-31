@@ -866,3 +866,20 @@ func pathInVocab(path string, vocab undoc.Vocab) bool {
 
 	return true
 }
+
+// A nil context is an error of the call, as net/http says it, not a panic.
+func TestClientCalls_NilContext(t *testing.T) {
+	for client, c := range reportingClients(t, &answerer{}) {
+		v := reflect.ValueOf(c)
+		for i := range v.NumMethod() {
+			m := v.Method(i)
+			if m.Type().NumIn() != 1 || m.Type().In(0) != reflect.TypeFor[context.Context]() || m.Type().NumOut() != 2 {
+				continue
+			}
+			assert.NotPanics(t, func() {
+				out := m.Call([]reflect.Value{reflect.Zero(m.Type().In(0))})
+				assert.False(t, out[1].IsNil(), "%s: no error", v.Type().Method(i).Name)
+			}, "%s.%s", client, v.Type().Method(i).Name)
+		}
+	}
+}
