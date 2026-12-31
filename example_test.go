@@ -77,7 +77,7 @@ func ExampleAPIError_handling() {
 		w.Header().Set("Retry-After", "60")
 		w.Header().Set("Trace-Id", "0af7651916cd43dd")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"errorDescription":"Too many requests"}`))
+		fmt.Fprint(w, `{"errorDescription":"Too many requests"}`)
 	}))
 	defer bank.Close()
 	cli := personal.New("token", monobank.WithBaseURL(bank.URL))

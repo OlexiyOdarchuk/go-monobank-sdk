@@ -795,6 +795,14 @@ fmt.Println(prepared.ID) // then PaymentState; people of the company sign the pa
   another form, a tax number that is not 10 digits, control characters, a receiver's code and
   name in each other's place.
 - Bank support advises against line breaks in the purpose of a payment.
+- A payment to a person without a tax number, by an identity document, cannot be prepared for
+  now; the bank plans to add it (monobank staff, December 2026).
+- **Statement.** Store operations by `ID`, which is unique across all accounts of the company, and
+  update their `Status`. `Time` does not change when a `PENDING` operation becomes `DONE` or
+  `DECLINED`, so read a period that had pending operations again.
+- **Reversals.** A reversal is an operation of its own with `Reverse`, and the first one does not
+  change. One made by another bank comes as an incoming operation. Do not look for the pair by the
+  form of the `ID` (monobank staff, December 2026).
 - `Statement` for more than 31 days is sent as it is: the specification names no limit. This
   is not checked against the live API.
 
@@ -858,6 +866,10 @@ http.Handle("/monobank/payments", h)
   returns no error from then on; while the client has not decided,
   `corporate.IsAuthPending(err)` is true. Store the whole `RequestID`: the calls for this
   client need it.
+- **The end of an access.** Access lasts 90 days. Watch `ValidUntil` of `CheckAuthStatus` or
+  `ExpiresAt` of the grants. After a 401 for which `corporate.AuthReasonOf(err)` is
+  `corporate.AuthReasonAccessPeriodExpired`, stop the requests for this client and ask for access
+  again; the SDK does not repeat them. With many clients spread the requests over time.
 - **All accesses.** `for grant, err := range cli.GrantsIter(ctx)` reads them and keeps to the
   bank's limit of 10 requests a minute by itself; `Grants` gives one page. When a grant cannot
   be read, the iterator yields `corporate.ErrGrantsUnreadable` with a `*monobank.RowError` and
@@ -1134,7 +1146,9 @@ h.ServeHTTP(rec, signer.Request(t, "POST", "/webhook", body))
 the handler's `Keys`. `monobanktest.NewBusinessWebhookSigner` and
 `monobanktest.BusinessTokenRequest` are for corp-api.
 
-## OpenTelemetry
+## Tracing and reports
+
+### OpenTelemetry
 
 ```go
 import (
@@ -1153,7 +1167,7 @@ unset (also for a refusal of the bank with an `errCode` in a 200, which the call
 returns). Lives in a separate sub-module so OTel doesn't get pulled into projects that don't
 use it.
 
-## Undocumented behaviour reports
+### Undocumented behaviour reports
 
 The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
 package sets what the SDK does when monobank answers in a way its documentation does not describe:

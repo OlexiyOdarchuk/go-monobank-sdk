@@ -479,7 +479,10 @@ const (
 	// AuthReasonExpired: the request expired. Create a new one.
 	AuthReasonExpired AuthReason = "X-Request-Id expired"
 	// AuthReasonAccessPeriodExpired: the 90 days of granted access are
-	// over. Create a new request.
+	// over. Stop the requests for this client and create a new request for
+	// access. The SDK does not repeat a request after this answer. To see
+	// the end in advance, watch [AccessStatus.ValidUntil] or
+	// [GrantInfo.ExpiresAt], and spread the requests for many clients over time.
 	AuthReasonAccessPeriodExpired AuthReason = "X-Request-Id access period expired"
 	// AuthReasonPermissionDenied: the statement of this account needs a
 	// permission the access does not have ("s", "f" or "j", by account

@@ -410,13 +410,29 @@ const (
 )
 
 // StatementItem is one operation in an account's statement.
+//
+// Store operations by ID and update their Status: an operation keeps its ID
+// and its Time when it goes from [OperationPending] to [OperationDone] or
+// [OperationDeclined]. So a statement of only the new time does not show the
+// change: read a period that had pending operations again.
+//
+// A reversal is an operation of its own with Reverse true, and the first
+// operation does not change. When monobank made the reversal, its ID is that of
+// the first operation with the suffix "-R"; one made by another bank comes as an
+// incoming operation. Use Reverse and do not parse the ID.
+//
+// The source of this is monobank staff in the API developers' chat (December
+// 2026); the spec does not say it.
 type StatementItem struct {
-	ID                string        `json:"id"`
-	ExternalReference string        `json:"externalReference,omitempty"`
-	Time              epoch.Seconds `json:"time"`
-	CompletedTime     epoch.Seconds `json:"completedTime,omitempty"`
-	Description       string        `json:"description"`
-	Amount            money.Money   `json:"amount"`
+	// ID is stable, and unique across all accounts of the company.
+	ID                string `json:"id"`
+	ExternalReference string `json:"externalReference,omitempty"`
+	// Time is when the operation was created.
+	Time epoch.Seconds `json:"time"`
+	// CompletedTime is zero while the operation is pending.
+	CompletedTime epoch.Seconds `json:"completedTime,omitempty"`
+	Description   string        `json:"description"`
+	Amount        money.Money   `json:"amount"`
 	// CurrencyCode is the operation's currency as corp-api ships it in
 	// the statement: a string. Unlike [bank.Account.Currency] or
 	// [acquiring.InvoiceStatusResponse.Currency] (numeric on the wire),
@@ -425,13 +441,14 @@ type StatementItem struct {
 	// the numeric code ("980") in the published spec. For a typed
 	// value use [currency.Parse], which accepts both (UnmarshalJSON
 	// does this automatically for Amount.Code).
-	CurrencyCode  string          `json:"currencyCode"`
-	ReceiptID     string          `json:"receiptId,omitempty"`
-	CounterEdrpou string          `json:"counterEdrpou,omitempty"`
-	CounterIBAN   string          `json:"counterIban,omitempty"`
-	CounterName   string          `json:"counterName,omitempty"`
-	Reverse       bool            `json:"reverse,omitempty"`
-	Status        OperationStatus `json:"status"`
+	CurrencyCode  string `json:"currencyCode"`
+	ReceiptID     string `json:"receiptId,omitempty"`
+	CounterEdrpou string `json:"counterEdrpou,omitempty"`
+	CounterIBAN   string `json:"counterIban,omitempty"`
+	CounterName   string `json:"counterName,omitempty"`
+	// Reverse is true for the operation that reverses another one.
+	Reverse bool            `json:"reverse,omitempty"`
+	Status  OperationStatus `json:"status"`
 	// UltimateDebit is present on budget payments, where the party
 	// the money is owed by differs from the account it came from.
 	UltimateDebit *StatementUltimateDebit `json:"ultimateDebit,omitempty"`
@@ -475,6 +492,10 @@ const (
 )
 
 // PaymentReceiver is the destination side of a payment.
+//
+// EDRPOU is required. A payment to a person without a tax number, by an identity
+// document, cannot be prepared for now; the bank plans to add it (monobank staff,
+// API developers' chat, December 2026).
 type PaymentReceiver struct {
 	IBAN   string `json:"iban"`
 	EDRPOU string `json:"edrpou"`

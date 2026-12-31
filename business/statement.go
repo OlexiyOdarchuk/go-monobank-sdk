@@ -33,6 +33,10 @@ import (
 // unlike the 31-day limit of the Personal and Corporate Open API. This is not
 // checked against the live API.
 //
+// An operation that was pending keeps its time when it is done or declined, so
+// read a period that had pending operations again: see [StatementItem], which
+// also tells about reversals.
+//
 // A row that cannot be read is left out, and a [monobank.RowError] comes beside
 // the others. So is one without an amount, or with null for it; the error then
 // wraps [monobank.ErrEmptyResponse] too. A row without a time is returned with a
