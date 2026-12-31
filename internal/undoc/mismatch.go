@@ -186,8 +186,8 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 				if sensitiveKey(key) {
 					m = Mismatch{expected: n.elem.jt, got: String, enum: n.elem.enum, hidden: true}
 				}
-				m.path, m.inMap = path, true
-				found, hit = m, true
+				found = Mismatch{path: path, expected: m.expected, got: m.got, enum: m.enum, hidden: m.hidden, inMap: true}
+				hit = true
 			}
 
 			return !hit
