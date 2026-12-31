@@ -14,7 +14,7 @@ import NextRelease from '~/components/NextRelease.astro';
 
 <NextRelease />
 
-**What you need:** a corp-api token, two `https` addresses and two different secrets of at least 32 random
+**What you need:** a corp-api token (for legal entities only, not for sole proprietors), two `https` addresses and two different secrets of at least 32 random
 bytes each (`openssl rand -hex 32`).
 
 ## 1. Serve two addresses
@@ -26,8 +26,11 @@ The bank first takes a temporary token at the first address, then sends the even
 Put both handlers on one server. The whole program:
 [`examples/business-webhook`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/business-webhook/main.go).
 
-In the function `paid` store the payment and return `nil`. The bank waits 15 seconds for the answer and does not repeat an
-event after `200`.
+In the function `paid` store the payment by its `id` and return `nil`: the same event can come again, for
+example after a restart of the server. The bank waits 15 seconds for the answer.
+
+The function `reversed` gets a reversal, that is, a payment that was undone. Find it in the
+[statement](/go/en/guides/business/statement/) and check whether the client's invoice is still paid.
 
 ## 2. Register them with the bank
 

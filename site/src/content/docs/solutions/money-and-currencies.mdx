@@ -8,6 +8,9 @@ counterpart: solutions/money-and-currencies
 ---
 
 import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
 
 `0.1 + 0.2` у `float64` не дорівнює `0.3`. Тому SDK тримає гроші як `money.Money`: ціле число копійок
 (`Minor`) і код валюти (`Code`).

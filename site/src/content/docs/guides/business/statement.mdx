@@ -8,10 +8,15 @@ counterpart: guides/business/statement
 ---
 
 import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
 
 **Для чого:** перенести операції компанії до обліку або показати залишок.
 
-**Що потрібно:** токен corp-api з [вебкабінету](https://web.monobank.ua/?modal=tokens).
+**Що потрібно:** токен corp-api з [вебкабінету](https://web.monobank.ua/?modal=tokens). corp-api
+працює лише для юридичних осіб. ФОП читає свої рахунки за
+[персональним токеном](/go/guides/personal/statements/).
 
 ## Порахуйте надходження за період
 
@@ -39,6 +44,6 @@ import Example from '~/components/Example.astro';
 | `monobank.ErrUnauthorized` або `ErrForbidden` | Токен неправильний або не має потрібних прав. Персональний сюди не підходить. |
 | `business.ErrInvalidRequest` | Рахунок має бути повним IBAN без пробілів. |
 | `bank.ErrInvalidTimeRange` | Кінець періоду раніше за початок. |
-| Помилка посеред виписки | Сума неповна. Почніть із часу останньої отриманої операції. |
+| Помилка посеред виписки | Сума неповна. Відкиньте її й прочитайте весь період ще раз. |
 
 Щоб дізнаватися про надходження одразу, підключіть [вебхук](/go/guides/business/webhook/).

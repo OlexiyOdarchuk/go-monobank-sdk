@@ -8,10 +8,15 @@ counterpart: guides/business/statement
 ---
 
 import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
 
 **What it is for:** moving a company's operations into accounting, or showing the balance.
 
-**What you need:** a corp-api token from the [web cabinet](https://web.monobank.ua/?modal=tokens).
+**What you need:** a corp-api token from the [web cabinet](https://web.monobank.ua/?modal=tokens). corp-api is
+for legal entities only. A sole proprietor (FOP) reads their accounts with a
+[personal token](/go/en/guides/personal/statements/).
 
 ## Add up the incoming money of a period
 
@@ -39,6 +44,6 @@ from the field `Balance`, which is a `float64`. An example:
 | `monobank.ErrUnauthorized` or `ErrForbidden` | The token is wrong or has not the rights it needs. A personal one does not fit here. |
 | `business.ErrInvalidRequest` | The account has to be a full IBAN without spaces. |
 | `bank.ErrInvalidTimeRange` | The end of the period is before its start. |
-| An error in the middle of the statement | The total is not complete. Start from the time of the last operation you got. |
+| An error in the middle of the statement | The total is not complete. Discard it and read the whole period again. |
 
 To learn about incoming money at once, use the [webhook](/go/en/guides/business/webhook/).

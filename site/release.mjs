@@ -10,6 +10,8 @@ export const newMethods = new Set(release.ahead ? [
   'acquiring.Client.FinalizeInvoicePartial',
   'business.Client.SaveWebhook',
   'business.Client.SearchSalaryRegistryRecipients',
+  'corporate.Client.AuthWithOptions',
+  'corporate.Client.CheckAuthStatus',
   'corporate.Client.DeleteWebHook',
   'corporate.Client.Grants',
   'corporate.Client.MonoID',

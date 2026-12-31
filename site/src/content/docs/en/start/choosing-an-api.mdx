@@ -38,6 +38,7 @@ the National Bank of Ukraine regulates taking payments. For ordinary trade there
 - A **personal token** opens only its owner's accounts. It does not fit a service that other people
   use: for that there is the [providers API](/go/en/guides/corporate/client-access/).
 - An **acquiring token** sees the payments of one merchant and not your accounts.
-- A **corp-api token** opens a company's accounts. It does not fit acquiring.
+- A **corp-api token** opens a company's accounts. Only legal entities get one: a sole proprietor (FOP)
+  reads their accounts with a personal token. It does not fit acquiring.
 - To try acquiring, use a personal token from [api.monobank.ua](https://api.monobank.ua/): no money
   is taken then. See [Testing](/go/en/guides/acquiring/testing/).

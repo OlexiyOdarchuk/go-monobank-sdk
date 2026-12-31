@@ -55,6 +55,12 @@ func (o *Order) apply(inv *acquiring.InvoiceStatusResponse) error {
 	if modified.Before(o.Modified) {
 		return nil // an older event that came later
 	}
+	switch inv.Status {
+	case acquiring.InvoiceCreated, acquiring.InvoiceProcessing, acquiring.InvoiceHold:
+		if o.Status == acquiring.InvoiceSuccess {
+			return nil // the times have seconds only: a paid invoice does not go back
+		}
+	}
 	o.Status, o.Modified = inv.Status, modified
 	return nil
 }
@@ -91,7 +97,7 @@ func waitForInvoice(ctx context.Context, shop *acquiring.Client, invoiceID strin
 		Interval: 3 * time.Second,
 		Timeout:  2 * time.Minute,
 	})
-	if errors.Is(err, acquiring.ErrPollTimeout) {
+	if errors.Is(err, acquiring.ErrPollTimeout) && inv != nil {
 		return inv, nil // not paid yet: ask again later
 	}
 	return inv, err
@@ -141,9 +147,17 @@ func capture(ctx context.Context, shop *acquiring.Client, invoiceID string, part
 	return err // nil: the request was accepted; the webhook brings the result
 }
 
-// release gives all the held money back to the buyer.
+// release gives all the held money back to the buyer. After capture the same
+// call would be a refund, so it asks for the status first.
 func release(ctx context.Context, shop *acquiring.Client, invoiceID, extRef string) error {
-	_, err := shop.CancelInvoice(ctx, &acquiring.CancelRequest{InvoiceID: invoiceID, ExtRef: extRef})
+	inv, err := shop.InvoiceStatus(ctx, invoiceID)
+	if err != nil {
+		return err
+	}
+	if inv.Status != acquiring.InvoiceHold {
+		return fmt.Errorf("nothing is held: the invoice is %s", inv.Status)
+	}
+	_, err = shop.CancelInvoice(ctx, &acquiring.CancelRequest{InvoiceID: invoiceID, ExtRef: extRef})
 	return err
 }
 
@@ -315,6 +329,10 @@ func TestAfterPayment(t *testing.T) {
 		}
 	}
 	s.Handle("POST", "/api/merchant/invoice/cancel", monobanktest.JSON(`{"status":"success","createdDate":"x","modifiedDate":"x"}`))
+	if err := release(t.Context(), shop, "inv-1", "r-3"); err == nil {
+		t.Fatal("released an invoice that is not held")
+	}
+	s.Handle("GET", "/api/merchant/invoice/status", monobanktest.JSON(fmt.Sprintf(invoiceStatus, "hold", "2026-12-01T10:05:00Z")))
 	if err := release(t.Context(), shop, "inv-1", "r-3"); err != nil {
 		t.Fatal(err)
 	}
@@ -363,5 +381,27 @@ func TestSavedCard(t *testing.T) {
 		`{"invoiceId":"inv-2","status":"success","amount":4200,"ccy":980,"createdDate":"x","modifiedDate":"x"}`))
 	if paid, err := payWithSavedCard(t.Context(), shop, "w-bank", "order-43-1", total); err != nil || paid.InvoiceID != "inv-2" {
 		t.Fatal(paid, err)
+	}
+}
+
+func TestOrderDoesNotGoBack(t *testing.T) {
+	const at = "2026-12-01T10:05:00Z"
+	total := money.New(42_00, currency.UAH)
+	order := Order{InvoiceID: "inv-1", Total: total}
+	for _, step := range []struct {
+		status acquiring.InvoiceStatus
+		paid   bool
+	}{
+		{acquiring.InvoiceProcessing, false},
+		{acquiring.InvoiceSuccess, true},
+		{acquiring.InvoiceProcessing, true}, // came late, with the same time
+		{acquiring.InvoiceReversed, false},
+	} {
+		err := order.apply(&acquiring.InvoiceStatusResponse{
+			InvoiceID: "inv-1", Status: step.status, Amount: total, ModifiedDate: at,
+		})
+		if err != nil || order.Paid() != step.paid {
+			t.Fatal(step, order.Status, err)
+		}
 	}
 }
