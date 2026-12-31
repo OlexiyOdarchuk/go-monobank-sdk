@@ -342,6 +342,20 @@ func TestClientCalls(t *testing.T) {
 				return where == "GET /bank/currency" || where == "DELETE /ext/v1/payslip-imports"
 			},
 		},
+		"an object that is no error": {
+			answer: func(int, string, int) (int, string) { return http.StatusBadRequest, `{"x":1}` },
+			kind:   "unexpected-status", reports: func(string, string) bool { return true },
+		},
+		// Open Banking gives its errors in tppMessages.
+		"another API's error": {
+			answer: func(int, string, int) (int, string) {
+				return http.StatusBadRequest, `{"errorDescription":"SECRET"}`
+			},
+			kind: "unexpected-status", reports: func(where, _ string) bool {
+				return strings.Contains(where, " /v2/") || strings.Contains(where, " /test-integration/") ||
+					where == "GET /bank/currency" || where == "DELETE /ext/v1/payslip-imports"
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reporting, plain := callAll(t, csr, true, tc.answer), callAll(t, csr, false, tc.answer)

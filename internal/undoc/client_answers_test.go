@@ -15,9 +15,8 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
-// Nothing inside a hidden field is told: not a name, a value or a type,
-// also where the hidden name is a key of a map or one the model lacks.
-func TestSensitiveField_NothingInside(t *testing.T) {
+// A hidden field is always shown as a string.
+func TestSensitiveField_ShownAsAString(t *testing.T) {
 	type inner struct {
 		Code int         `json:"code"`
 		Type accountType `json:"type"`

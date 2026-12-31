@@ -19,8 +19,8 @@ const maxShapeDepth = 32
 // keeps the keys that are JSON names of the model at that place, in the
 // model's order, and merges every other key into one "?" after them. An
 // array merges its elements into one. Values of several types at one
-// place merge into a union of the types. A field in sensitiveNames is always
-// shown as a string, whatever came, and nothing inside it is.
+// place merge into a union of the types. A hidden field, one in
+// sensitiveNames, is always shown as a string.
 type shape struct {
 	types  JSONType
 	fields []*shapeField
