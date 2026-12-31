@@ -270,12 +270,11 @@ func report[T any](a answer, out *T, err error) {
 }
 
 // sendWrite sends a write whose 200 has no body in the spec; a 204 says the
-// same. The write is
-// done if the body is empty or one JSON value without an errCode, an errorCode or
-// an errorDescription. Anything else may not be from the bank at all, such as a
-// page of a proxy, or may have had one of these in the part that was cut off:
-// see [jsonfield.Whole]. So is the answer an error if it is about something else
-// than asked.
+// same. The write is done if the body is empty or one JSON value without an
+// errCode, an errorCode or an errorDescription. Anything else may not be from
+// the bank at all, such as a page of a proxy, or may have had one of these in
+// the part that was cut off: see [jsonfield.Whole]. An answer about something
+// else than asked is an error too.
 func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 	a, err := c.send(req, http.StatusNoContent)
 	if err != nil {
@@ -289,7 +288,7 @@ func (c *Client) sendWrite(req *http.Request, asked askedFor) error {
 		var value json.RawMessage
 		err := jsonfield.Unmarshal(a.body, &value)
 		if err == nil || len(bytes.TrimSpace(a.body)) == 0 {
-			return mayBeDone(asked.name(), asked.check(firstFields(a.body)))
+			return nil // nothing, or a value that has no id
 		}
 		why = undecodable(err)
 	}
