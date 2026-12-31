@@ -2,12 +2,15 @@ package business
 
 import (
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"sync"
 
 	"github.com/vtopc/epoch"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
@@ -17,6 +20,14 @@ type webhookBody struct {
 	Version json.RawMessage `json:"version"` // not read by the SDK
 	Payment WebhookPayment  `json:"payment"`
 }
+
+// LogValue implements [slog.LogValuer] with the masked view of the payment.
+func (b webhookBody) LogValue() slog.Value {
+	return slog.GroupValue(slog.Attr{Key: "payment", Value: b.Payment.LogValue()})
+}
+
+// Format prints, for every verb, the masked view that LogValue gives slog.
+func (b webhookBody) Format(f fmt.State, verb rune) { redact.Format(f, verb, b.LogValue()) }
 
 // webhookModels describes webhookBody.
 var webhookModels = sync.OnceValue(func() *undoc.Registry {

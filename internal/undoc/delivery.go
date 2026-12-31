@@ -155,7 +155,7 @@ func (s *Sighting) Answered(status int) {
 		return
 	}
 	action := s.action(status)
-	if action == 0 || stopped.Load() {
+	if action == 0 {
 		return
 	}
 	s.answer.Action, s.parts.Answer = action, status

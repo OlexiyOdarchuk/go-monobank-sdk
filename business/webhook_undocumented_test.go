@@ -2,6 +2,8 @@ package business
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
@@ -73,9 +75,11 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 	}, forgeries)
 
 	// The type of an event is in a header, which a report has no place for.
-	status, reports := undoctest.Serve(t, handler(nil)(), by(signer, "payment.new", newStatus))
-	assert.Equal(t, 200, status)
-	assert.Empty(t, reports)
+	for _, body := range []string{newStatus, broken} {
+		status, reports := undoctest.Serve(t, handler(nil)(), by(signer, "payment.new", body))
+		assert.Equal(t, 200, status)
+		assert.Empty(t, reports)
+	}
 
 	d := undoc.Via{KeysFromBank: true}
 	assert.Equal(t, d, webhookDelivery(http.Header{}, nil).Via)
@@ -83,4 +87,15 @@ func TestWebhookHandler_Undocumented(t *testing.T) {
 
 func TestWebhookModels_Described(t *testing.T) {
 	assert.Empty(t, webhookModels().Undescribed(reflect.TypeFor[webhookBody]()))
+}
+
+func TestWebhookBody_PrintsNoSecrets(t *testing.T) {
+	b := webhookBody{Version: []byte(`"SECRET"`), Payment: WebhookPayment{ID: "pay", CompanyIBAN: "SECRET", CounterName: "SECRET"}}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		assert.NotContains(t, fmt.Sprintf(verb, b), "SECRET", verb)
+	}
+	var log strings.Builder
+	slog.New(slog.NewJSONHandler(&log, nil)).Info("x", "body", b)
+	assert.NotContains(t, log.String(), "SECRET")
+	assert.Contains(t, log.String(), `"id":"pay"`)
 }
