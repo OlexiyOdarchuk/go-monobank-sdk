@@ -72,5 +72,5 @@ a link such as `https://send.monobank.ua/jar/<id>`; `jar.Client.ByShortID` refus
 whole link. Resolve the short ID once and reuse the long ID for refreshes. In the short answer check
 `HasJarAmount` of `jar.SendInfo` before reading a zero balance as an empty jar. A short
 lookup error code 7014 can also mean a temporary failure.
-For fundraising, `jar.PayLink` builds a donation link locally. Verify incoming funds
-on the owner's side. For merchant checkout use [acquiring](webhooks.md).
+For fundraising, `jar.PayLink` builds a donation link with an amount and a comment locally.
+Verify incoming funds on the owner's side. For merchant checkout use [acquiring](webhooks.md).

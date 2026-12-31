@@ -280,7 +280,7 @@ comment at the top of its `main.go` lists the environment variables. CI builds t
 | count the spending of a period by MCC category | [`spending`](examples/spending) |
 | receive the events of a card, with a graceful stop | [`webhook`](examples/webhook) |
 | pass the events of one token on to two programs | [`relay`](examples/relay) |
-| connect a program to a running relay with a key | [`relay-charity`](examples/relay-charity) |
+| let a program see the donations into one jar without the bank token | [`relay-charity/owner`](examples/relay-charity/owner) for the owner, [`relay-charity`](examples/relay-charity) for the program |
 | show the progress of a fundraiser and make a link for a donation | [`fundraiser`](examples/fundraiser) |
 | read a jar by either of its ids | [`jar`](examples/jar) |
 | sell: invoice, webhook, reconciliation, refund, unknown outcomes | [`shop`](examples/shop) |
@@ -302,7 +302,7 @@ benefit of the fundraiser. A link with the amount and a code in the comment, con
 webhook or the statement.
 
 > Selling goods or services for yourself? Use [acquiring](#take-payments-as-a-business): a jar
-> is officially not meant for that, and accepting payments is regulated by the National Bank of
+> is officially not meant for that. Accepting payments is regulated by the National Bank of
 > Ukraine.
 
 For example, a ticket to a charity event for a donation of 500 UAH or more. The link opens the
@@ -343,8 +343,21 @@ onEvent := func(ctx context.Context, e *webhook.Response) error {
   stricter limit, so store `LongJarID` and read `ByLongID` from then on. When an answer of
   `ByShortID` has no balance, `HasJarAmount` is false. Both are retried as reads.
 
-[`examples/fundraiser`](examples/fundraiser) shows the progress and makes the link,
-[`examples/relay-charity`](examples/relay-charity) connects a ticket desk to a relay.
+[`examples/fundraiser`](examples/fundraiser) shows the progress and makes the link.
+
+### Don't want to give the program your token?
+
+Then run a [relay](#registering-applications-with-the-relay) with your token yourself, and give
+the program, such as a ticket desk or a screen with donations, a relay key limited to credits to
+that one jar. [`examples/relay-charity/owner`](examples/relay-charity/owner) is your side,
+[`examples/relay-charity`](examples/relay-charity) is the program's.
+
+- The program gets only the events of its key, as the bank sent them. So it sees the amount, the
+  comment, often the payer's name in the description, and the balance of the jar after the
+  payment.
+- Besides events, the key shows the program only itself: `ClientInfo` of the relay has the key's
+  id and name and the webhook registered with it, and `/relay/v1/whoami` its scope. There are no
+  accounts, no other balances and no statement.
 
 ## Take payments as a business
 
@@ -378,8 +391,10 @@ with a refund, wait for the bank to confirm the outcome.
 
 Before a new charge for the same order, close its earlier invoices too: one in `created` can
 still be paid. The exact rules are in
-["Unknown outcomes"](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#hdr-Unknown_outcomes)
-and ["Unusable answers"](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#hdr-Unusable_answers).
+["Unknown
+outcomes"](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#hdr-Unknown_outcomes)
+and ["Unusable
+answers"](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#hdr-Unusable_answers).
 
 ### Before you ship the goods
 
@@ -392,7 +407,7 @@ and ["Unusable answers"](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monoban
   `CancelList`, so check it before you ship.
 - **QR cash desk.** An invoice is yours if `InvoiceStatus` shows your
   `Reference`, amount and currency; do not reset the amount of another one. The docs do not say that
-  `QRResetAmount` makes an invoice unpayable, so close it too (rule 1). After
+  `QRResetAmount` makes an invoice unpayable, so close it too with `RemoveInvoice`. After
   `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`.
 - **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
   check `Status` first: `success` and `failure` are final. Send the buyer to
@@ -679,9 +694,10 @@ if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
 
 ### Registering applications with the relay
 
-For a charity event, put the jar ID in `Options.Accounts`. Enable
-`Options.API` with the bank handler's `IngressURL` and a dedicated
-`StateFile` for keys and URLs. Limit the ticket desk to credits to that jar.
+Another program can register its webhook with the relay by a key, as it would with the bank by a
+token. For a charity event, put the jar ID in `Options.Accounts`, enable `Options.API` with the
+bank handler's `IngressURL` and a `StateFile` for keys and URLs, and limit the ticket desk to
+credits to that jar:
 
 ```go
 desk, err := r.IssueKey(ctx, relay.KeyRequest{
@@ -689,17 +705,18 @@ desk, err := r.IssueKey(ctx, relay.KeyRequest{
 })
 ```
 
-Share `desk.Key.Reveal()` privately. Serve `r.APIHandler()` at the root
-of its own HTTPS host. The [ticket desk example](examples/relay-charity)
-uses that host and key with `personal.New`. Fetch the signature verification
-key directly from the bank.
+Give `desk.Key.Reveal()` to the program over a private channel: the relay cannot show the key
+again. Serve `r.APIHandler()` at the root of its own HTTPS host. The program uses that host and
+the key with `personal.New`, and takes the key for checking signatures from the bank itself. Both
+sides are in [`examples/relay-charity`](examples/relay-charity).
 
 `SetWebHook` checks an HTTPS URL by GET (exactly 200 within 5 seconds).
 `ClientInfo` returns the first URL and `DeleteWebHook(ctx)` clears the key's
 slots. A key defaults to one slot. Use `/relay/v1/targets` to list, filter,
 pause or delete targets. Both the key scope and the target filter apply.
-A registered target is removed after a failed attempt when
-nothing was delivered to it for 24 hours and at least three events could not be. The state file holds the targets' full URLs: keep it as a secret.
+A registered target is removed after a failed attempt when nothing was delivered to it for 24
+hours and at least three events could not be. The state file holds the targets' full URLs: keep
+it as a secret.
 
 One process at a time works with a state file: `relay.New` locks the file
 `<StateFile>.lock` beside it, waits up to 30 seconds for the previous process
@@ -1130,10 +1147,11 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 ```
 
 Every HTTP call (retries included) becomes its own span with attributes
-`http.method`, `http.url`, `http.target`, `http.status_code`. The span kind is `Client`; the status is `Error`
-for a transport failure and an HTTP status of 400 and above, and otherwise unset (also for a
-refusal of the bank with an `errCode` in a 200, which the call itself returns). Lives in a separate
-sub-module so OTel doesn't get pulled into projects that don't use it.
+`http.method`, `http.url`, `http.target`, `http.status_code`. The span kind is `Client`; the
+status is `Error` for a transport failure and an HTTP status of 400 and above, and otherwise
+unset (also for a refusal of the bank with an `errCode` in a 200, which the call itself
+returns). Lives in a separate sub-module so OTel doesn't get pulled into projects that don't
+use it.
 
 ## Undocumented behaviour reports
 

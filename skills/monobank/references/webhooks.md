@@ -204,6 +204,62 @@ relay key instead: `GET /relay/v1/events/next?after=<cursor>&wait=<0..25>`, the 
 - The relay keeps the events in memory, at most 1024 per key and `MaxPullBytes` over all
   keys, and drops them after 24 hours without a request. Drops go to its `OnError`.
 
+When the owner of a jar does not want to give a program the bank token, the owner runs the
+relay and issues a key limited to credits to that jar. The program sees those events as the
+bank sent them: the amount, the comment, often the payer's name, and the balance of the jar.
+With the key client-info has only the key's id and name and its webhook: no accounts, no
+statement. The SDK's `examples/relay-charity` has both sides.
+
+<!-- example: relay_key -->
+```go
+package skill_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook/relay"
+)
+
+func TestKeyForOneJar(t *testing.T) {
+	r, err := relay.New(relay.Options{
+		Accounts: []string{"jar-id"},
+		API: &relay.APIOptions{
+			IngressURL: "https://relay.example/webhook/random-part",
+			StateFile:  filepath.Join(t.TempDir(), "state.json"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Shutdown(t.Context())
+	// In production Keys is bank.New(). Serve r.APIHandler() at the root of
+	// its own HTTPS host.
+	_, err = webhook.NewHandler(t.Context(), webhook.Options{
+		Keys: monobanktest.NewPersonalWebhookSigner(t), Relay: r,
+		OnEvent: func(context.Context, *webhook.Response) error { return nil },
+		OnError: func(err error) { t.Error(err) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := r.IssueKey(t.Context(), relay.KeyRequest{
+		Name:  "tickets",
+		Scope: relay.Filter{Accounts: []string{"jar-id"}, Direction: relay.Credit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// issued.Key.Reveal() goes to the program once. Never log it.
+	if issued.Key.Reveal() == "" || issued.Info.Name != "tickets" {
+		t.Fatal(issued)
+	}
+}
+```
+
 Business (corp-api) payment webhooks need two addresses. `business.NewTokenHandler` serves
 the token endpoint: it checks the login and the token secret the bank sends and issues an
 access token for 10 minutes. `business.NewWebhookHandler` receives the events; set its
