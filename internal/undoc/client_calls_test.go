@@ -484,6 +484,65 @@ func TestClientCalls_MissingField(t *testing.T) {
 	}
 }
 
+// spoilt is a good answer that cannot be used, with code in it if that is not
+// empty. ok is false for one that is no object or has nothing to spoil.
+func spoilt(body, code string, spoil func(fields map[string]any)) (out string, ok bool) {
+	var fields map[string]any
+	if json.Unmarshal([]byte(enumValue.ReplaceAllString(body, "$1")), &fields) != nil {
+		return "", false
+	}
+	spoil(fields)
+	if code != "" {
+		fields["errCode"] = code
+	}
+	b, _ := json.Marshal(fields)
+
+	return string(b), true
+}
+
+// An errCode explains why an answer lacks a field or has one that cannot be
+// read, so there is nothing to report of it. The error names the code.
+func TestClientCalls_ErrCode(t *testing.T) {
+	csr := certificateRequest(t)
+	for what, spoil := range map[string]func(map[string]any){
+		"without the fields": func(fields map[string]any) {
+			clear(fields)
+			fields["extra"] = "data"
+		},
+		"unreadable": func(fields map[string]any) {
+			for name := range fields {
+				fields[name] = []any{map[string]any{"a": 1}, 7}
+			}
+		},
+	} {
+		with := func(code string) map[string]outcome {
+			return callAll(t, csr, true, func(_ int, body string, status int) (int, string) {
+				out, _ := spoilt(body, code, spoil)
+
+				return status, out
+			})
+		}
+		coded, plain := with("Q7"), with("")
+		seen := map[string]int{}
+		for name, want := range plain {
+			if _, ok := spoilt(goodBody(name, want.where), "", spoil); !ok || want.err == "" || len(want.warns) == 0 {
+				continue
+			}
+			pkg, _, _ := strings.Cut(name, ".")
+			seen[pkg]++
+			assert.Len(t, want.warns, 1, "%s %s", name, what)
+			got := coded[name]
+			assert.Equal(t, 1, strings.Count(got.err, "Q7"), "%s %s: %s", name, what, got.err)
+			assert.Empty(t, got.warns, "%s %s", name, what)
+			assert.Empty(t, got.reports, "%s %s", name, what)
+		}
+		for _, pkg := range []string{"bank", "personal", "corporate", "business", "openbanking"} {
+			assert.NotZero(t, seen[pkg], "%s %s", pkg, what)
+		}
+		t.Log(what, seen)
+	}
+}
+
 func texts(reports []*undoc.Report) (out []string) {
 	for _, r := range reports {
 		out = append(out, string(r.JSON()), r.Warn(), r.IssueURL())
@@ -612,21 +671,19 @@ func (brokenBody) Close() error { return nil }
 
 // An answer that was not read to its end is not looked at.
 func TestClientCalls_BrokenBody(t *testing.T) {
-	for _, status := range []int{http.StatusOK, http.StatusTeapot} {
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{{http.StatusOK, `{"clientId":`}, {http.StatusOK, `<html>`}, {http.StatusTeapot, `{"clientId":7}`}} {
 		var h answerer
 		undoc.ResetForTests()
 		c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(&h)),
 			monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
-				body := `{"clientId":7}`
-				if status == http.StatusOK {
-					body = `{"clientId":`
-				}
-
-				return &http.Response{StatusCode: status, Header: http.Header{}, Body: brokenBody{strings.NewReader(body)}, Request: r}, nil
+				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: brokenBody{strings.NewReader(tc.body)}, Request: r}, nil
 			})))
 		_, err := c.ClientInfo(t.Context())
 		assert.Error(t, err)
-		assert.Empty(t, h.warns, status)
+		assert.Empty(t, h.warns, "%d %s", tc.status, tc.body)
 	}
 }
 

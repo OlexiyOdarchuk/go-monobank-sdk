@@ -20,8 +20,8 @@ import (
 	"go.laravel.com/laraveltest"
 )
 
-// The handler reads a body of any type, and the read ends at the earlier of
-// its own limit and Laravel's: the answer is 408.
+// The handler reads a body of any type. The read ends at the earlier of its
+// own limit and Laravel's, and the answer is 408.
 func TestABodyThatStopsArriving(t *testing.T) {
 	const short, long = 150 * time.Millisecond, time.Minute
 	for name, tt := range map[string]struct {

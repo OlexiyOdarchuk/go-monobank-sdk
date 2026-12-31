@@ -55,7 +55,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 	err = jsonfield.Unmarshal(answer.body.Bytes(), out)
 	seen.Decoded(out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, mayExist(what, fmt.Errorf("decode response: %w", err))
+		return nil, mayExist(what, seen.Named(fmt.Errorf("decode response: %w", err)))
 	}
 
 	return seen, nil
@@ -74,6 +74,17 @@ func (a *createAnswer) ReadFrom(r io.Reader) (int64, error) {
 	a.received = true
 
 	return a.body.ReadFrom(r)
+}
+
+// Bytes, Len and Truncate let [monobank.Client.Do] see a refusal in the answer
+// and take it back; the error is then its own.
+func (a *createAnswer) Bytes() []byte { return a.body.Bytes() }
+
+func (a *createAnswer) Len() int { return a.body.Len() }
+
+func (a *createAnswer) Truncate(n int) {
+	a.body.Truncate(n)
+	a.received = false
 }
 
 func (a *createAnswer) Write(p []byte) (int, error) {

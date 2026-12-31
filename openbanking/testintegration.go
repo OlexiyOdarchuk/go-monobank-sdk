@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 )
 
@@ -136,7 +137,7 @@ func (c *Client) RequestTestCertificate(
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	ctx = basecheck.With(ctx, notProduction)
+	ctx = errcode.WithoutRequiredField(basecheck.With(ctx, notProduction))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, certRequestPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
