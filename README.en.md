@@ -1775,12 +1775,11 @@ sub-module so OTel doesn't get pulled into projects that don't use it.
 The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
 package sets what the SDK does when monobank answers in a way its documentation does not describe:
 a body that does not decode, an unknown enum value, or an undocumented status or error body.
-Reports come from the clients of `bank`, `personal`, `corporate`, `business`, `acquiring` and
-`openbanking`, and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
-`business`), the latter only for events with a valid signature. The clients of `installment` and
-`jar` **do not make them yet**. A report changes neither the result of a call nor its error. When
-an answer lacks a field that the call needs, the SDK only logs the warning: this case is not sent
-and `OnReport` does not get it.
+Reports come from the clients of all packages (`jar` only for a 200: its API has no published
+spec) and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
+`business`), the latter only for events with a valid signature. A report changes neither the
+result of a call nor its error. When an answer lacks a field that the call needs, the SDK only
+logs the warning: this case is not sent and `OnReport` does not get it.
 
 By default the SDK logs one warning per report and process, with a link to a prefilled issue,
 and sends nothing. Only the application turns sending on, in `main`:

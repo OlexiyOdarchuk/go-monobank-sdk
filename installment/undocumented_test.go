@@ -5,9 +5,13 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,6 +102,46 @@ func TestCallbackHandler_ReportsVia(t *testing.T) {
 	assert.Equal(t, undoc.OptHTTPClient, h.delivered(cbRequest(context.Background(), "", ""), nil).Via.Options)
 }
 
-func TestCallbackModels_Described(t *testing.T) {
-	assert.Empty(t, callbackModels().Undescribed(reflect.TypeFor[OrderStateInfo]()))
+func TestUndocumented_Models(t *testing.T) {
+	undoctest.Models(t, reflect.TypeFor[Client]().PkgPath(), undocumented(),
+		reflect.TypeFor[OrderStateInfo](), reflect.TypeFor[OrderShortInfo](), reflect.TypeFor[CreateOrderResponse](),
+		reflect.TypeFor[ReturnResponse](), reflect.TypeFor[CheckInstallmentsResponse](), reflect.TypeFor[QRCartIdentifierResponse](),
+		reflect.TypeFor[ValidateClientResponse](), reflect.TypeFor[ValidateClientSimpleResponse](),
+		asReport(new(DailyReportResponse)).typ(), asLetter(new(OrderData)).typ(),
+	)
+}
+
+// The types that also read a text are named by what the spec says.
+func TestUndocumented_ExpectedTypes(t *testing.T) {
+	report, letter := asReport(new(DailyReportResponse)).typ(), asLetter(new(OrderData)).typ()
+	for _, tt := range []struct {
+		model      reflect.Type
+		body, want string
+	}{
+		{report, `{"orders":[{"commission_percent":"1.5","total_sum":"x"}]}`, "orders[].total_sum: expected a number, got a string"},
+		{report, `{"orders":[{"commission_percent":true}]}`, "orders[].commission_percent: expected a number, got a boolean"},
+		{letter, `{"header":{"request_id":5,"contract_number":true}}`, "header.contract_number: expected a string, got a boolean"},
+		{letter, `{"expansion":{"invoice":{"invoice_amount":true}}}`, "expansion.invoice.invoice_amount: expected a number, got a boolean"},
+		{letter, `{"expansion":{"bank":{"available_parts_count":"three"}}}`, "expansion.bank.available_parts_count: expected an integer, got a string"},
+	} {
+		m, ok := undocumented().Models.Mismatch([]byte(tt.body), tt.model)
+		assert.True(t, ok, tt.want)
+		assert.Equal(t, tt.want, m.Text())
+	}
+}
+
+// The warn of an order without any field of the model names one that every
+// order has.
+func TestUndocumented_NoOrderFields(t *testing.T) {
+	undoc.ResetForTests()
+	t.Cleanup(undoc.ResetForTests)
+	var log strings.Builder
+	undoc.Configure(&undoc.Settings{Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"a":1}`) }))
+	defer srv.Close()
+	c, err := New("store", "secret", WithBaseURL(srv.URL))
+	require.NoError(t, err)
+	_, err = c.OrderInfo(t.Context(), "a")
+	require.ErrorIs(t, err, ErrIncompleteResponse)
+	assert.Contains(t, log.String(), ", and total_sum was missing")
 }
