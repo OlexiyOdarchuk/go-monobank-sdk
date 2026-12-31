@@ -26,6 +26,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lostanswer"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
@@ -716,7 +717,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// The rules of the repeats are asked now too: a key that a hook sets may be
 	// a new one for each attempt, which protects from nothing.
 	r := rules{marked: noretry.Is(req.Context()), retry: c.shouldRetry(req)}
-	r.repeat = r.retry && repeatable(req)
+	r.again = r.retry && repeatable(req)
+	r.repeat = r.again || r.retry && lostanswer.MayRepeat(req)
+	r.keyed = req.Header.Get("Idempotency-Key") != ""
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
@@ -758,10 +761,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		return c.attempt(p, req, route, v, expectedStatusCodes, r)
 	}
 
-	keyed := req.Header.Get("Idempotency-Key") != "" // the caller's, not a hook's
 	err = c.retry.Run(req.Context(), attemptFn)
 	var answer *APIError
-	if keyed && p.earlier && errors.As(err, &answer) && answer.StatusCode >= 400 && answer.StatusCode <= 499 {
+	if r.keyed && p.earlier && errors.As(err, &answer) && answer.StatusCode >= 400 && answer.StatusCode <= 499 {
 		err = fmt.Errorf("%w; the operation may have been done by an earlier attempt: "+
 			"repeat it only with the same Idempotency-Key", err)
 	}
@@ -856,13 +858,15 @@ func checkHeaderFields(kind string, headers http.Header) error {
 type rules struct {
 	marked bool // by [noretry.With]: sent once
 	retry  bool // after a transient status
-	repeat bool // after a failure of the network too
+	repeat bool // after a request that got no answer too
+	again  bool // after an answer that broke off too
+	keyed  bool // it has an Idempotency-Key, the caller's and not a hook's
 }
 
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix. A failure worth another attempt is a
 // [*retry.Transient]: a transient status if r.retry, a failure of the
-// network if r.repeat, and a failure to connect whatever the request, one
+// network if r.repeat (r.again if the answer broke off), and a failure to connect whatever the request, one
 // that is sent once included, if the transport can be relied on to report it.
 func (c *Client) attempt(
 	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
@@ -1013,6 +1017,10 @@ func (c *Client) attempt(
 		if r.retry && isTransientStatus(resp.StatusCode) {
 			return &retry.Transient{RetryAfter: retryAfter, Cause: apiErr}
 		}
+		// Another success than the expected one is no refusal.
+		if write && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return r.mayBeDone(apiErr)
+		}
 		return apiErr
 	}
 
@@ -1026,9 +1034,9 @@ func (c *Client) attempt(
 			failed.doing, req.Method, templateURL(req.URL), resp.StatusCode, failed.cause)
 		// A caller that gave a writer sees what came and says it in its own words.
 		if _, own := v.(io.Writer); write && !own {
-			err = fmt.Errorf("%w; the operation may have been done", err)
+			err = r.mayBeDone(err)
 		}
-		if failed.cut && r.repeat && p.ctx.Err() == nil {
+		if failed.cut && r.again && p.ctx.Err() == nil {
 			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
 		}
 
@@ -1036,6 +1044,16 @@ func (c *Client) attempt(
 	}
 
 	return nil
+}
+
+// mayBeDone adds to err, of an answer to a write, that the write may have been
+// carried out.
+func (r rules) mayBeDone(err error) error {
+	if r.keyed {
+		return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key", err)
+	}
+
+	return fmt.Errorf("%w; the operation may have been done", err)
 }
 
 // mayBeDone reports whether a write that got an answer with status may have

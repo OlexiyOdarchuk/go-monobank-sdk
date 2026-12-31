@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lostanswer"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
 
@@ -29,10 +30,13 @@ const (
 )
 
 // Send sends req with do and says what its error means. An attempt that was
-// refused, with 429 too, or had no connection was not carried out.
+// refused, with 429 too, or had no connection was not carried out; one that got
+// no answer may have been, and req is repeated after it too.
 func Send(req *http.Request, do func(*http.Request) error) (Outcome, error) {
 	ctx, call := notsent.Track(req.Context())
-	err := do(req.WithContext(ctx))
+	req = req.WithContext(ctx)
+	lostanswer.Mark(req)
+	err := do(req)
 	var answer *monobank.APIError
 	if !errors.As(err, &answer) || answer.StatusCode < 400 || answer.StatusCode > 499 || !call.EarlierMayBeDone() {
 		return Plain, err

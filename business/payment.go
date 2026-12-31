@@ -114,7 +114,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noFieldError("id")
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil

@@ -359,3 +359,8 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 
 	return item, r.Amount != nil, nil
 }
+
+// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
+// with a success and without the id of what it made.
+var errNoIDOfWrite = fmt.Errorf(
+	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))

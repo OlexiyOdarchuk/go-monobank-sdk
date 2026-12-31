@@ -138,7 +138,7 @@ func Attempted(ctx context.Context, mayBeDone bool) {
 }
 
 // EarlierMayBeDone reports whether an attempt before the last one may have
-// been carried out. A repeat that the transport makes by itself is not known.
+// been carried out.
 func (t *Tracker) EarlierMayBeDone() bool { return t.earlier.Load() }
 
 // CutErrorBody says that the body of the last answer, an error, did not

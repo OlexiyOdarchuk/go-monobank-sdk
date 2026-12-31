@@ -122,7 +122,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noFieldError("id")
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
@@ -267,7 +267,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noFieldError("id")
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil
@@ -301,5 +301,5 @@ func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference s
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }

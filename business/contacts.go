@@ -287,7 +287,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }
 
 // DeleteContact removes a contact by its UUID. For batch removal
@@ -316,7 +316,7 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	return c.doDelete(req, http.StatusOK)
+	return c.doDelete(req, http.StatusOK, http.StatusNoContent)
 }
 
 // ErrOutcomeUnknown is wrapped, together with the bank's answer, in
@@ -380,7 +380,7 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	outcome, err := c.sendDelete(req, http.StatusOK)
+	outcome, err := c.sendDelete(req, http.StatusOK, http.StatusNoContent)
 	if outcome != repeated.Plain {
 		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}

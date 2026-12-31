@@ -150,7 +150,7 @@ func TestCreateOrder_200WithAnIDIsAnOrder(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusCreated} {
 		_, err = clientReturning(t, status, `{"message":"limit\nis used up","phone":"MARK"}`).CreateOrder(t.Context(), minimumsOrder())
 		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up")
+		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up; the operation may have been done")
 	}
 	_, err = clientReturning(t, http.StatusOK, `{"message":{"a":"MARK"}}`).CreateOrder(t.Context(), minimumsOrder())
 	require.EqualError(t, err, "installment: incomplete response: no order_id; the operation may have been done")

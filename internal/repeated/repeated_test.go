@@ -90,6 +90,7 @@ func TestSend(t *testing.T) {
 		"404, JSON list":       {answer{status: 404, body: `[]`}, repeated.Unknown},
 		"404, page":            {answer{status: 404, body: "<html>404</html>"}, repeated.Unknown},
 		"404, text":            {answer{status: 404, body: "404 page not found"}, repeated.Unknown},
+		"404, broken JSON":     {answer{status: 404, body: `{not json`}, repeated.Unknown},
 		"404, cut JSON":        {answer{status: 404, body: `{"errCode":`, cut: true}, repeated.Unknown},
 		"404, whole JSON, cut": {answer{status: 404, body: `{}`, cut: true}, repeated.Unknown},
 		"404, nothing came":    {answer{status: 404, cut: true}, repeated.Unknown},

@@ -295,7 +295,9 @@ func TestBrokenAnswer(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	b := &bank{answers: []answer{func(r *http.Request) (*http.Response, error) { cancel(); return brokenBody(200)(r) }}}
-	require.ErrorIs(t, readCalls()["JSON"].call(ctx, b.client(t)), io.ErrUnexpectedEOF)
+	err := readCalls()["JSON"].call(ctx, b.client(t))
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.NotContains(t, err.Error(), "while waiting to retry")
 	assert.Len(t, b.sent, 1)
 }
 

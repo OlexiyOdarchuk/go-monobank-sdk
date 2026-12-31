@@ -129,5 +129,5 @@ func (c *Client) CancelQRCart(ctx context.Context, qrID string) error {
 		return ErrEmptyQRID
 	}
 	return mayBeDone(c.doJSON(noretry.With(ctx), "/api/v1/qr/cart/cancel",
-		CancelQRCartRequest{QRID: qrID}, nil, http.StatusOK))
+		CancelQRCartRequest{QRID: qrID}, nil, http.StatusOK, http.StatusNoContent))
 }

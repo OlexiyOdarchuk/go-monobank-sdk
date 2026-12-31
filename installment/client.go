@@ -812,7 +812,7 @@ func (c *Client) attempt(
 
 	// An error answer is JSON or a gateway page, never a PDF.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-	if readErr != nil {
+	if readErr != nil && !isSuccess(resp.StatusCode) {
 		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 	} else {
 		err = decodeAPIError(resp, path, respBody)
@@ -823,6 +823,8 @@ func (c *Client) attempt(
 
 	return err
 }
+
+func isSuccess(status int) bool { return status >= 200 && status < 300 }
 
 // isTransientStatus reports whether a read is worth asking for again after
 // this status: the limit, and the 5xx that a server or a gateway in front of
@@ -856,10 +858,6 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limi
 // readJSON decodes the body of a response to path into out, or discards it
 // when out is nil.
 func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
-	if out == nil {
-		// Nothing is read from the body, so its size is not a reason to fail.
-		r, limit = io.LimitReader(r, limit), limit+1
-	}
 	body, err := c.readResponse(r, path, limit)
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err

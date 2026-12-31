@@ -107,7 +107,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if isBlank(out.OrderID) {
 		if out.Message != "" {
 			// The bank says why there is no order.
-			return nil, fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message)))
+			return nil, mayBeDone(fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message))))
 		}
 
 		return nil, mayBeDone(fmt.Errorf("%w: no order_id", ErrIncompleteResponse))
@@ -152,22 +152,30 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	return &out, nil
 }
 
+// accepted reports whether err is of an answer with a success status, the
+// expected one or another, that does not say what became of the call.
+func accepted(err error) bool {
+	var answer *APIError
+
+	return errors.Is(err, ErrIncompleteResponse) || errors.As(err, &answer) && isSuccess(answer.StatusCode)
+}
+
 // mayBeDone adds to err, of a call that creates or cancels something, that the
-// bank may have done it: it did answer with the expected status.
+// bank may have done it.
 func mayBeDone(err error) error {
-	if !errors.Is(err, ErrIncompleteResponse) {
+	if !accepted(err) {
 		return err
 	}
 
 	return fmt.Errorf("%w; the operation may have been done", err)
 }
 
-// readBeforeRepeat adds to an [ErrIncompleteResponse] of a call that changes
+// readBeforeRepeat adds to the error of an [accepted] call that changes
 // an order that the bank may have done the work, so that a caller who sees
 // only the text does not repeat the call. Other errors are returned as they
 // are.
 func readBeforeRepeat(err error, done string) error {
-	if !errors.Is(err, ErrIncompleteResponse) {
+	if !accepted(err) {
 		return err
 	}
 

@@ -478,5 +478,5 @@ func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }

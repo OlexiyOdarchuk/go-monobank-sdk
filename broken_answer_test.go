@@ -68,7 +68,7 @@ func TestBrokenAnswer_perClass(t *testing.T) {
 						err := c.Do(cc.request(t, t.Context()), out)
 						require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
 						assert.EqualValues(t, cc.afterNetwork, calls.Load(), name)
-						assert.Equal(t, cc.write(), strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+						assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 						assert.LessOrEqual(t, strings.Count(err.Error(), "may have been"), 1)
 						assert.False(t, NotSent(err))
 					}
@@ -96,7 +96,7 @@ func TestBrokenAnswer_writeWithoutABody(t *testing.T) {
 			c := post.client(base)
 			err := c.Do(post.request(t, t.Context()), nil)
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-			assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+			assert.True(t, strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 			assert.EqualValues(t, 1, calls.Load())
 		}
 		// Whole JSON came before the break.
@@ -170,7 +170,7 @@ func TestBrokenAnswer_whichJSONIsWhole(t *testing.T) {
 					continue
 				}
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF, "%q %s", body, name)
-				assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+				assert.True(t, strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 			}
 		}
 	}
@@ -191,6 +191,7 @@ func TestIdempotencyKey_refusalAfterAnAttempt(t *testing.T) {
 		{keyed, []int{503, 429, 409}, true},
 		{keyed, []int{502, 429, 429}, true},
 		{keyed, []int{403}, false},
+		{keyed, []int{408}, false},
 		{keyed, []int{429, 403}, false},
 		{keyed, []int{429, 502, 502}, false}, // says itself that it is open
 		{callClass{method: http.MethodGet}, []int{502, 404}, false},
@@ -236,7 +237,7 @@ func TestBrokenAnswer_tooLarge(t *testing.T) {
 			err := c.Do(cc.request(t, t.Context()), out)
 			require.ErrorIs(t, err, ErrResponseTooLarge, cc.name)
 			assert.Equal(t, 1, calls, cc.name)
-			assert.Equal(t, cc.write(), strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+			assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 		}
 	}
 }
@@ -253,7 +254,7 @@ func TestUnusableAnswer_ofAWrite(t *testing.T) {
 			})))
 			err := c.Do(cc.request(t, t.Context()), &struct{ A int }{})
 			require.Error(t, err)
-			assert.Equal(t, cc.write(), strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+			assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 		}
 	}
 }
@@ -318,9 +319,20 @@ func TestBrokenAnswer_contextEnds(t *testing.T) {
 		c := cc.client(WithBaseURL(srv.URL))
 		err := c.Do(cc.request(t, ctx), &json.RawMessage{})
 		cancel()
-		require.Error(t, err)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.NotContains(t, err.Error(), "while waiting to retry")
 		assert.EqualValues(t, 1, calls.Load())
-		assert.Equal(t, cc.write(), strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+		assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
+	}
+}
+
+// RFC 9110: 408 is of a server that gave up waiting, so whether it acted is not
+// said; another 4xx is a refusal, and so is 429 here.
+func TestMayBeDone(t *testing.T) {
+	for status, want := range map[int]bool{
+		200: true, 202: true, 204: true, 302: true, 400: false, 403: false, 404: false, 408: true, 409: false, 429: false, 500: true, 502: true, 504: true,
+	} {
+		assert.Equal(t, want, mayBeDone(status), status)
 	}
 }
 
