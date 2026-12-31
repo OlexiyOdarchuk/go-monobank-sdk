@@ -262,6 +262,9 @@ type SubscriptionPaymentsOptions struct {
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response, a missing list entry does not rule out an
 // active subscription. Confirm the outcome before creating another.
+//
+// An answer with an errCode is an error. If it has the subscriptionId or the
+// pageUrl too, the result comes with the error: something may have been created.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

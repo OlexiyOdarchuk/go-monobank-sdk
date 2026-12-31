@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 const (
@@ -234,6 +236,11 @@ func (c *Cache[T]) Warm(ctx context.Context, fetch Fetcher[T]) error {
 		c.mu.Unlock()
 
 		return nil
+	}
+	if ctx == nil {
+		c.mu.Unlock()
+
+		return nilctx.Err(ctx)
 	}
 	limit := time.Now().Add(c.fetchLimit())
 	wait := DefaultWarmWait

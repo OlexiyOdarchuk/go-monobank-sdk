@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -190,12 +191,10 @@ type corpAuth struct{}
 func (corpAuth) New(string) auth.Authorizer                        { return auth.NewPublic() }
 func (corpAuth) NewPermissions(...auth.Permission) auth.Authorizer { return auth.NewPublic() }
 
-// callEverything calls the methods twice, for an error and for a good
-// answer, since some send a second request after one of them. It runs in a
-// bubble, so a pause between requests takes no time.
-func callEverything(t *testing.T, csr string) requestLog {
-	r := &recorder{log: requestLog{functions: map[string]bool{}}}
-	h := &http.Client{Transport: r}
+// everyClient makes the clients of the SDK, with transport.
+func everyClient(t *testing.T, transport http.RoundTripper) map[undoc.Client]any {
+	t.Helper()
+	h := &http.Client{Transport: transport}
 	o := monobank.WithHTTPClient(h)
 	corp, err := corporate.New(corpAuth{}, o)
 	require.NoError(t, err)
@@ -203,11 +202,20 @@ func callEverything(t *testing.T, csr string) requestLog {
 	require.NoError(t, err)
 	jars, err := jar.New(jar.WithHTTPClient(h))
 	require.NoError(t, err)
-	clients := map[undoc.Client]any{
+
+	return map[undoc.Client]any{
 		undoc.ClientBank: bank.New(o), undoc.ClientPersonal: personal.New("t", o), undoc.ClientCorporate: corp,
 		undoc.ClientBusiness: business.New("t", o), undoc.ClientAcquiring: acquiring.New("t", o),
 		undoc.ClientOpenBanking: openbanking.NewSandbox(o), undoc.ClientInstallment: inst, undoc.ClientJar: jars,
 	}
+}
+
+// callEverything calls the methods twice, for an error and for a good
+// answer, since some send a second request after one of them. It runs in a
+// bubble, so a pause between requests takes no time.
+func callEverything(t *testing.T, csr string) requestLog {
+	r := &recorder{log: requestLog{functions: map[string]bool{}}}
+	clients := everyClient(t, r)
 	own, usedOwn := calls(csr), map[string]bool{}
 	for client, c := range clients {
 		v := reflect.ValueOf(c)
@@ -242,10 +250,45 @@ func callEverything(t *testing.T, csr string) requestLog {
 	return r.log
 }
 
+// A nil context is the caller's mistake: every method answers it with an error
+// and sends nothing.
+func TestEveryMethod_NilContext(t *testing.T) {
+	sent := 0
+	clients := everyClient(t, doFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+
+		return nil, errors.New("sent")
+	}))
+	own, called := calls(certificateRequest(t)), 0
+	for _, c := range clients {
+		v := reflect.ValueOf(c)
+		for i := range v.NumMethod() {
+			m := v.Method(i)
+			if m.Type().NumIn() == 0 || m.Type().In(0) != reflect.TypeFor[context.Context]() {
+				continue
+			}
+			called++
+			name := strings.TrimPrefix(v.Type().String(), "*") + "." + v.Type().Method(i).Name
+			assert.NotPanics(t, func() {
+				call := own[name]
+				if call == nil {
+					call = func(ctx context.Context, _ any) error { return callWith(ctx, m) }
+				}
+				assert.ErrorContains(t, call(nil, c), "nil Context", name) //nolint:staticcheck // what the test is about
+			}, name)
+		}
+	}
+	assert.Zero(t, sent)
+	assert.Greater(t, called, 90)
+}
+
 // callWith calls m with made-up arguments and returns its error.
 func callWith(ctx context.Context, m reflect.Value) error {
 	now := time.Now().Add(-24 * time.Hour)
-	args := []reflect.Value{reflect.ValueOf(ctx)}
+	args := []reflect.Value{reflect.New(m.Type().In(0)).Elem()}
+	if ctx != nil {
+		args[0].Set(reflect.ValueOf(ctx))
+	}
 	for i := 1; i < m.Type().NumIn(); i++ {
 		arg := reflect.New(m.Type().In(i)).Elem()
 		fill(arg, &now)

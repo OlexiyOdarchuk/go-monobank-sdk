@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -373,7 +374,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 	if a == nil {
 		return IssuedKey{}, ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return IssuedKey{}, err
 	}
 	if err := checkName(req.Name); err != nil {
@@ -472,7 +473,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if a == nil {
 		return KeyInfo{}, ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return KeyInfo{}, err
 	}
 	if u.Name != nil {
@@ -562,7 +563,7 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	if a == nil {
 		return ErrNoAPI
 	}
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return err
 	}
 	a.mu.Lock()

@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -766,7 +767,7 @@ func walkPages[T any](
 		page = 1
 	}
 	for ; ; page++ {
-		if err := ctx.Err(); err != nil {
+		if err := nilctx.Err(ctx); err != nil {
 			_ = yield(none, err)
 
 			return

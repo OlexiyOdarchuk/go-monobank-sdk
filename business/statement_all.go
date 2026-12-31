@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // StatementAll lazily paginates operations within [from, to] on
@@ -81,7 +82,7 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 		}
 		w := statementWalk{
 			fetch: func(lo, hi int64, limit int) (StatementItems, error) {
-				if err := ctx.Err(); err != nil {
+				if err := nilctx.Err(ctx); err != nil {
 					return nil, err
 				}
 				// A zero from reaches Statement as a negative second, which

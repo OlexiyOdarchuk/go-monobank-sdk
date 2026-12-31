@@ -6,8 +6,13 @@ import "context"
 
 type route struct{}
 
-// With returns a context carrying the route's default key.
+// With returns a context carrying the route's default key. A nil ctx stays nil:
+// net/http refuses it with an error.
 func With(ctx context.Context, key string) context.Context {
+	if ctx == nil {
+		return nil
+	}
+
 	return context.WithValue(ctx, route{}, key)
 }
 
