@@ -79,9 +79,6 @@ func TestClient_Do_errorBodyUnderCapKept(t *testing.T) {
 // K4: without WithMaxResponseSize a raw body over the default limit is
 // an error, not 64 MiB-plus in memory.
 func TestClient_Do_rawBodyOverDefaultLimit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("reads one long body")
-	}
 	c := New(WithHTTPDoer(bodyResponder(http.StatusOK, func() io.Reader {
 		return zeros(defaultMaxResponseSize + 1)
 	})))
