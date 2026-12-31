@@ -148,7 +148,14 @@ specs mark no field of these as required, but an empty id, an empty state or a `
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
-bank may have done the work and that the order has to be read before a repeat.
+bank may have done the work and that the order has to be read before a repeat. A 200 of
+`ReturnOrder` with a status other than `OK` and an answer of `ConfirmOrder` or `RejectOrder` about
+another order are that error too.
+
+A list whose rows stand alone keeps the readable ones: `openbanking.Accounts` and `Balances`
+(`ErrUnreadableRow`), the operations of `installment.DailyReport` and the returns of `OrderData`
+(`ErrIncompleteResponse`) come beside an error that names the others by position. A row is lost
+only for what it is read for, its id or its money, so that a sum nobody sent is never 0.00.
 
 A `corporate` answer without the id, link or status the call is made for is an error that
 wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
@@ -363,8 +370,9 @@ with `ErrRateLimited` wrapped around it for a 429.
 
 The jar endpoints are in no published spec, so an answer is checked only for what a jar
 cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
-`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
-in `SendInfo.HasJarAmount`.
+`currency`, `ByShortID` for one with none of its jar fields or with a blank id and no other, and a
+missing `jarAmount` shows in `SendInfo.HasJarAmount`. Every error about a 200 wraps an `*APIError`
+with that status.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. A token that cannot be one is refused before the wait, so it takes no
@@ -524,7 +532,7 @@ one.
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
-  parses, or its base64. The block alone is sent, as base64.
+  parses, or its base64, and in `RequestTestCertificate` with an ECDSA key. The block alone is sent, as base64.
 - `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
   webhook handler and callers decode the same types, and a method on one is promoted into
   the structs that embed it. A write needs its id and status (or the page's URL), a row of
@@ -637,7 +645,8 @@ one.
   the id is a the id is a UUID to the bank. A supplied invoice date must be a real
   YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
-  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
+  (`store_name`, `iban_account`) are left to the bank. A `result_callback` has the form that
+  `internal/webhookurl` asks of a webhook address (`ErrInvalidResultCallback`), but http is sent. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and

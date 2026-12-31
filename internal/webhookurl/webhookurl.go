@@ -1,7 +1,8 @@
 // Package webhookurl checks the address that personal and corporate
 // SetWebHook send to the bank. business.SaveWebhook builds on it and
 // tightens it (an address is required, https only).
-// personal.CreatePayment checks its callback address with it too.
+// personal.CreatePayment checks its callback address with it too, and
+// installment its result_callback, where http is allowed.
 package webhookurl
 
 import (
