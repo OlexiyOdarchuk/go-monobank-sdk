@@ -3,13 +3,13 @@ package openbanking
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // paymentsPath is the payment-initiation collection; the payment
@@ -166,9 +166,9 @@ func (c *Client) CreatePayment(
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "openbanking", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	uri := paymentsPath + "/" + url.PathEscape(string(product))
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, bytes.NewReader(body))

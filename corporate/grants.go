@@ -14,13 +14,15 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // ErrInvalidGrantLimit means a nonzero page size is outside 1..100.
 var ErrInvalidGrantLimit = errors.New("corporate: grant limit must be 1 to 100 or zero for the default")
 
-// ErrInvalidGrantCursor means the supplied cursor contains only whitespace.
+// ErrInvalidGrantCursor means the supplied cursor contains only whitespace or
+// is not UTF-8.
 var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // ErrGrantsUnreadable is returned by [Client.Grants] beside the page when a
@@ -246,6 +248,9 @@ func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace 
 	}
 	if cursor != "" && strings.TrimSpace(cursor) == "" {
 		return nil, ErrInvalidGrantCursor
+	}
+	if err := reqtext.String(cursor, "cursor", "corporate", ErrInvalidGrantCursor); err != nil {
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()

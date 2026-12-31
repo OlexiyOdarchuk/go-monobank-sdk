@@ -3,13 +3,13 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // GrantRevokeResponse identifies the revoked grant. The spec gives
@@ -47,9 +47,11 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"requestId": requestID})
+	body, err := reqtext.Marshal(struct {
+		RequestID string `json:"requestId"`
+	}{requestID}, "corporate", ErrEmptyID)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/grants/revoke", bytes.NewReader(body))
 	if err != nil {

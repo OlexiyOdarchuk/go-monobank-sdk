@@ -16,6 +16,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -447,6 +448,9 @@ func noIDOfWrite(seen *undocopt.Answer) error {
 // proxy, an error that says that the operation may have been done (decision of
 // 2026-12-31, as in monobank-rs).
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	if err := reqtext.URL(req.URL, "business", ErrInvalidRequest); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errcode.Strict(req.Context()))
 	if v != nil {
 		return c.c.Do(req, v, statuses...)

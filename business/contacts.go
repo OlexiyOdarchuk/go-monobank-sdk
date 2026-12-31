@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -281,9 +281,9 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
 		return err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v1/salary-contacts", bytes.NewReader(body))
@@ -373,11 +373,11 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if err := checkContactIDs(ids); err != nil {
 		return err
 	}
-	body, err := json.Marshal(struct {
+	body, err := reqtext.Marshal(struct {
 		IDs []string `json:"ids"`
-	}{IDs: ids})
+	}{IDs: ids}, "business", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
 		"/ext/v1/salary-contacts/batch", bytes.NewReader(body))

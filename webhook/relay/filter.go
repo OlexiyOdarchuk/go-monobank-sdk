@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
@@ -54,7 +56,7 @@ type MCCRange struct {
 // A list that is set but has no values is not "match nothing": it is
 // invalid, and so are MinAmount above MaxAmount, negative amounts,
 // currency codes outside 0–999, codes outside 0–9999, a range whose From
-// is above its To and an unknown category. See [Filter.Validate].
+// is above its To, an unknown category and an account id that is not UTF-8. See [Filter.Validate].
 //
 // Filtering selects events, it never changes them. Account ids are
 // masked by [Filter.LogValue] and [Filter.Format].
@@ -134,6 +136,11 @@ func emptyListError(name string) error {
 func (f Filter) Validate() error {
 	if f.Accounts != nil && len(f.Accounts) == 0 {
 		return emptyListError("accounts")
+	}
+	for i, a := range f.Accounts {
+		if err := reqtext.String(a, "accounts["+strconv.Itoa(i)+"]", "relay", errBadFilter); err != nil {
+			return err
+		}
 	}
 	switch f.Direction {
 	case "", Credit, Debit:
@@ -345,7 +352,8 @@ func readMCCEntry(v any) (MCCRange, bool) {
 }
 
 // MarshalJSON writes f in the protocol's form, leaving out the fields
-// that are not set. It does not validate: a list set to no values is
+// that are not set. Text that is not UTF-8 is an error, since encoding/json
+// would write it changed. It does not validate the rest: a list set to no values is
 // written as [], which a relay refuses rather than reads as "match all".
 func (f Filter) MarshalJSON() ([]byte, error) {
 	type wire struct {
@@ -374,7 +382,7 @@ func (f Filter) MarshalJSON() ([]byte, error) {
 		}
 	}
 
-	return json.Marshal(w)
+	return reqtext.Marshal(w, "relay", errBadFilter)
 }
 
 // mccEntry writes an MCCRange as the protocol has it: a number for a

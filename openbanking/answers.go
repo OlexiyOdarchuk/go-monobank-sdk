@@ -18,6 +18,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -121,6 +122,9 @@ func (a *answer) watch(req *http.Request) {
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
 func (c *Client) do(req *http.Request, v any, expected int) error {
+	if err := reqtext.URL(req.URL, "openbanking", ErrInvalidRequest); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errmessage.With(errcode.Strict(req.Context()), firstMessage))
 
 	return c.c.Do(req, v, expected)
