@@ -209,13 +209,9 @@ func TestAttributes_timeout(t *testing.T) {
 		ctx    context.Context
 		client *http.Client
 	}{
-		"of the client":  {t.Context(), &http.Client{Timeout: 50 * time.Millisecond}},
-		"of the context": {short, &http.Client{}},
+		"of the client":   {t.Context(), &http.Client{Timeout: 50 * time.Millisecond}},
+		"of the context":  {short, &http.Client{}},
 		"before the send": {past, &http.Client{}},
-			c, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
-			stop()
-			return c
-		}(), &http.Client{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spans, err := traced(t, tc.ctx, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(tc.client), monobank.WithRetry(1, 0, 0))
