@@ -66,26 +66,58 @@ func TestNew_addressMayBeReadAsAnother(t *testing.T) {
 	}
 }
 
-// The relay's own address has an ASCII host, as a target registered over HTTP.
-func TestNew_ingressHostIsASCII(t *testing.T) {
-	for raw, ok := range map[string]bool{
-		"https://приклад.укр/s3cret":                 false,
-		"http://приклад.укр/s3cret":                  false,
-		"https://relay.bücher.example:8443/s3cret":   false,
-		"https://e\u212aample.com/s3cret":            false, // k in lower case
-		"https://\u0130ngress.example/s3cret":        false, // i in lower case
-		"https://xn--80aikifvh.xn--j1amh/s3cret":     true,
-		"https://relay.example/приклад/s3cret?a=укр": true,
-		"https://[2001:db8::1]:8443/s3cret":          true,
+// The host and port of the relay's own address are written as for a target
+// registered over HTTP. Which address or port it is does not matter.
+func TestNew_ingressHostAndPortAsWritten(t *testing.T) {
+	const (
+		ascii  = "the host must be ASCII, a name in its xn-- form"
+		ipv6   = "the host must be an IPv6 address in canonical form"
+		name   = "the host must be a DNS name or an IP address in canonical form"
+		port   = "the port must be from 1 to 65535, without a leading zero"
+		noPort = "the port is empty"
+	)
+	for raw, rule := range map[string]string{
+		"https://приклад.укр/s3cret":               ascii,
+		"http://приклад.укр/s3cret":                ascii,
+		"https://relay.bücher.example:8443/s3cret": ascii,
+		"https://e\u212aample.com/s3cret":          ascii, // k in lower case
+		"https://\u0130ngress.example/s3cret":      ascii, // i in lower case
+		"https://[2606:4700:0:0::1111]/s3cret":     ipv6,
+		"https://[2606:4700::0:1111]/s3cret":       ipv6,
+		"http://[0:0:0:0:0:0:0:1]:8080/s3cret":     ipv6,
+		"https://relay_1.example/s3cret":           name,
+		"https://-relay.example/s3cret":            name,
+		"https://relay.example:0443/s3cret":        port,
+		"https://relay.example:08443/s3cret":       port,
+		"http://10.0.0.1:080/s3cret":               port,
+		"https://relay.example:/s3cret":            noPort,
+		"https://[2606:4700::1111]:/s3cret":        noPort,
+
+		"https://xn--80aikifvh.xn--j1amh/s3cret":     "",
+		"https://relay.example/приклад/s3cret?a=укр": "",
+		"https://[2606:4700::1111]/s3cret":           "",
+		"https://[2606:4700::ABCD]:8443/s3cret":      "",
+		"https://relay.example./s3cret":              "",
+		"HTTPS://Relay.EXAMPLE/s3cret":               "",
+		"http://relay.example:80/s3cret":             "",
+		"https://relay.example:1/s3cret":             "",
+		"https://relay.example:1024/s3cret":          "",
+		"https://relay.example:65535/s3cret":         "",
+		"http://localhost:8080/s3cret":               "",
+		"http://127.0.0.1:8080/s3cret":               "",
+		"http://[::1]:8080/s3cret":                   "",
+		"http://10.1.2.3/s3cret":                     "",
+		"http://192.168.0.1/s3cret":                  "",
+		"https://[fd00::1]/s3cret":                   "",
 	} {
 		_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: raw}})
-		if ok {
+		if rule == "" {
 			assert.NoError(t, err, raw)
 
 			continue
 		}
 		require.ErrorIs(t, err, ErrInvalidAPIOptions, raw)
-		assert.ErrorContains(t, err, "IngressURL: the host must be ASCII, a name in its xn-- form")
+		assert.ErrorContains(t, err, "IngressURL: "+rule, raw)
 		assert.NotContains(t, err.Error(), webhookurltest.Secret)
 	}
 }

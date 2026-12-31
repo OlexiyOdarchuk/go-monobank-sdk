@@ -56,10 +56,11 @@ type APIOptions struct {
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
 	//
-	// The host is ASCII, a name in its xn-- form, the same rule as for a
-	// target registered over HTTP. [New] also refuses an address with a
-	// backslash or text that is not UTF-8, with a % in the host, or with a
-	// path segment "." or "..".
+	// Its host and port are written as for a target registered over HTTP: a
+	// DNS name in ASCII (its xn-- form) or an IP address in canonical form,
+	// and no empty port or one with a leading zero. Plain http, a private
+	// address and any port are allowed. [New] also refuses an address with a
+	// backslash, text that is not UTF-8 or a path segment "." or "..".
 	IngressURL string
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
@@ -235,8 +236,9 @@ type api struct {
 // in the mapped form holds it only when it holds the whole range.
 var mappedRange = netip.MustParseAddr("::ffff:0:0")
 
-// checkIngressURL checks an [APIOptions.IngressURL]. Plain http is the
-// operator's choice.
+// checkIngressURL checks an [APIOptions.IngressURL]. Its host and port are
+// written as for a target registered over HTTP; plain http, a private address
+// and any port are the operator's choice.
 func checkIngressURL(raw string) error {
 	invalid, insecure := errors.New("IngressURL"), errors.New("insecure")
 	if err := webhookurl.Check(raw, invalid, insecure); err != nil && !errors.Is(err, insecure) {
@@ -247,7 +249,12 @@ func checkIngressURL(raw string) error {
 		return fmt.Errorf("%w: it cannot be parsed", invalid) // the error of url.Parse quotes raw
 	}
 
-	return checkASCIIHost(u, invalid)
+	if _, err := portAsWritten(u, invalid); err != nil {
+		return err
+	}
+	_, err = hostAsWritten(u, invalid)
+
+	return err
 }
 
 // newAPI checks o and reads the state file. static are the targets from
