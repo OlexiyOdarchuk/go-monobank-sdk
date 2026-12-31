@@ -1392,7 +1392,7 @@ to `undoc.Publish`. `Values` walks the decoded answer along a plan of its type t
 once and leads only to registered enums, so an answer without enums costs one lookup. It
 reports at most four unknown values at once, not counting those it passes over, looks at the
 first 256 different ones, as monobank-rs does, and does not
-report an empty string, which is also what an absent field decodes to.
+report a blank string: an empty one is also what an absent field decodes to.
 
 Building a report reads the whole body, so a repeated behaviour is passed over before that. The
 process remembers, under a hash of the endpoint, action, options and field or value, which

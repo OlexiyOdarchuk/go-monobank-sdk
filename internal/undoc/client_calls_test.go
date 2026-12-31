@@ -475,11 +475,15 @@ func TestClientCalls(t *testing.T) {
 					continue
 				}
 				if tc.anyWarn {
-					assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
+					if !strings.Contains(got.err, "outside the period") { // the error of the iterator over pages
+						assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
+					}
 					assert.LessOrEqual(t, len(got.warns), 1, name)
 					if tc.onlyMissing {
 						assert.Empty(t, got.reports, name)
-						assert.NotContains(t, strings.Join(got.warns, ""), "kind=unknown-value", name)
+						for _, warn := range got.warns {
+							assert.Contains(t, warn, " was missing", name)
+						}
 					}
 
 					continue

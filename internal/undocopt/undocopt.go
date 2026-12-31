@@ -20,7 +20,7 @@ import (
 type Package struct {
 	// Client is the name of the package's client in a report.
 	Client undoc.Client
-	// BaseURL is the one its client has by itself.
+	// BaseURL is the one its client has by itself. Only the root client reads it.
 	BaseURL string
 	// Models describes its types.
 	Models *undoc.Registry

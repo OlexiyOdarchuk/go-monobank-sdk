@@ -21,7 +21,7 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 	letter, client := reflect.TypeFor[OrderDataRequest](), reflect.TypeFor[ValidateClientRequest]()
 
 	return &undocopt.Package{
-		Client: undoc.ClientInstallment, BaseURL: BaseURLProduction, Models: describeModels(), KnownError: knownError,
+		Client: undoc.ClientInstallment, Models: describeModels(), KnownError: knownError,
 		Requests: map[string]reflect.Type{
 			"POST /api/order/create":                       reflect.TypeFor[CreateOrderRequest](),
 			"POST /api/order/state":                        order,
