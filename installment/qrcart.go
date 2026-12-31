@@ -49,16 +49,15 @@ type QRCartIdentifierResponse struct {
 // the QR code already has an active cart).
 //
 // An [*APIError] with a 4xx status other than 408 and 429 means the bank
-// refused this
-// request. After any other error from the request the outcome is
-// unknown, and the cart may be attached to the QR code. That includes
-// a timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and
-// an *APIError with a 5xx status, which a gateway can return after the
-// bank has done the work. Do not repeat the call: if the cart exists,
-// the repeat gets 409, and there is no request that looks its id up.
-// Cancel it by the same qr_id with [Client.CancelQRCart] and create a
-// new cart with a new store_order_id. A client who scanned the code
-// before the cancellation can still complete that purchase.
+// refused this request. After any other error from the request the outcome
+// is unknown, and the cart may be attached to the QR code. That includes a
+// timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and
+// an *APIError with a 5xx status, which a gateway can return after the bank
+// has done the work. Do not repeat the call: if the cart exists, the repeat
+// gets 409, and there is no request that looks its id up. Cancel it by the
+// same qr_id with [Client.CancelQRCart] and create a new cart with a new
+// store_order_id. A client who scanned the code before the cancellation can
+// still complete that purchase.
 //
 // The following is refused before sending; the nil UUID and
 // whitespace-only text are the SDK's own rule, the rest is what the

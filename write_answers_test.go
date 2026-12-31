@@ -40,6 +40,9 @@ var notes = []string{
 	"the bank may have ", "an earlier attempt may have applied",
 }
 
+// lost is the status of a reply that does not come.
+const lost = -1
+
 // reply is one answer to a write: a status, 0 for the one the method expects,
 // and a body, which breaks off if cut.
 type reply struct {
@@ -57,6 +60,9 @@ type replies struct {
 func (b *replies) Do(r *http.Request) (*http.Response, error) {
 	a := b.list[min(b.sent, len(b.list)-1)]
 	b.sent++
+	if a.status == lost {
+		return nil, io.ErrUnexpectedEOF
+	}
 	body := io.Reader(strings.NewReader(a.body))
 	if a.cut {
 		body = cutBody{body}
@@ -157,8 +163,9 @@ func writeCalls(t *testing.T, bank *replies) map[string]writeCall {
 	return calls
 }
 
-// Every method that changes something says once that it may have been done when
-// the bank answered with a success that does not say what became of it.
+// Every method that changes something says once that it may have been done
+// unless the bank did it or refused it. The rules are those agreed in #587 and
+// #633.
 func TestEveryWrite_answers(t *testing.T) {
 	bank := &replies{}
 	calls := writeCalls(t, bank)
@@ -183,6 +190,19 @@ func TestEveryWrite_answers(t *testing.T) {
 		if status == http.StatusNoContent {
 			broken = ok // it has no body
 		}
+		// Of a method that returns only an error (decision of 2026-12-31): a 200
+		// is a success, unless a JSON object in it has an errCode.
+		errCode, noErrCode, unusable := okOrNoted, okOrNoted, noted
+		if w.noData {
+			errCode, noErrCode, unusable = noted, ok, ok
+			if status == http.StatusNoContent {
+				errCode = ok
+			}
+		}
+		empty := unusable
+		if name == "acquiring.POSTransactionCancelWithResponse" {
+			empty = ok // the spec gives its 200 no body
+		}
 		for kind, tc := range map[string]struct {
 			list []reply
 			want string
@@ -191,17 +211,32 @@ func TestEveryWrite_answers(t *testing.T) {
 			"cut, nothing":     {[]reply{{0, "", true}}, broken},
 			"empty object":     {[]reply{{0, `{}`, false}}, okOrNoted},
 			"blank id":         {[]reply{{0, `{"id":" "}`, false}}, okOrNoted},
-			"errCode":          {[]reply{{0, `{"errCode":"X","errText":"no"}`, false}}, okOrNoted},
-			"empty":            {[]reply{{0, "", false}}, okOrNoted},
-			"page":             {[]reply{{0, "<html>", false}}, okOrNoted},
+			"errCode":          {[]reply{{0, `{"errCode":"X","errText":"no"}`, false}}, errCode},
+			"errCode, cut":     {[]reply{{0, `{"errCode":7}`, true}}, errCode},
+			"null errCode":     {[]reply{{0, `{"errCode":null}`, false}}, noErrCode},
+			"blank errCode":    {[]reply{{0, `{"errCode":" "}`, false}}, noErrCode},
+			"errCode in text":  {[]reply{{0, `"errCode"`, false}}, noErrCode},
+			"errCode in list":  {[]reply{{0, `[{"errCode":"X"}]`, false}}, noErrCode},
+			"empty":            {[]reply{{0, "", false}}, empty},
+			"page":             {[]reply{{0, "<html>", false}}, unusable},
+			"lost":             {[]reply{{lost, "", false}}, noted},
+			"lost, then a 403": {[]reply{{lost, "", false}, {403, "", false}}, noted},
+			"lost, then a 429": {[]reply{{lost, "", false}, {429, "", false}}, noted},
+			"408":              {[]reply{{408, "", false}}, noted},
+			"502":              {[]reply{{502, `{}`, false}}, noted},
+			"503, cut":         {[]reply{{503, `{`, true}}, noted},
+			"502, then a 403":  {[]reply{{502, "", false}, {403, "", false}}, noted},
+			"502, then a 429":  {[]reply{{502, "", false}, {429, "", false}}, noted},
+			"502, then lost":   {[]reply{{502, "", false}, {lost, "", false}}, noted},
+			"429":              {[]reply{{429, `{}`, false}}, "refused"},
 			"202":              {[]reply{{202, `{}`, false}}, noted},
 			"202, cut":         {[]reply{{202, `{`, true}}, noted},
 			"204":              {[]reply{{204, "", false}}, noContent},
 			"200":              {[]reply{{200, "", false}}, okForNoContent},
-			"502, then 202":    {[]reply{{502, "", false}, {202, "", false}}, "502"},
-			"refused":          {[]reply{{403, `{}`, false}}, "403"},
-			"429, then a 403":  {[]reply{{429, "", false}, {403, "", false}}, "403"},
-			"cut 403 to first": {[]reply{{403, `{`, true}}, "403"},
+			"502, then 202":    {[]reply{{502, "", false}, {202, "", false}}, noted},
+			"refused":          {[]reply{{403, `{}`, false}}, "refused"},
+			"429, then a 403":  {[]reply{{429, "", false}, {403, "", false}}, "refused"},
+			"cut 403 to first": {[]reply{{403, `{`, true}}, "refused"},
 		} {
 			bank.sent, bank.list = 0, slices.Clone(tc.list)
 			for i := range bank.list {
@@ -217,16 +252,10 @@ func TestEveryWrite_answers(t *testing.T) {
 				}
 				assert.False(t, monobank.NotSent(err), "%s, %s", name, kind)
 			}
-			switch {
-			case tc.want == "502" && bank.sent > 1:
-				tc.want = noted
-			case tc.want == "502":
-				continue // sent once: the 502 is the answer
-			}
 			switch tc.want {
 			case ok:
 				assert.NoError(t, err, "%s, %s", name, kind)
-			case "403":
+			case "refused":
 				require.Error(t, err, "%s, %s", name, kind)
 				assert.Zero(t, said, "%s, %s: %v", name, kind, err)
 			case noted:
@@ -236,7 +265,7 @@ func TestEveryWrite_answers(t *testing.T) {
 			case okOrNoted:
 				assert.True(t, err == nil || said == 1, "%s, %s: %v", name, kind, err)
 			}
-			if err != nil && tc.list[0].cut && tc.list[0].status == 0 {
+			if err != nil && tc.list[0].cut && tc.list[0].status == 0 && kind != "errCode, cut" {
 				assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "%s, %s", name, kind)
 			}
 		}

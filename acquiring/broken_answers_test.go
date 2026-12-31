@@ -174,13 +174,18 @@ func TestWriteAnswers_cutOffKeepTheID(t *testing.T) {
 	require.ErrorContains(t, err, mayHaveBeenDone)
 }
 
-// A request without a 200 is reported as before: the note is about answers.
-func TestWriteAnswers_noAnswerIsUnchanged(t *testing.T) {
-	refused := errors.New("refused")
-	_, err := paymentDirect(t.Context(), acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(
-		func(*http.Request) (*http.Response, error) { return nil, refused }))))
-	require.ErrorIs(t, err, refused)
-	assert.NotContains(t, err.Error(), mayHaveBeenDone)
+// A lost answer leaves open what became of a write; a read has nothing to say.
+func TestWriteAnswers_noAnswer(t *testing.T) {
+	lost := errors.New("connection reset")
+	cli := acquiring.New("tok", monobank.WithRetry(1, 0, 0), monobank.WithHTTPDoer(doerFunc(
+		func(*http.Request) (*http.Response, error) { return nil, lost })))
+	_, err := paymentDirect(t.Context(), cli)
+	require.ErrorIs(t, err, lost)
+	assert.ErrorContains(t, err, "; the operation may have been done")
+
+	_, err = cli.InvoiceStatus(t.Context(), "i")
+	require.ErrorIs(t, err, lost)
+	assert.NotContains(t, err.Error(), "may have been")
 }
 
 func TestReceipt_connectionBreaksOff(t *testing.T) {

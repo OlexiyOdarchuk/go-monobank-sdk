@@ -24,6 +24,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -237,17 +238,19 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // counts as missing. The cause is wrapped too, so errors.Is also
 // matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
-// The status says the bank accepted the request, so this error does
-// not mean that nothing happened. Its absence does not mean that
-// either: a request that timed out or got a 5xx may have been carried
-// out as well. The methods that change an order say what to do then, and
-// this error of [Client.ConfirmOrder], [Client.RejectOrder] and
-// [Client.ReturnOrder] says it in its text: read the state of the order
-// before repeating the call. Of the other calls that create or cancel something
-// it says that the operation may have been done. An [*APIError] with a 2xx status,
-// one the spec does not name, says the same. An answer whose JSON object came
-// whole before the connection broke is no error. A call that only reads is repeated after an answer that broke
-// off, see [WithRetry].
+// The status says the bank accepted the request, so this error does not
+// mean that nothing happened. Its absence does not mean that either: a
+// request that timed out or got a 5xx may have been carried out as well.
+// The methods that change an order say what to do then, and this error of
+// [Client.ConfirmOrder], [Client.RejectOrder] and [Client.ReturnOrder] says
+// it in its text: read the state of the order before repeating the call. Of
+// the other calls that create or cancel something it says that the
+// operation may have been done. A lost answer and an [*APIError] with a
+// status of 408, 5xx or 2xx, one the spec does not name, say the same. An
+// answer whose JSON object came whole before the connection broke is no
+// error, unless it is of [Client.CreateQRCart] or [Client.CancelQRCart] and
+// has an errCode. A call that only reads is repeated after an answer that
+// broke off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
 // value.
@@ -813,7 +816,7 @@ func (c *Client) attempt(
 	noretry.DisableReplay(req)
 	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
-		err = fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
+		err = noAnswer{fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))}
 		if ctx.Err() != nil {
 			return err // the caller ended the call
 		}
@@ -832,10 +835,15 @@ func (c *Client) attempt(
 
 	// An error answer is JSON or a gateway page, never a PDF.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-	if readErr != nil && !isSuccess(resp.StatusCode) {
-		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
-	} else {
+	success := resp.StatusCode >= 200 && resp.StatusCode < 300
+	switch {
+	case readErr == nil || success:
 		err = decodeAPIError(resp, path, respBody)
+	default:
+		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
+		if unclear(resp.StatusCode) {
+			err = noAnswer{err}
+		}
 	}
 	if isTransientStatus(resp.StatusCode) {
 		return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: err}
@@ -844,7 +852,17 @@ func (c *Client) attempt(
 	return err
 }
 
-func isSuccess(status int) bool { return status >= 200 && status < 300 }
+// noAnswer is the error of an attempt whose answer was lost, wholly or, if it
+// was no refusal, in part.
+type noAnswer struct{ error }
+
+func (e noAnswer) Unwrap() error { return e.error }
+
+// unclear reports whether an answer with status, which is not the expected
+// one, does not say that the bank refused the call.
+func unclear(status int) bool {
+	return status < 400 || status == http.StatusRequestTimeout || status >= 500
+}
 
 // isTransientStatus reports whether a read is worth asking for again after
 // this status: the limit, and the 5xx that a server or a gateway in front of
@@ -883,6 +901,10 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 		return err
 	}
 	if out == nil {
+		if code := lenient.ErrCode(body); code != "" {
+			return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
+		}
+
 		return nil
 	}
 	// null would decode without an error and leave out empty.
