@@ -66,12 +66,26 @@ func undecodable(err error) error {
 // mayBeDone adds to err, of an answer to a write, that the write may have
 // taken effect: the bank did answer 200. id is that of the operation if it
 // is known.
-func mayBeDone(id string, err error) error {
+func mayBeDone(id string, err error) error { return withNote(err, operation(id)) }
+
+// operation is the note of [mayBeDone].
+func operation(id string) string {
 	if id != "" {
 		id = " (" + banktext.Line(id) + ")"
 	}
 
-	return withNote(err, "the operation"+id+" may have been done")
+	return "the operation" + id + " may have been done"
+}
+
+// noteRefusal gives the error of a 200 with an errCode and no data the note of
+// this package in place of the client's own. Any other error stays as it is.
+func noteRefusal(err error, note string) error {
+	var refused *monobank.APIError
+	if errors.As(err, &refused) && refused.StatusCode == http.StatusOK {
+		return withNote(refused, note)
+	}
+
+	return err
 }
 
 func withNote(err error, note string) error {
@@ -133,7 +147,7 @@ func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err err
 func (c *Client) sendWrite(req *http.Request, id string) error {
 	body, cut, err := c.send(req, http.StatusNoContent)
 	if err != nil {
-		return err
+		return noteRefusal(err, operation(id))
 	}
 	if jsonfield.Whole(body) {
 		cut = nil
@@ -410,7 +424,7 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...string) (*T, error) {
 	body, cut, err := c.send(req)
 	if err != nil {
-		return nil, err
+		return nil, noteRefusal(err, operation(id))
 	}
 	o, err := parseAnswer(body, cut)
 	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
@@ -445,7 +459,8 @@ func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*
 
 // list returns the elements of the list name. A list that the spec does
 // not require may be absent; null is an empty one, as the spec says of the
-// T2P terminals. But an errCode in place of the list is not "no rows".
+// T2P terminals. But with an errCode "no rows" is an error, and so is any list
+// that the spec does not require: a refusal need not lack it.
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
@@ -455,7 +470,17 @@ func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 
 		return nil, nil
 	}
-	var rows []json.RawMessage
+	rows, err := o.rows(name)
+	if code := o.errCode(); err == nil && code != "" && (!required || len(rows) == 0) {
+		err = incomplete("the answer has errCode " + code)
+	}
+
+	return rows, err
+}
+
+// rows returns the elements of the list name, which the answer has.
+func (o object) rows(name string) (rows []json.RawMessage, err error) {
+	raw := o.field(name)
 	if err := jsonfield.Unmarshal(raw, &rows); err != nil {
 		return nil, &answerError{text: "acquiring: the answer has a " + name + " that is not a list", causes: []error{err}}
 	}
@@ -569,7 +594,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 	if o.field(fieldCancelList) == nil {
 		return nil, nil
 	}
-	entries, err := o.list(fieldCancelList, false)
+	entries, err := o.rows(fieldCancelList) // the errCode of an invoice is data
 	if err != nil {
 		return nil, err
 	}

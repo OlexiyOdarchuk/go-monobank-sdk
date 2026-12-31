@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 )
 
 // DailyReport returns the merchant's daily report of operations
@@ -32,12 +34,13 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 		return nil, err
 	}
 	var out DailyReportResponse
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSONLimit(ctx, "/api/store/report",
 		DailyReportRequest{Date: date}, asReport(&out), maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Orders == nil {
-		return nil, fmt.Errorf("%w: no orders", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no orders")
 	}
 	for i := range out.Orders {
 		if isBlank(out.Orders[i].OrderID) {
