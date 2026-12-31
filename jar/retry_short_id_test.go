@@ -71,10 +71,11 @@ func TestRetryShortID_permanentFailureMakesThreeRequests(t *testing.T) {
 		text    string
 		limited bool
 	}{
-		"503":      {bankStep{status: 503, body: `<html>unavailable</html>`}, "jar: 503", false},
-		"500":      {bankStep{status: 500, body: `{"errCode":"X","errText":"boom"}`}, "jar: 500 X: boom", false},
-		"429":      {bankStep{status: 429, body: `{"errCode":"TMR","errText":"Too many requests"}`}, "jar: rate limited: jar: 429 TMR: Too many requests", true},
-		"429 bare": {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
+		"503":        {bankStep{status: 503, body: `<html>unavailable</html>`}, "jar: 503", false},
+		"500":        {bankStep{status: 500, body: `{"errCode":"X","errText":"boom"}`}, "jar: 500 X: boom", false},
+		"500 number": {bankStep{status: 500, body: `{"errCode":7014,"errText":"boom"}`}, "jar: 500 7014: boom", false},
+		"429":        {bankStep{status: 429, body: `{"errCode":"TMR","errText":"Too many requests"}`}, "jar: rate limited: jar: 429 TMR: Too many requests", true},
+		"429 bare":   {bankStep{status: 429, body: `<html>429</html>`}, "jar: rate limited: jar: 429", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -285,6 +286,7 @@ func TestRetryShortID_200AnswersAreNotRetried(t *testing.T) {
 		"TMR":        `{"errCode":"TMR","errText":"Too many requests"}`,
 		"7014":       errCode7014Body,
 		"other code": `{"errCode":"7015","errText":"x"}`,
+		"number":     `{"errCode":7014,"errText":"x"}`,
 		"no fields":  `{}`,
 		"not JSON":   `<html>`,
 	} {

@@ -59,7 +59,8 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 		{"empty errCode only", `{"errCode":""}`, noFields},
 		{"errorDescription", `{"errorDescription":"Too many requests"}`, noFields + ": Too many requests"},
 		// Reported as the errCode, which is the better reason; see errcode_type_test.go.
-		{"errCode not a string", `{"errCode":404,"errText":"not found"}`, "jar: errCode is not a string: jar: 200: not found"},
+		{"numeric errCode", `{"errCode":404,"errText":"not found"}`, "jar: 200 404: not found"},
+		{"errCode of no code type", `{"errCode":true,"errText":"not found"}`, "jar: errCode is neither a string nor a number: jar: 200: not found"},
 	} {
 		t.Run(tc.name+"/ByLongID", func(t *testing.T) {
 			info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
