@@ -177,7 +177,8 @@ func checkDirectory(path string) error {
 	// Not filepath.Dir, which cleans: see absolutePath.
 	dir, _ := filepath.Split(path)
 	// Windows looks up "file\" as a name that is not valid.
-	if d := strings.TrimRight(dir, string(filepath.Separator)); len(d) > len(filepath.VolumeName(dir)) {
+	separator := func(r rune) bool { return r == filepath.Separator || r == '/' && runtime.GOOS == "windows" }
+	if d := strings.TrimRightFunc(dir, separator); len(d) > len(filepath.VolumeName(dir)) {
 		dir = d
 	}
 	info, err := os.Stat(dir)

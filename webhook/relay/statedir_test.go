@@ -52,7 +52,10 @@ func TestStateFileWithoutItsDirectory(t *testing.T) {
 
 			return filepath.Join("missing", "relay.json")
 		}},
-		"file":        {path: inRoot("file", "relay.json"), notDir: true},
+		"file": {path: inRoot("file", "relay.json"), notDir: true},
+		"file, forward slashes": {notDir: true, path: func(_ *testing.T, root string) string {
+			return filepath.ToSlash(filepath.Join(root, "file")) + "/relay.json"
+		}},
 		"parent file": {path: inRoot("file", "state", "relay.json"), notDir: runtime.GOOS != "windows"},
 		"dangling link": {path: func(t *testing.T, root string) string {
 			t.Helper()
@@ -114,6 +117,7 @@ func TestStateFileInALinkedDirectory(t *testing.T) {
 func TestDirectoryOfAStateFileInTheRoot(t *testing.T) {
 	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
 	assert.NoError(t, checkDirectory(root+"relay.json"))
+	assert.NoError(t, checkDirectory(filepath.ToSlash(root)+"relay.json"))
 }
 
 // A directory that cannot be looked at may exist, so the error is the
