@@ -3,7 +3,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -341,11 +340,17 @@ func (c *Client) PayslipPDF(ctx context.Context, identification, period string) 
 		return nil, noFieldError("PDF")
 	}
 	if !bytes.HasPrefix(body, []byte("%PDF-")) {
-		return nil, errNotPDF
+		return nil, notPDFError{}
 	}
 
 	return body, nil
 }
 
-// errNotPDF does not repeat the body: it can hold personal data.
-var errNotPDF = errors.New("business: the answer is not a PDF")
+// notPDFError does not repeat the body: it can hold personal data.
+type notPDFError struct{}
+
+func (notPDFError) Error() string { return "business: the answer is not a PDF" }
+
+// UnusableAnswer marks the error as one of an answer that came, for
+// laravelmonobank.
+func (notPDFError) UnusableAnswer() {}
