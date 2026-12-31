@@ -21,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -157,6 +158,9 @@ type askedFor struct {
 	// secret: the ID may not stand in the text of an error, as it charges a card
 	// or names a customer.
 	secret bool
+	// own: the application made the ID and not the bank. It may be a UUID, which
+	// iOS writes in upper case, so it is compared by [sameid.Equal].
+	own bool
 }
 
 // name is the ID in a form for [mayBeDone].
@@ -168,8 +172,8 @@ func (a askedFor) name() string {
 	return a.id
 }
 
-// check returns an error if o has the ID of something else, letter case
-// included. One that did not come is no error here: [object.need] is for those
+// check returns an error if o has the ID of something else. An ID of the bank is
+// compared exactly, letter case included. One that did not come is no error here: [object.need] is for those
 // that the spec promises.
 func (a askedFor) check(o object) error {
 	if a.id == "" || a.field == "" {
@@ -186,7 +190,7 @@ func (a askedFor) check(o object) error {
 	}
 	for _, place := range places {
 		came := place.text(a.field)
-		if blankID(came) || came == a.id {
+		if blankID(came) || came == a.id || a.own && sameid.Equal(came, a.id) {
 			continue
 		}
 		text := "acquiring: the answer is about another " + a.field + " than the one asked for"

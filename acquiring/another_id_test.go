@@ -194,6 +194,37 @@ func TestAnswers_aboutAnotherObject(t *testing.T) {
 	}
 }
 
+// iOS writes a UUID in upper case, and the id of a T2P payment is often one.
+// Every other text is compared as it is, and so is a UUID in any other method.
+func TestT2PPaymentStatus_letterCaseOfAUUID(t *testing.T) {
+	const lower, upper = "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"
+	for _, tc := range []struct {
+		asked, came string
+		same        bool
+	}{
+		{upper, lower, true},
+		{lower, upper, true},
+		{lower, "3f2504E0-4f89-41d3-9A0C-0305e82c3301", true},
+		{lower, "3f2504e0-4f89-41d3-9a0c-0305e82c3302", false},
+		{"3f2504e04f8941d39a0c0305e82c3301", "3F2504E04F8941D39A0C0305E82C3301", false},
+		{"{" + lower + "}", "{" + upper + "}", false},
+		{lower, "3F2504E04F8941D39A0C0305E82C3301", false},
+		{lower[:35] + "g", upper[:35] + "G", false},
+		{"3f2504e0-4f89-41d3-9a0c0-305e82c3301", "3F2504E0-4F89-41D3-9A0C0-305E82C3301", false},
+		{"3f2504e0a4f89-41d3-9a0c-0305e82c3301", "3F2504E0A4F89-41D3-9A0C-0305E82C3301", false},
+		{"Order-1", "order-1", false},
+	} {
+		_, err := answering(`{"externalPaymentId":"`+tc.came+`","status":"success"}`).T2PPaymentStatus(t.Context(), tc.asked)
+		if tc.same {
+			require.NoError(t, err, tc)
+		} else {
+			require.ErrorIs(t, err, monobank.ErrEmptyResponse, tc)
+		}
+	}
+	_, err := answering(`{"invoiceId":"`+upper+`","status":"success","amount":1,"ccy":980}`).InvoiceStatus(t.Context(), lower)
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+}
+
 // The key is deleted by the id that stands in result where the bank gives one.
 func TestMonoPayKeyDelete_anotherKeyInResult(t *testing.T) {
 	require.NoError(t, answering(`{"result":{"keyId":"k-1"}}`).MonoPayKeyDelete(t.Context(), "k-1"))

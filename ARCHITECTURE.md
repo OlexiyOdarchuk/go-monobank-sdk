@@ -559,8 +559,8 @@ one.
   money its id, status, amount and currency, as far as the spec requires them there; any
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. So does an answer about another object than the one asked for,
-  wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs, which compares
-  an `externalPaymentId` without letter case), and one without its list, except for the list of
+  wherever it has the id (`askedFor`; decision of 2026-12-31, shared with monobank-rs; ids of
+  the bank exactly, `externalPaymentId`, which the application makes, by `internal/sameid`), and one without its list, except for the list of
   terminals, which the spec lets be absent, and one beside a `totalItems` of 0. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. An `errCode`, an `errorCode` or an `errorDescription`

@@ -115,7 +115,8 @@
 //   - An answer about another invoice, subscription, payment, key or QR desk
 //     than the one asked for is an error wherever it has the ID, a read and
 //     [Client.PollInvoice] included. The IDs are compared exactly, letter case
-//     too, and the text has both, except for the card token of
+//     too, but for two UUIDs in [Client.T2PPaymentStatus], where the case does
+//     not matter. The text has both, except for the card token of
 //     [Client.DeleteCard] and the wallet ID of [Client.Wallet]. A read returns
 //     nothing with it. One that did not come is an error only where the docs
 //     promise it.

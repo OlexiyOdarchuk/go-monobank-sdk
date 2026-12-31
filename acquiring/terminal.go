@@ -229,7 +229,7 @@ func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string)
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, askedFor{field: "externalPaymentId", id: externalPaymentID}, func(o object) (*T2PPaymentStatusResponse, error) {
+	return fetch(c, req, askedFor{field: "externalPaymentId", id: externalPaymentID, own: true}, func(o object) (*T2PPaymentStatusResponse, error) {
 		out, bad := decode[T2PPaymentStatusResponse](o)
 		// The spec requires no field, but without any of these the answer is
 		// not about a payment.
