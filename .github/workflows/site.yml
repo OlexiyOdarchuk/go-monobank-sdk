@@ -1,0 +1,124 @@
+name: Site
+
+# Builds the documentation site (site/) and checks it: the Go files its pages show, the
+# endpoint map against the sources of the clients, every internal link, the contrast of the
+# colours, the structured data. Runs on pull requests that touch any of these, and on every
+# push to main.
+#
+# Deploying to GitHub Pages is written down here but stays off: the `deploy` job runs only on
+# main and only when the repository variable DEPLOY_SITE is "true". To turn it on, the
+# maintainer sets Settings > Pages > Source = "GitHub Actions" and Settings > Secrets and
+# variables > Actions > Variables > DEPLOY_SITE = true. No code changes.
+#
+# The pages are built for https://monobank.ishawyha.dev/go/ (site/theme/sites.mjs), where the
+# Worker of monobank-rs (edge/ there) proxies the GitHub Pages build. Opened at the GitHub
+# Pages address alone they do not find their stylesheets: that is expected.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "site/**"
+      - "examples/**"
+      - "skills/**"
+      - "assets/brand/**"
+      - "**.go"
+      - "go.mod"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Whether this run may publish. A pull request never publishes.
+  DEPLOY: ${{ vars.DEPLOY_SITE == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+  GOWORK: "off"
+  ASTRO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The translation check reads the date of the last commit of every page.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+      # The pages show code of the examples and of Example functions; the examples of the
+      # site itself are run too. The other tests are the job of ci.yaml.
+      - name: The Go code of the pages compiles
+        run: |
+          go vet ./examples/... ./site/...
+          go test ./examples/...
+      - name: The endpoint map matches the clients
+        run: go run ./site/scripts/endpoints
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: site/.nvmrc
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Install
+        run: npm ci --ignore-scripts
+        working-directory: site
+      - name: Colours keep their contrast
+        run: npm run check:contrast
+        working-directory: site
+      # A warning, not a failure: one language of a page can follow the other by a day.
+      - name: Both languages say the same
+        run: node scripts/check-translations.mjs
+        working-directory: site
+      # Builds every page, reads the code of the examples from the Go files (a missing
+      # example or region fails the build), checks every internal link, the counterparts on
+      # the Rust site and the JSON-LD.
+      - name: Build
+        run: npm run build
+        working-directory: site
+        env:
+          # Optional token that proves ownership in Google Search Console. Unset or empty:
+          # no meta tag is written.
+          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
+      - name: The build has every file the domain serves
+        run: |
+          for file in index.html en/index.html 404.html sitemap-index.xml llms.txt llms-full.txt \
+              og-go.png og-pair-uk.png og-pair-en.png endpoints-go.json pagefind/pagefind.js; do
+            test -s "site/dist/$file"
+          done
+          unzip -l site/dist/monobank-skill.zip | grep -q 'monobank/SKILL.md'
+          # Error texts of the SDK link here (acquiring/testmode.go).
+          test -s site/dist/guides/acquiring/testing/index.html
+          test -s site/dist/en/guides/acquiring/testing/index.html
+      - name: llms.txt is English and does not call itself the bank's documentation
+        run: |
+          # The bank's own documentation is named only to say these pages are not it.
+          grep -q "not monobank's documentation" site/dist/llms.txt
+          node site/scripts/check-llms-cyrillic.mjs site/dist/llms-full.txt
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: env.DEPLOY == 'true'
+        with:
+          path: site/dist
+
+  deploy:
+    # Off until the maintainer turns it on (see the top of this file).
+    needs: build
+    if: vars.DEPLOY_SITE == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

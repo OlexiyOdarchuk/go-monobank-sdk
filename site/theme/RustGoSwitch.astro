@@ -1,0 +1,60 @@
+---
+// "Rust | Go": the two sister sites, side by side. The current one is plain text; the
+// other is a link to the same page there when the page has `counterpart` in its front
+// matter, otherwise to that site's home page in the reader's language.
+import { linkTo, other, sites } from './sites.mjs';
+
+const route = Astro.locals.starlightRoute;
+const counterpart = route.entry?.data?.counterpart;
+// `route.locale` is undefined for the default language, which is served at the root.
+const href = linkTo(other, route.locale, counterpart);
+
+const order = ['rust', 'go'];
+const label = Astro.locals.t('sdkSwitch.label');
+---
+
+<nav class="sdk-switch" aria-label={label}>
+  {
+    order.map((key) =>
+      key === sites.current ? (
+        <span class="segment current" aria-current="true">
+          {Astro.locals.t(`sdkSwitch.${key}`)}
+        </span>
+      ) : (
+        <a class="segment" {href} title={Astro.locals.t('sdkSwitch.otherTitle', { name: sites[key].name })}>
+          {Astro.locals.t(`sdkSwitch.${key}`)}
+        </a>
+      ),
+    )
+  }
+</nav>
+
+<style>
+  .sdk-switch {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--mono-hairline);
+    border-radius: 999px;
+    background: var(--mono-bg-raised);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+  .segment {
+    padding: 0.38rem 0.8rem;
+    border-radius: 999px;
+    color: var(--mono-text-soft);
+    text-decoration: none;
+  }
+  .segment.current {
+    background: var(--mono-text-strong);
+    color: var(--mono-bg);
+  }
+  a.segment:hover {
+    color: var(--mono-text-strong);
+  }
+  a.segment:focus-visible {
+    outline: 2px solid var(--mono-accent-text);
+    outline-offset: 1px;
+  }
+</style>

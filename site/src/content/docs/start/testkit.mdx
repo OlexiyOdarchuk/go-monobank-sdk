@@ -1,0 +1,49 @@
+---
+title: "Тести без банку: підставний сервер monobank для Go"
+description: "Як перевірити свій код без токена й мережі: monobanktest відповідає замість банку, повертає помилки, які вам потрібні, і підписує вебхуки."
+sidebar:
+  order: 4
+  label: "Тести без банку"
+counterpart: start/testkit
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+Пакет `monobanktest` запускає на вашому комп’ютері сервер, що відповідає замість банку. Токен і
+мережа не потрібні, тож такі тести можна запускати в CI.
+
+## Перевірте звичайний запит
+
+<Example example="examples/site/testkit_test.go#rates" />
+
+`NewServer` зупиниться сам, коли тест завершиться. Для будь-якого іншого методу задайте відповідь
+через `Handle`: метод HTTP, шлях і тіло.
+
+## Перевірте, що буде після помилки
+
+<Example example="examples/skill/limits_test.go" title="limits_test.go" />
+
+Так само перевірте відповіді `401`, `500` та порожнє тіло. `Sequence` віддає різні відповіді по
+черзі: спершу помилку, потім успіх.
+
+## Перевірте вебхук
+
+Банк підписує події, тож тестову подію теж треба підписати. Це робить `signer`:
+
+<Example example="examples/skill/webhooks_test.go" title="webhooks_test.go" />
+
+Для вебхуків персонального API є `NewPersonalWebhookSigner`, для corp-api
+`NewBusinessWebhookSigner`.
+
+## Якщо тест не проходить
+
+| Що ви бачите | Причина |
+|---|---|
+| `no Responder registered` | Програма зробила запит, на який ви не задали відповіді. Шлях є в тексті помилки. |
+| Тест чекає довше, ніж треба | SDK повторює запит після `429` і `5xx`. Для тесту вимкніть повтори: `monobank.WithRetry(1, 0, 0)`. |
+| Вебхук відповідає `401` або `503` | Обробник і `signer` мають різні ключі. Передайте обробнику ключ від того самого `signer`. |
+
+Справжню оплату з тестовим токеном описано в посібнику [Тестування еквайрингу](/go/guides/acquiring/testing/).

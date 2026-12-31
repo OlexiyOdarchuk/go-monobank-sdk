@@ -1,0 +1,38 @@
+---
+title: "A payment receipt and a fiscal check from monobank acquiring"
+description: "How to get a PDF receipt of a payment or have it sent to the buyer by email, and how to find the link to the fiscal check."
+sidebar:
+  order: 5
+  label: "Receipts"
+counterpart: guides/acquiring/receipts
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** giving the buyer a document about the payment.
+
+**What you need:** the `InvoiceID` of a paid invoice and a real acquiring token. A test one
+[does not work](/go/en/guides/acquiring/testing/#receipts) for receipts.
+
+## Get the documents
+
+<Example example="examples/site/acquiring_test.go#receipt" />
+
+A **receipt** confirms the payment. It comes as a PDF in base64. With an email address as the third argument of
+`Receipt`, the bank also sends the buyer a letter.
+
+A **fiscal check** exists only if a cash register (ПРРО) is connected to the acquiring. Right after the payment its status can
+be `new` or `process`, so ask again a little later. A sale and a refund have separate checks: the field
+`Type` is `sale` or `return`.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `acquiring.ErrTestMode` | The client is in test mode. Only a real token gives receipts. |
+| An error after a request with an email | The letter may have been sent. To get the PDF, call again with an empty email. |
+| The list of checks is empty | No cash register is connected, or the check is not made yet. |
+| The status of a check is `failed` | The reason is in `StatusDescription`. |

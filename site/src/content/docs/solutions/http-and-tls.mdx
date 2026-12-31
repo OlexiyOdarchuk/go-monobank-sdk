@@ -1,0 +1,59 @@
+---
+title: "Тайм-аути, проксі, логи й трасування клієнта monobank на Go"
+description: "Як налаштувати HTTP-клієнт go-monobank-sdk: тайм-аут, проксі, повтори, журнал запитів без токенів, OpenTelemetry і розмір відповіді."
+sidebar:
+  order: 5
+  label: "HTTP, тайм-аути й логи"
+counterpart: solutions/http-and-tls
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+Стандартні налаштування підходять більшості програм. Ця сторінка для тих, кому потрібні свої.
+
+## Налаштуйте клієнт
+
+<Example example="examples/site/errors_test.go#http" />
+
+| Що | За замовчуванням | Як змінити |
+|---|---|---|
+| Час на одну спробу | 60 секунд, з них до 10 на з’єднання | `WithHTTPClient` |
+| Спроби | 3 | `WithRetry` |
+| Розмір відповіді | До 64 МіБ | `WithMaxResponseSize` |
+| Журнал | Вимкнено | `WithLogger` |
+| Проксі | Зі змінних `HTTP_PROXY` та `HTTPS_PROXY` | Свій `http.Transport` |
+
+Тайм-аут діє на кожну спробу окремо. Щоб обмежити весь виклик із паузами, передайте контекст із
+дедлайном.
+
+Створіть клієнт один раз: він тримає відкриті з’єднання. Наприкінці роботи викличте `Close()`.
+
+У журнал потрапляють метод, шаблон шляху, статус і час. Токена, ідентифікаторів і тіла запиту там немає.
+
+Пакети `jar` і `installment` мають свої опції з тими самими назвами: `jar.WithHTTPClient`,
+`installment.WithRetry`.
+
+## Трасування
+
+Для OpenTelemetry є окремий модуль:
+
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/otelmonobank
+```
+
+Як його підключити, сказано в
+[довіднику](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/otelmonobank).
+
+## Якщо щось пішло не так
+
+| Що ви бачите | Що зробити |
+|---|---|
+| `context deadline exceeded` | Банк не встиг відповісти, або на повтори забракло часу. Для зміни спершу [перевірте результат](/go/solutions/errors-and-retries/#якщо-результат-невідомий). |
+| `monobank.ErrInsecureBaseURL` | Адреса сервера має починатися з `https`. Без нього можна лише до свого комп’ютера. |
+| `monobank.ErrResponseTooLarge` | Відповідь більша за ліміт. Зменште період або змініть `WithMaxResponseSize`. |
+| `x509: certificate signed by unknown authority` | У системі немає кореневих сертифікатів. У контейнері встановіть `ca-certificates`. |
+
+Перевірку сертифікатів не вимикайте.

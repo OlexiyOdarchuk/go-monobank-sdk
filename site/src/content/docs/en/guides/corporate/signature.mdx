@@ -1,0 +1,43 @@
+---
+title: "Have a document signed in the monobank app: monoКЕП in Go"
+description: "How to send an agreement to be signed with monoКЕП, show the customer the link and learn whether the document is signed."
+sidebar:
+  order: 2
+  label: "Signing a document"
+counterpart: guides/corporate/signature
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** a customer signs an agreement with an electronic signature right in the monobank app.
+
+**What you need:** [registration as a provider and a key](/go/en/guides/corporate/client-access/), and the hash of the document by
+DSTU 7564 (Kupyna-256). Go's standard library does not have this algorithm, so take a separate library or a service.
+
+## Send a document to be signed
+
+<Example example="examples/site/corporate_test.go#sign" />
+
+Show the `Deeplink` of the answer to the customer: it opens the document in the app. Keep the `RequestID`. One request can
+have up to 10 documents.
+
+## Learn the result
+
+The bank can send a request to `CallbackURL`, but that request is not signed, and it may not come. So always
+read the status with `SignatureStatus`, as `isSigned` does. `corporate.NewSignatureCallbackHandler` helps to receive such requests.
+
+`IsSigned` repeats what the bank says; the SDK does not check the signature itself. Before you rely on the document,
+compare its hash and the signer with those you expect. You can check the signature at
+[czo.gov.ua/verify](https://czo.gov.ua/verify).
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| `corporate.ErrInvalidSignatureRequest` | The name, the type, the hash or `HashType` is missing. The hash has to be 64 hex digits. |
+| The customer has not signed | A request lives for 72 hours. Make a new one after that. |
+| You have changed your mind | Cancel the request with `SignatureCancel`. |
+| `SignatureCreate` got no answer | The request may exist, but it is of no use without the link. Make a new one. |

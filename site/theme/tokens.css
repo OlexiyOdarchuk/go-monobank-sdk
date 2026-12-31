@@ -1,0 +1,58 @@
+/*
+ * Design tokens of the monobank SDK documentation sites.
+ *
+ * The Rust site (monobank-rs) is the source of this folder; the Go site
+ * (go-monobank-sdk) copies it and changes ONE thing: --mono-accent below. Everything
+ * the accent touches (readable text colour, washes, focus rings) is derived from it.
+ * Nothing here knows about Starlight; starlight.css maps these names onto Starlight's.
+ *
+ * Colours come from the pictures: ink (the motion lines), Ferris orange, the black
+ * card, the chip's gold. Run `npm run check:contrast` after changing any of them: it
+ * reads this file and fails when text falls under 4.5:1.
+ */
+
+:root {
+  /* The accent of the site. Rust: Ferris orange. Go: the gopher's blue, #61E0EE. */
+  --mono-accent: #61e0ee;
+  --mono-ink: #1e2329;
+  --mono-card: #141619;
+  --mono-chip: #e0b95e;
+
+  /* Dark mode is the default; Starlight sets data-theme before first paint. */
+  --mono-bg: #141619;
+  --mono-bg-raised: #1b1e22;
+  --mono-bg-sunken: #101215;
+  --mono-hairline: #2b2f35;
+  --mono-text-strong: #f4f1ea;
+  --mono-text: #d3d0c8;
+  --mono-text-soft: #a2a6ac;
+  --mono-text-faint: #6d737a; /* decoration only: never text */
+  /* Readable accent on --mono-bg: lifted to at least 0.74 lightness (OKLCH), chroma capped so it stays inside sRGB. The first
+     line is the same colour for old browsers; check-contrast verifies both. */
+  --mono-accent-text-fallback: #61e0ee;
+  --mono-accent-text: #61e0ee;
+  --mono-accent-text: oklch(from var(--mono-accent) max(l, 0.74) min(c, 0.17) h);
+  --mono-accent-wash: color-mix(in srgb, var(--mono-accent) 14%, var(--mono-bg));
+  --mono-accent-ink: var(--mono-card); /* text on a solid accent fill */
+  --mono-code-bg: #141619;
+  --mono-code-border: #2b2f35;
+  --mono-plate: #fbf9f5; /* the paper of the link-preview pictures (scripts/make-og.mjs) */
+}
+
+:root[data-theme='light'] {
+  --mono-bg: #fbf9f5;
+  --mono-bg-raised: #f4f1ea;
+  --mono-bg-sunken: #efebe2;
+  --mono-hairline: #e1dccf;
+  --mono-text-strong: #14171b;
+  --mono-text: #2c3238;
+  --mono-text-soft: #545a62;
+  --mono-text-faint: #8a8f96;
+  /* Readable accent on --mono-bg: pulled down to at most 0.49 lightness (OKLCH), chroma capped likewise. */
+  --mono-accent-text-fallback: #006470;
+  --mono-accent-text: #006470;
+  --mono-accent-text: oklch(from var(--mono-accent) min(l, 0.49) min(c, 0.15) h);
+  --mono-accent-wash: color-mix(in srgb, var(--mono-accent) 9%, var(--mono-bg));
+  --mono-code-bg: #141619;
+  --mono-code-border: #141619;
+}

@@ -1,0 +1,55 @@
+---
+title: "Customers' monobank accounts with their consent: the providers API in Go"
+description: "How an accounting or budget service asks a monobank customer for access, waits for the consent and reads their accounts and statement."
+sidebar:
+  order: 1
+  label: "Access to a customer's accounts"
+counterpart: guides/corporate/client-access
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** a service that other people use, such as accounting or a budget app, reads their accounts when they
+have allowed it. For your own accounts a [personal token](/go/en/guides/personal/client-info/) is enough.
+
+**What you need:** registration as a provider and the company's key. There is no token here: your private key
+signs every request.
+
+## 1. Make a key and a client
+
+```sh
+openssl ecparam -name secp256k1 -genkey -noout -out private.pem
+openssl ec -in private.pem -pubout -out public.pem   # send this file to the bank with the application
+```
+
+<Example example="examples/site/corporate_test.go#client" />
+
+## 2. Ask the customer for access
+
+<Example example="examples/site/corporate_test.go#access" />
+
+Show the link as a button on a phone or as a QR code on a computer. `PermSt` asks for the statement of a private person,
+`PermPI` for the customer's name, and `PermFOP` is for the accounts of a FOP (sole trader). Ask only for what you need. The bank
+deletes a request that nobody has answered after 24 hours.
+
+## 3. Read the statement
+
+<Example example="examples/site/corporate_test.go#read" />
+
+`ClientInfo(ctx, requestID)` returns the customer's accounts. If you have no access to the balance, `HasBalance` is `false`,
+so do not show a zero.
+
+The whole program:
+[`examples/corporate`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/corporate/main.go).
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The customer declined | The bank sends no message about it. `CheckAuth` returns the reason `AuthReasonRejected`. To ask again, make a new request. |
+| There was access, and now there is `401` | Access lasts 90 days, and the customer can take it back earlier. `corporate.AuthReasonOf(err)` tells the reason. |
+| The bank does not accept the signature | Check that the key is the one from the application and that the server's clock is right. |
+| `auth.ErrDecodePrivateKey` | The file is not a private secp256k1 key, or it is encrypted. |

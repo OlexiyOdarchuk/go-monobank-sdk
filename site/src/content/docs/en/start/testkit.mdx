@@ -1,0 +1,49 @@
+---
+title: "Tests without the bank: a fake monobank server for Go"
+description: "How to test your code without a token or a network: monobanktest answers instead of the bank, returns the errors you need and signs webhooks."
+sidebar:
+  order: 4
+  label: "Tests without the bank"
+counterpart: start/testkit
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+The package `monobanktest` runs a server on your computer that answers instead of the bank. It needs no
+token and no network, so these tests can run in CI.
+
+## Test an ordinary request
+
+<Example example="examples/site/testkit_test.go#rates" />
+
+`NewServer` stops by itself when the test ends. For any other method set the answer with `Handle`:
+the HTTP method, the path and the body.
+
+## Test what happens after an error
+
+<Example example="examples/skill/limits_test.go" title="limits_test.go" />
+
+Test the answers `401`, `500` and an empty body in the same way. `Sequence` gives different answers
+in turn: an error first, then a success.
+
+## Test a webhook
+
+The bank signs its events, so a test event has to be signed too. The `signer` does that:
+
+<Example example="examples/skill/webhooks_test.go" title="webhooks_test.go" />
+
+For webhooks of the personal API there is `NewPersonalWebhookSigner`, for corp-api
+`NewBusinessWebhookSigner`.
+
+## If a test does not pass
+
+| What you see | Why |
+|---|---|
+| `no Responder registered` | The program made a request that has no answer set. The path is in the text of the error. |
+| The test waits longer than it should | The SDK repeats a request after `429` and `5xx`. Turn that off for the test: `monobank.WithRetry(1, 0, 0)`. |
+| The webhook answers `401` or `503` | The handler and the `signer` have different keys. Give the handler the key of the same `signer`. |
+
+[Testing acquiring](/go/en/guides/acquiring/testing/) shows a real payment page with a test token.

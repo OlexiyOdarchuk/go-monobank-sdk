@@ -1,0 +1,61 @@
+---
+title: "Продавати частинами: Покупка частинами monobank на Go"
+description: "Як запропонувати покупцеві оплату частинами: створити замовлення в тестовому середовищі, дочекатися згоди, видати товар і підтвердити."
+sidebar:
+  order: 1
+  label: "Замовлення частинами"
+counterpart: guides/installment/order
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**Для чого:** покупець платить частинами, а магазин отримує повну ціну.
+
+**Що потрібно:** ідентифікатор магазину й секрет від банку. Для проби є публічне тестове середовище:
+його облікові дані наведено в [документації банку](https://u2-demo-ext.mono.st4g3.com/docs/index.html).
+
+## 1. Створіть клієнт
+
+<Example example="examples/site/installment_test.go#client" />
+
+## 2. Створіть замовлення
+
+<Example example="examples/site/installment_test.go#create" />
+
+`AvailablePartsCount` перелічує, на скільки частин можна поділити ціну: від 3 до 25. Покупець вибирає
+в застосунку monobank і погоджується.
+
+Чи є в покупця monobank, можна дізнатися заздалегідь: `store.ValidateClient(ctx, phone)`.
+
+## 3. Видайте товар і підтвердьте
+
+<Example example="examples/site/installment_test.go#handover" />
+
+Спершу дочекайтеся, коли покупець погодиться. Про це каже
+[повідомлення від банку](/go/guides/installment/lifecycle/) або `OrderState`.
+
+## Перевірте різні відповіді
+
+У тестовому середовищі відповідь залежить від останньої цифри телефону:
+
+| Телефон закінчується на | Що станеться |
+|---|---|
+| `1` | Замовлення схвалено |
+| `2` | Покупець не відповідає |
+| `3` | Відмова: бракує ліміту |
+| `4` | Покупець погодився, банк чекає на магазин |
+
+Весь шлях проходить програма
+[`examples/installment`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/installment/main.go).
+
+## Якщо щось пішло не так
+
+| Що сталося | Що зробити |
+|---|---|
+| Відповідь загубилася | Повторіть із тим самим `StoreOrderID`: другого замовлення не буде. |
+| `*installment.APIError` з кодом 4xx | Банк відмовив. Причина є в тексті помилки. |
+| Помилка до надсилання | SDK перевіряє телефон, суму й кошик. Назва помилки, наприклад `ErrInvalidPhone`, каже, що виправити. |
+| `ConfirmOrder` не дав відповіді | Прочитайте `OrderState`: замовлення може бути вже підтверджено. |

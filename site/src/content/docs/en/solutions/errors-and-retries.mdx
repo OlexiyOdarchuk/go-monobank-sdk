@@ -1,0 +1,64 @@
+---
+title: "monobank API errors and repeating requests in Go"
+description: "What to do when monobank answered with an error or did not answer: when a request can be repeated and when to check first whether money was taken."
+sidebar:
+  order: 1
+  label: "Errors and retries"
+counterpart: solutions/errors-and-retries
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+There are three kinds of errors, and each needs something else:
+
+1. **The bank refused.** A repeat changes nothing. Correct the request.
+2. **The request was not sent.** You can repeat it.
+3. **The answer was lost.** The bank may have done what you asked. Check first.
+
+## How to tell them apart
+
+<Example example="examples/site/errors_test.go#advice" />
+
+Ask about the error that the method returned. `monobank.MayHaveBeenDone` and `monobank.NotSent` work with all
+the APIs, and `*monobank.APIError` with all but `jar` and `installment`: these have an `APIError` of
+their own.
+
+## If the outcome is unknown
+
+Do not repeat a payment or a refund until you know what became of the first request. Where to look:
+
+| What you did | Where to check |
+|---|---|
+| Created an acquiring invoice | You can create a new one with a new `Reference` |
+| Charged a saved card | `Statement`, by your `Reference` |
+| Refunded money | `CancelList` in `InvoiceStatus`, by your `ExtRef` |
+| Prepared a company payment | `PaymentStateByReference`, then a repeat with the same key |
+| Created an installment order | A repeat with the same `StoreOrderID` |
+| Set the address of a webhook | `ClientInfo().WebHookURL` |
+
+If nothing is found, that does not prove yet that the request was not carried out. Check later, and then ask the bank's
+support.
+
+## What the SDK repeats itself
+
+- Reading is repeated after `429`, most `5xx` and a network failure: up to three attempts in all, with a pause from half a second
+  to 30 seconds. If the bank named a time in `Retry-After`, the pause is that long.
+  When it is over 30 seconds, the SDK does not wait and returns the error.
+- Calls that move money or create a payment are sent once. Only what certainly did not reach the bank is repeated, or a request
+  with an idempotency key.
+
+`monobank.WithRetry(attempts, base, max)` changes the number of attempts, and `WithRetry(1, 0, 0)` turns the repeats off. Limit
+the whole call, pauses included, with a context.
+
+## If an answer is not complete
+
+- `monobank.ErrEmptyResponse`: the bank answered with success but without a field that is needed.
+- `monobank.RowError`: one row of a list could not be read, the others are there.
+- The message `undocumented API behaviour` in the log: the bank answered in a way its documentation does not describe. The
+  message has a link to a ready report without your data. The SDK sends nothing by itself until you turn on
+  `undocumented.Configure(undocumented.Config{Autoreport: true})`.
+
+[Error codes](/go/en/solutions/error-codes/) explains the single codes.

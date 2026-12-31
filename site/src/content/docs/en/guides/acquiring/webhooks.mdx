@@ -1,0 +1,46 @@
+---
+title: "The acquiring webhook: learn that an order is paid"
+description: "How to receive monobank's message about a payment in Go, check its signature, compare the amount with the order and not hand over the goods twice."
+sidebar:
+  order: 3
+  label: "Payment messages"
+counterpart: solutions/webhooks-in-production
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** learning about a payment at once, even if the buyer has closed the page.
+
+**What you need:** an invoice with a `WebHookURL`, as in [card payments](/go/en/guides/acquiring/accept-payment/), and a
+server with an `https` address.
+
+## 1. Receive the message
+
+<Example example="examples/site/acquiring_test.go#webhook" />
+
+The handler checks the signature with the merchant's key and refuses requests without it. `Warm` gets this key at the
+start, so a wrong token shows at once. Put the handler on your server:
+`mux.Handle("/webhooks/monobank/acquiring/…", h)`.
+
+## 2. Compare it with the order
+
+<Example example="examples/site/acquiring_test.go#order" />
+
+Events can come out of order. The time in `ModifiedDate` shows which one is newer, and an old one does not
+undo a payment. An equal `Reference` is not enough: compare `InvoiceID`, the amount and the currency.
+
+When an order becomes paid for the first time, write that to your database and only then hand over the goods. The
+handler skips repeats itself but remembers them only until a restart. `Dedup` sets a store that lasts.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| No message came | Ask `InvoiceStatus` or `PollInvoice`. The bank tries to deliver up to three times. |
+| The invoice has expired, and there is no event | For most invoices the bank does not send `expired`. Ask for the status yourself. |
+| The handler answers `401` | The signature did not match. Check that the token is of the same merchant and that a proxy does not change the body. |
+| The handler answers `500` | `save` returned an error, and the bank will try again. |
+| The amount did not match | Do not hand over the goods. Show the order to a person. |

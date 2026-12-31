@@ -1,0 +1,29 @@
+---
+// Shows code taken from a Go file that CI compiles:
+//
+//     <Example example="examples/docs/bank_test.go#convert" />
+//
+// `example` is a path from the root of the repository. The part after `#` is a region marked
+// in the file with `// region: name` ... `// endregion`, or the name of an `Example*`
+// function, whose body is shown (see lib/regions.mjs). Without it the whole file is shown.
+// A reference that does not resolve fails the build.
+import { Code } from '@astrojs/starlight/components';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { extract, parseReference } from '../../lib/regions.mjs';
+
+interface Props {
+  example: string;
+  /** Overrides the file name shown above the code. */
+  title?: string;
+}
+
+const { example, title } = Astro.props;
+const ref = parseReference(example);
+// The build runs in site/, whose parent is the repository root. (import.meta.url points
+// into the build output, not here.)
+const text = readFileSync(resolve(process.cwd(), '..', ref.path), 'utf8');
+const code = extract(text, ref.region, ref.path);
+---
+
+<Code code={code} lang="go" title={title ?? ref.file} />

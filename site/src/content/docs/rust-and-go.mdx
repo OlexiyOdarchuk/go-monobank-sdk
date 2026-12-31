@@ -1,0 +1,81 @@
+---
+title: "SDK monobank для Rust і Go: що обрати"
+description: "monobank-rs і go-monobank-sdk: два неофіційні SDK для API monobank з однаковим покриттям API. Чим вони схожі, чим відрізняються і як обрати під свій стек."
+sidebar:
+  label: "Rust і Go"
+counterpart: rust-and-go
+ogImage: pair
+---
+
+import Only from '~/components/Only.astro';
+import Picture from '~/components/Picture.astro';
+import { pageUrl, sitePath } from '~theme/here.mjs';
+import passingLight from '~/assets/brand/passing-air-bare-light.svg';
+import passingDark from '~/assets/brand/passing-air-bare-dark.svg';
+
+Для API monobank є два SDK, і обидва повноцінні:
+
+<Only site="rust">
+
+- **monobank-rs** для Rust: цей сайт і [репозиторій](https://github.com/OlexiyOdarchuk/monobank-rs).
+- **go-monobank-sdk** для Go: <a href={pageUrl('go')}>документація</a> і
+  [репозиторій](https://github.com/OlexiyOdarchuk/go-monobank-sdk).
+
+</Only>
+<Only site="go">
+
+- **go-monobank-sdk** для Go: цей сайт і [репозиторій](https://github.com/OlexiyOdarchuk/go-monobank-sdk).
+- **monobank-rs** для Rust: <a href={pageUrl('rust')}>документація</a> і
+  [репозиторій](https://github.com/OlexiyOdarchuk/monobank-rs).
+
+</Only>
+
+<figure class="mono-figure">
+  <Picture light={passingLight} dark={passingDark} alt="Краб Ферріс і гофер Go передають одне одному платіжну картку" width={720} />
+</figure>
+
+## Що в них однакове
+
+- **Ті самі API банку.** Персональний API й публічні запити, еквайринг, API для
+  провайдерів, corp-api, «Покупка частинами», Open Banking.
+- **Ті самі правила.** Гроші цілими числами в копійках, перевірка підпису кожного вебхука,
+  жодних токенів і персональних даних у логах, ліміти кожного запиту, повтори, які не
+  дублюють платежів.
+- **Ті самі факти про банк**, кожен із датою перевірки: де банк поводиться не так, як
+  написано в специфікації, і які ліміти діють насправді.
+- **Agent Skill для кожної мови** з однаковими правилами. Див. <a href={sitePath('use-with-ai')}>ШІ-асистенти</a>.
+- **Ті самі посібники.** Якщо посібник є на обох сайтах, перемикач **Rust | Go** веде з
+  одного на інший.
+
+## Чим вони відрізняються
+
+Кожен SDK написаний так, як прийнято у своїй мові.
+
+| | Rust: monobank-rs | Go: go-monobank-sdk |
+|---|---|---|
+| Конкурентність | `async`/`await` на tokio | Звичайні виклики з `context.Context`, паралельність через горутини |
+| Як підключати API | Один крейт `monobank`, фіча на кожен API | Окремий пакет на кожен API |
+| Гроші | `Money`: копійки й валюта; арифметика повертає `Result` | `money.Money`: копійки й код валюти; `Add` повертає `error` |
+| Помилки | Один `enum Error`, який розбирають через `match` | Значення `error`, які перевіряють через `errors.Is` і `errors.As` |
+| Вебхуки | `Receiver` для будь-якого фреймворку, готові обробники для axum і actix-web | `http.Handler` для `net/http` і фреймворків поверх нього |
+
+## Як обрати
+
+- **Мова вашого сервісу.** Сервіс на Rust бере monobank-rs, сервіс на Go бере
+  go-monobank-sdk. Окремий процес на іншій мові заради одного SDK зазвичай того не вартий.
+- **Модель конкурентності.** Якщо застосунок уже живе на tokio (axum, actix-web), SDK
+  вбудовується в той самий рантайм. Якщо ви пишете на горутинах і `net/http`, Go SDK
+  працює так само.
+- **Чого ви чекаєте від компілятора.** У Rust більше помилок ловиться під час збірки:
+  ідентифікатор рахунку не сплутаєш з ідентифікатором банки, бо в них різні типи, а `match`
+  по помилці нагадає про кожен варіант. У Go менше церемоній і швидша збірка.
+- **Команда.** Обирайте мову, яку ваша команда підтримуватиме через рік.
+
+Перейти з одного SDK на інший нескладно: назви запитів і поведінка здебільшого однакові, а все, що ви
+дізналися про банк з одного сайту, діє й для другого.
+
+## Перехід між сайтами
+
+Перемикач **Rust | Go** у шапці відкриває ту саму сторінку на іншому сайті, якщо вона там
+є, а інакше головну. Обидва сайти мають українську й англійську версії, і перемикач
+зберігає вашу мову.

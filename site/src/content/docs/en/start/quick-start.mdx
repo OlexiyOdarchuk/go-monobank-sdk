@@ -1,0 +1,66 @@
+---
+title: "Quick start: your first monobank request in Go"
+description: "How to install go-monobank-sdk, get exchange rates without a token, then get a personal token and read your own accounts and balance."
+sidebar:
+  order: 2
+  label: "Quick start"
+counterpart: start/quick-start
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+In a few minutes you will have the exchange rates, and then your own balance. You need Go 1.26 or newer.
+
+<NextRelease />
+
+## 1. Install the SDK
+
+```sh
+mkdir monobank-demo && cd monobank-demo
+go mod init example.org/monobank-demo
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
+```
+
+## 2. Ask for the exchange rates
+
+This needs no token. Save the code as `main.go`:
+
+<Example example="examples/rates/main.go" />
+
+```sh
+go run .
+```
+
+The program prints how many rates the bank sent. The bank updates them once in five minutes, so do
+not ask more often. [Exchange rates](/go/en/guides/personal/rates/) shows how to convert an amount.
+
+## 3. Read your accounts
+
+1. Open [api.monobank.ua](https://api.monobank.ua/) and sign in with the monobank app.
+2. Copy the token. It opens your balance and statement, so keep it like a password.
+3. Give it to the program in an environment variable:
+
+```sh
+export MONO_TOKEN=...   # only in the terminal, not in the code or git
+```
+
+Add this function to the program. Call it with `personal.New(os.Getenv("MONO_TOKEN"))` and
+`os.Stdout`:
+
+<Example example="examples/site/personal_test.go#accounts" />
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `403` or `401` | The token is not complete, or a newer one replaced it. Get the token again. |
+| `429` | Accounts can be read once in 60 seconds. Wait a minute. |
+| `400` with `VPN_BLOCKED` | Turn the VPN off or use another network. |
+| A network error | The SDK has already repeated the request. Check the connection and try later. |
+
+## Next
+
+- [Which API you need](/go/en/start/choosing-an-api/) for your task.
+- [A statement for any period](/go/en/guides/personal/statements/).
+- [Messages about new operations](/go/en/guides/personal/webhooks/) without constant requests.

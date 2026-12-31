@@ -1,0 +1,44 @@
+---
+title: "monobank exchange rates in Go and converting an amount"
+description: "How to get monobank's rates for the dollar, the euro and other currencies without a token, convert a price exactly and stay within the limit."
+sidebar:
+  order: 1
+  label: "Exchange rates"
+counterpart: guides/personal/rates
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** showing a rate, or a price in another currency. You need no token and no account.
+
+## Convert an amount
+
+<Example example="examples/site/rates_test.go#convert" />
+
+`rates.Convert` picks the rate itself. When you change dollars to hryvnias, it is the bank's buying
+rate; when hryvnias to dollars, the selling rate. If the bank gives only a cross rate, that one is
+used. The result is rounded to a kopiyka once, at the end.
+
+For two foreign currencies whose pair is not in the table, the amount goes through the hryvnia. That is an
+estimate. `rates.Pair` tells whether the table has the pair itself.
+
+## Keep the rates for five minutes
+
+The bank updates the rates at most once in five minutes and refuses those who ask more often. So keep
+one copy for the whole program:
+
+<Example example="examples/site/rates_test.go#cache" />
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `monobank.ErrTooManyRequests` (429) | Too many requests. Use the rates you have kept. |
+| `403` and `IsEdgeBlock()` | The bank has probably blocked your address for about a day. Stop the requests from it. |
+| `bank.ErrNoRate` | There is no rate for this currency. Show the price without a conversion. |
+| A network error | Show the previous rates if they are still fresh enough for your task. |
+
+The numbers `RateBuy`, `RateSell` and `RateCross` are good for showing. To calculate, use `Convert`.

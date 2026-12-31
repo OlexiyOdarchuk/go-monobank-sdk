@@ -1,0 +1,49 @@
+---
+title: "A monobank statement for any period in Go"
+description: "How to export a monobank statement for a month or a year, add up spending, tell the account currency from the purchase currency, and go on after an error."
+sidebar:
+  order: 3
+  label: "Statement"
+counterpart: guides/personal/statements
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** exporting operations, adding up spending, finding a payment.
+
+**What you need:** a [personal token](https://api.monobank.ua/) and the id of an account or a jar from
+[ClientInfo](/go/en/guides/personal/client-info/).
+
+## Add up the spending of a period
+
+<Example example="examples/site/personal_test.go#spent" />
+
+The period can be any. The bank gives at most 31 days and 500 operations at a time, so the SDK makes
+several requests itself and gives you the operations one by one, the newest first.
+
+It waits 60 seconds between the requests: that is the bank's limit. A month comes at once, a year takes about
+12 minutes. To get all operations as one list, call `TransactionsRange`.
+
+## Which currency an amount is in
+
+- `Amount`: what left the account or came to it, in the currency of the **account**.
+- `OperationAmount`: what the purchase cost, in the currency of the **purchase**.
+
+The bank does not write the account currency in a row, so call `SetAccountCurrency`, as the example
+does. Spending has a minus sign.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `429` | All accounts of a token share the limit. Do not read several statements at the same time. |
+| An error in the middle of the period | The operations you got are right, older ones are missing. Wait a minute and start from the time of the last one; the operations of that second come again. |
+| `bank.ErrInvalidTimeRange` | The end of the period is before its start, or the start is in the future. |
+| `monobank.RowError` | One row could not be read. The loop can go on: the other operations will come. |
+| `bank.ErrStatementOverflow` | One second has more than 500 operations, and the bank does not give some of them. |
+
+To learn about new operations at once instead of reading the statement again, use a
+[webhook](/go/en/guides/personal/webhooks/).

@@ -1,0 +1,18 @@
+---
+// One line about functions that are not released yet. The text and the switch that removes it
+// everywhere are in release.mjs.
+import { note } from '../../release.mjs';
+
+const text = Astro.currentLocale === 'en' ? note.en : note.uk;
+---
+
+{text && <p class="next-release">{text}</p>}
+
+<style>
+  .next-release {
+    border-inline-start: 2px solid var(--mono-hairline);
+    padding-inline-start: 0.75rem;
+    color: var(--mono-text-soft);
+    font-size: var(--sl-text-sm);
+  }
+</style>

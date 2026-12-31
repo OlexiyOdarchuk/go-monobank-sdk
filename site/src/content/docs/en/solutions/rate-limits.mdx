@@ -1,0 +1,46 @@
+---
+title: "monobank API rate limits: the 429 error and how to avoid it in Go"
+description: "How many requests monobank allows, why 429 Too Many Requests comes, and how to make the client wait for its turn instead of failing."
+sidebar:
+  order: 3
+  label: "Rate limits"
+counterpart: solutions/rate-limits
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+`429` means that there were too many requests. These are the known limits:
+
+| Request | Limit |
+|---|---|
+| Accounts, `ClientInfo` | 1 in 60 seconds |
+| Statement, `Transactions` | 1 in 60 seconds for the whole token, not for an account |
+| Exchange rates, `Rates` | The bank updates them once in 5 minutes; do not ask more often |
+| A jar by its short link, `ByShortID` | The number is not published. For regular requests use `ByLongID`. |
+
+## Make the client wait
+
+<Example example="examples/site/personal_test.go#limiter" />
+
+A limiter works for all requests of a client. Accounts and the statement have separate limits, so make two clients for
+them. `TransactionsRange` and `TransactionsRangeIter` wait 60 seconds between their requests themselves. If you give such a
+client a limiter, turn that pause off: `monobank.WithStatementPacing(0)`.
+
+A limiter works within one process. If several programs use one token, let one of them ask the bank.
+
+## Make fewer requests
+
+- Keep the accounts and the rates, and do not ask for them for every user.
+- Instead of asking for the statement often, use a [webhook](/go/en/guides/personal/webhooks/).
+
+## If a 429 has already come
+
+The SDK repeats the request, but its pause is at most 30 seconds by default, and the limit lasts 60. So a `429` can still
+reach you: check `errors.Is(err, monobank.ErrTooManyRequests)` and wait a minute. If the bank named a time, it is in the field
+`RetryAfter`.
+
+When a `403` with an HTML page comes instead of JSON, the bank has probably blocked the address. Stop the requests for
+about a day.

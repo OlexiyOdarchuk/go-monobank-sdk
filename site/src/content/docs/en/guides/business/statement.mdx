@@ -1,0 +1,49 @@
+---
+title: "Statement and balance of a company's monobank account in Go"
+description: "How a program reads the balance of a legal entity's accounts, exports a statement for any period and adds up incoming money through corp-api."
+sidebar:
+  order: 1
+  label: "Company statement"
+counterpart: guides/business/statement
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** moving a company's operations into accounting, or showing the balance.
+
+**What you need:** a corp-api token from the [web cabinet](https://web.monobank.ua/?modal=tokens). corp-api is
+for legal entities only. A sole proprietor (FOP) reads their accounts with a
+[personal token](/go/en/guides/personal/statements/).
+
+## Add up the incoming money of a period
+
+<Example example="examples/site/business_test.go#statement" />
+
+Create the client like this: `business.New(token)`. An IBAN names the account. The period can be any: the SDK
+reads page after page itself and gives the operations the oldest first.
+
+Keep in mind:
+
+- amounts are in kopiykas, and spending has a minus sign;
+- `Status` may not be `DONE` yet: the money is on its way;
+- `Reverse` marks an operation that was returned.
+
+## Get the balance
+
+`client.Accounts(ctx)` returns the company's accounts. Take the balance from `account.BalanceMoney()` and not
+from the field `Balance`, which is a `float64`. An example:
+[`examples/business`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/business/main.go).
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `monobank.ErrUnauthorized` or `ErrForbidden` | The token is wrong or has not the rights it needs. A personal one does not fit here. |
+| `business.ErrInvalidRequest` | The account has to be a full IBAN without spaces. |
+| `bank.ErrInvalidTimeRange` | The end of the period is before its start. |
+| An error in the middle of the statement | The total is not complete. Discard it and read the whole period again. |
+
+To learn about incoming money at once, use the [webhook](/go/en/guides/business/webhook/).

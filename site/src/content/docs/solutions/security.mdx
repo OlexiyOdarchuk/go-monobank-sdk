@@ -1,0 +1,54 @@
+---
+title: "Безпека: токени monobank, персональні дані й перевірка вебхуків"
+description: "Де зберігати токен monobank, що SDK приховує в логах, а що ні, і як перевірити, що подію надіслав банк."
+sidebar:
+  order: 6
+  label: "Безпека й приватність"
+counterpart: solutions/security
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+## Токени й ключі
+
+- Тримайте їх у змінних середовища або сховищі секретів. Файл `.env` додайте до `.gitignore`.
+- Для кожного API свій токен. Не передавайте програмі той, якого вона не потребує.
+- Якщо токен потрапив не туди, створіть новий: персональний на
+  [api.monobank.ua](https://api.monobank.ua/), решту у вебкабінеті.
+- Програмі, якій потрібні лише події, дайте [ключ relay](/go/guides/personal/webhook-relay/), а не токен.
+
+## Логи
+
+Типи SDK приховують імена, IBAN, номери карток і токени, коли ви друкуєте їх через `fmt` або `slog`.
+Є винятки:
+
+- `json.Marshal` записує все повністю. Те саме робить обробник JSON у `slog` зі списком операцій, тож
+  пишіть у журнал їх кількість або елементи по одному.
+- Окреме поле, наприклад `tx.Description`, друкується як є.
+- Адресу вебхука з випадковою частиною може записати ваш проксі. Вимкніть це для її шляху.
+
+## Вебхуки
+
+Готові обробники SDK самі перевіряють підпис кожної події. Якщо пишете свій, перевіряйте підпис
+тіла **до** розбору JSON і саме тих байтів, які прийшли:
+
+<Example example="webhook/example_test.go#ExampleVerify" />
+
+Підпис означає, що подію надіслав банк. Чи вона про ваше замовлення, перевіряєте ви: рахунок, сума,
+валюта, ідентифікатор.
+
+| Подія | Обробник |
+|---|---|
+| Операції за карткою | [`webhook.NewHandler`](/go/guides/personal/webhooks/) |
+| Оплата в еквайрингу | [`acquiring.NewWebhookHandler`](/go/guides/acquiring/webhooks/) |
+| Платежі компанії | [`business.NewWebhookHandler`](/go/guides/business/webhook/) |
+| Покупка частинами | [`installment.NewCallbackHandler`](/go/guides/installment/lifecycle/) |
+
+## Звіти про помилки
+
+SDK нічого не надсилає розробникам, доки ви цього не ввімкнете. Про проблему безпеки в самому SDK
+напишіть так, як сказано в
+[SECURITY.md](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/SECURITY.md), а не в публічному issue.

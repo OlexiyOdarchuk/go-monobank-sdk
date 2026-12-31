@@ -1,0 +1,68 @@
+---
+title: "Коди помилок monobank: 401, 403, 429, TMR, WRONG_CANCEL_AMOUNT"
+description: "Що означають помилки monobank API за статусом і кодом, для персонального API, еквайрингу та corp-api, і що з ними зробити."
+sidebar:
+  order: 2
+  label: "Коди помилок"
+counterpart: solutions/error-codes
+---
+
+Знайдіть свій статус або код у таблиці. У програмі перевіряйте саме їх: текст помилки банк може
+змінити.
+
+## За статусом HTTP
+
+| Статус | Перевірка в Go | Що зробити |
+|---|---|---|
+| `400` | `*monobank.APIError` | Виправити запит. Причина в `ErrorDescription`. |
+| `400` з `VPN_BLOCKED` | `apiErr.IsVPNBlocked()` | Вимкнути VPN або змінити мережу. |
+| `401` | `monobank.ErrUnauthorized` | Перевірити токен. Для API провайдерів: чи клієнт дав доступ. |
+| `403` | `monobank.ErrForbidden` | Перевірити токен і його права. |
+| `403` зі сторінкою HTML | `apiErr.IsEdgeBlock()` | Припинити запити. Блокування адреси зазвичай триває близько доби. |
+| `404` | `monobank.ErrNotFound` | Перевірити ідентифікатор. |
+| `429` | `monobank.ErrTooManyRequests` | Зачекати. Див. [Ліміти](/go/solutions/rate-limits/). |
+| `5xx` | `*monobank.APIError` | Збій у банку. Зміну перед повтором [перевірте](/go/solutions/errors-and-retries/#якщо-результат-невідомий). |
+
+Поля `StatusCode`, `ErrorCode`, `ErrorDescription` і `TraceID` дістаньте через `errors.As`. `TraceID`
+дайте підтримці банку, якщо звертаєтеся до неї.
+
+## Еквайринг
+
+Код повертає `acquiring.Code(err)`. Для найчастіших є готові перевірки, наприклад
+`acquiring.IsNotFound(err)`.
+
+| Код | Що означає |
+|---|---|
+| `BAD_REQUEST`, `1001` | Запит неправильний |
+| `INVALID_MERCHANT_PAYM_INFO` | Помилка в даних замовлення `MerchantPaymInfo` |
+| `FORBIDDEN` | Неправильний токен |
+| `NOT_FOUND`, `1004` | Рахунку чи іншого об’єкта немає |
+| `TMR` | Забагато запитів |
+| `ORDER_IN_PROGRESS` | Суму на QR-касі саме оплачують |
+| `HOLD_INVOICE_NOT_FINALIZED` | Гроші зарезервовано, але ще не списано |
+| `WRONG_CANCEL_AMOUNT` | Неправильна сума повернення, або гроші вже повернено. Перевірте `CancelList`. |
+| `CANCEL_NOT_AVAILABLE` | Цю оплату не можна повернути |
+| `TOKEN_NOT_FOUND` | Збереженої картки немає |
+| `INTERNAL_ERROR` | Збій у банку |
+
+## corp-api
+
+Код лежить у полі `ErrorCode` помилки `*monobank.APIError`.
+
+| Код | Що означає |
+|---|---|
+| `VALIDATION_ERROR` | Поле порожнє або має неправильний вигляд |
+| `BAD_REQUEST` | Запит неправильний |
+| `WEBHOOK_TOKEN_UNREACHABLE` | Банк не дістався до вашої адреси токенів |
+| `WEBHOOK_TOKEN_UNAUTHORIZED` | Ваша адреса токенів відповіла `401` або `403` |
+| `WEBHOOK_TOKEN_INVALID_RESPONSE` | У відповіді вашої адреси немає `access_token` |
+
+Константи з цими кодами є в пакетах `acquiring` (`Code…`) та `business` (`ErrCode…`).
+
+## API провайдерів, частини й Open Banking
+
+- `corporate.AuthReasonOf(err)` пояснює `401`: клієнт ще не відповів, відмовив чи забрав доступ.
+- `*installment.APIError` має статус і текст банку.
+- `openbanking.Messages(err)` повертає всі повідомлення з відповіді.
+
+Банк може додати нові коди, тож завжди лишайте гілку для невідомого.

@@ -1,0 +1,81 @@
+---
+title: "monobank SDK for Rust and Go: which to choose"
+description: "monobank-rs and go-monobank-sdk: two unofficial SDKs covering the same monobank APIs. What they share, where they differ, how to pick for your stack."
+sidebar:
+  label: "Rust and Go"
+counterpart: rust-and-go
+ogImage: pair
+---
+
+import Only from '~/components/Only.astro';
+import Picture from '~/components/Picture.astro';
+import { pageUrl, sitePath } from '~theme/here.mjs';
+import passingLight from '~/assets/brand/passing-air-bare-light.svg';
+import passingDark from '~/assets/brand/passing-air-bare-dark.svg';
+
+There are two SDKs for the monobank API, and both are complete:
+
+<Only site="rust">
+
+- **monobank-rs** for Rust: this site and the [repository](https://github.com/OlexiyOdarchuk/monobank-rs).
+- **go-monobank-sdk** for Go: <a href={pageUrl('go', 'en')}>documentation</a> and the
+  [repository](https://github.com/OlexiyOdarchuk/go-monobank-sdk).
+
+</Only>
+<Only site="go">
+
+- **go-monobank-sdk** for Go: this site and the [repository](https://github.com/OlexiyOdarchuk/go-monobank-sdk).
+- **monobank-rs** for Rust: <a href={pageUrl('rust', 'en')}>documentation</a> and the
+  [repository](https://github.com/OlexiyOdarchuk/monobank-rs).
+
+</Only>
+
+<figure class="mono-figure">
+  <Picture light={passingLight} dark={passingDark} alt="Ferris the crab and the Go gopher passing a payment card to each other" width={720} />
+</figure>
+
+## What they share
+
+- **The same bank APIs.** The personal API and the public endpoints, acquiring, the
+  providers API, corp-api, Покупка частинами, Open Banking.
+- **The same rules.** Money as integer minor units, every webhook's signature checked, no
+  tokens or personal data in logs, the limits of each endpoint, retries that never repeat
+  a payment.
+- **The same facts about the bank**, each with the date it was checked: where the bank
+  behaves differently from its spec, and which limits really apply.
+- **An Agent Skill for each language** with the same rules. See <a href={sitePath('use-with-ai', 'en')}>AI assistants</a>.
+- **The same guides.** When a guide exists on both sites, the **Rust | Go** switch takes
+  you from one to the other.
+
+## Where they differ
+
+Each SDK is written the way its language expects.
+
+| | Rust: monobank-rs | Go: go-monobank-sdk |
+|---|---|---|
+| Concurrency | `async`/`await` on tokio | Plain calls with `context.Context`, concurrency with goroutines |
+| Adding an API | One crate, `monobank`, a feature per API | A package per API |
+| Money | `Money`: minor units and a currency; arithmetic returns `Result` | `money.Money`: minor units and a currency code; `Add` returns an `error` |
+| Errors | One `enum Error`, taken apart with `match` | `error` values, checked with `errors.Is` and `errors.As` |
+| Webhooks | A `Receiver` for any framework, ready handlers for axum and actix-web | An `http.Handler` for `net/http` and the frameworks built on it |
+
+## How to choose
+
+- **The language of your service.** A Rust service takes monobank-rs, a Go service takes
+  go-monobank-sdk. A separate process in another language for one SDK is rarely worth it.
+- **The concurrency model.** If your app already runs on tokio (axum, actix-web), the SDK
+  fits into the same runtime. If you write goroutines and `net/http`, the Go SDK works the
+  same way.
+- **What you want from the compiler.** Rust catches more at build time: an account id
+  cannot be mixed up with a jar id because they are different types, and a `match` on an
+  error reminds you of every variant. Go has less ceremony and faster builds.
+- **Your team.** Pick the language your team will still maintain in a year.
+
+Moving from one SDK to the other is easy: the calls and their behaviour are mostly the same, and
+whatever you learned about the bank on one site holds on the other.
+
+## Moving between the sites
+
+The **Rust | Go** switch in the header opens the same page on the other site when it
+exists, and the home page otherwise. Both sites have Ukrainian and English versions, and
+the switch keeps your language.

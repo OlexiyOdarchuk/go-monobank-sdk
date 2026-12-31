@@ -1,0 +1,56 @@
+---
+title: "A monobank webhook in Go: messages about new operations"
+description: "How to get messages about new operations on a monobank card: a webhook handler that checks the signature, registering the address, repeated events."
+sidebar:
+  order: 6
+  label: "Webhook"
+counterpart: guides/personal/webhooks
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** learning about every payment in or out at once, without asking for the statement all the time.
+
+**What you need:** a [personal token](https://api.monobank.ua/) and a server with an `https` address that can be reached
+from the internet.
+
+## 1. Write the handler
+
+<Example example="examples/site/webhook_test.go#handler" />
+
+The handler checks the bank's signature, reads the event and skips repeats itself. `save` is yours: write the
+operation to a database or a queue. The bank waits **5 seconds** for the answer, so do long work later.
+
+## 2. Run the server
+
+<Example example="examples/site/webhook_test.go#serve" />
+
+The address must be one that cannot be guessed: add at least 32 random characters at the end and keep it
+out of logs. Events of a card that somebody shared with you come here too. If you need only certain
+accounts, list them in `Options.Accounts`.
+
+## 3. Give the address to the bank
+
+Start the server first, then call:
+
+<Example example="examples/site/webhook_test.go#register" />
+
+A token has one webhook address: a new one replaces the old one. `DeleteWebHook` turns the webhook off. If
+several programs need the events, run a [relay](/go/en/guides/personal/webhook-relay/).
+
+The whole program:
+[`examples/webhook`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/webhook/main.go).
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The server was late or answered with an error | The bank repeats after 60 and then after 600 seconds. After three failures it turns the webhook off. |
+| Events have stopped | Compare `ClientInfo().WebHookURL` with your address. If it is empty, register it again. |
+| There were operations while the webhook was down | Read them from the [statement](/go/en/guides/personal/statements/). |
+| The handler answers `401` | The request was not signed with the bank's key. Check that a proxy does not change the body. |
+| The handler answers `503` | It has not got the bank's key yet. `Warm` checks that at the start. |
+| An operation came again after a restart | The process remembers the repeats. To keep them for good, set `Options.Dedup` with your database. |

@@ -1,0 +1,25 @@
+---
+// A picture with one variant per theme and no plate behind it: the light variant (black
+// card) shows on the light theme, the dark variant (white card) on the dark one.
+// `mono-light-only` and `mono-dark-only` (theme/starlight.css) switch them with the theme;
+// the hidden one is `display: none`, so a screen reader reads the alt text once. Starlight's
+// own `light:sl-hidden` is in a cascade layer, so any page rule that sets `display` on an
+// image would beat it; these classes are not layered.
+//
+//     <Picture light={lightSvg} dark={darkSvg} alt="..." width={720} />
+import type { ImageMetadata } from 'astro';
+import { Image } from 'astro:assets';
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  alt: string;
+  width: number;
+  class?: string;
+}
+
+const { light, dark, alt, width, class: className } = Astro.props;
+---
+
+<Image src={light} alt={alt} width={width} class:list={['mono-light-only', className]} />
+<Image src={dark} alt={alt} width={width} class:list={['mono-dark-only', className]} />

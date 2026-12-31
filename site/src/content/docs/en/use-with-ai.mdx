@@ -1,0 +1,52 @@
+---
+title: "Write monobank code with an AI: an Agent Skill for Go"
+description: "How to give Claude Code, Codex, Cursor or another assistant the rules and examples of go-monobank-sdk, so that it does not invent methods."
+sidebar:
+  label: "AI assistants"
+counterpart: use-with-ai
+---
+
+An assistant knows little about monobank and is quick to invent names of methods. Give it the Agent Skill: short rules
+and examples that CI checks.
+
+## Install the skill
+
+Run this in the root of your project:
+
+```sh
+curl -fsSLO https://monobank.ishawyha.dev/go/monobank-skill.zip
+mkdir -p .claude/skills && unzip monobank-skill.zip -d .claude/skills
+rm monobank-skill.zip
+```
+
+Claude Code reads `.claude/skills`. For tools that read `.agents/skills`, change the folder in the command. To update the
+skill, delete the folder `monobank` and run it again.
+
+## Or add rules to AGENTS.md
+
+For assistants without skills, add this to `AGENTS.md`, `CLAUDE.md` or the rules file of your tool:
+
+```md
+## monobank
+This project calls the monobank APIs through github.com/OlexiyOdarchuk/go-monobank-sdk/v2.
+Read https://monobank.ishawyha.dev/go/llms.txt before writing code against it.
+Money is money.Money (integer minor units), never float64. Verify every webhook.
+After a write fails, ask monobank.MayHaveBeenDone(err) before repeating it.
+Never log tokens or personal data. Check names with go doc; do not guess them.
+```
+
+## The documentation as plain text
+
+| File | What is in it |
+|---|---|
+| [`llms.txt`](/go/llms.txt) | A list of the pages with descriptions |
+| [`llms-small.txt`](/go/llms-small.txt) | The pages without the additional ones |
+| [`llms-full.txt`](/go/llms-full.txt) | All pages |
+
+## Check the result
+
+- Do not paste a real token into a chat. Let the program read it from an environment variable.
+- Ask it to start from a ready [example](https://github.com/OlexiyOdarchuk/go-monobank-sdk/tree/main/examples).
+- Run `go vet ./...` and the tests: an invented method does not compile.
+- Read the code that deals with money and webhooks yourself. Check that the amount is compared with the order and that a payment is
+  not repeated blindly.

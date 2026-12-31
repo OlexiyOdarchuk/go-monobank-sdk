@@ -1,0 +1,38 @@
+---
+title: "Платіж через Open Banking monobank на Go"
+description: "Як ліцензованому надавачу створити переказ з рахунку клієнта, отримати його підтвердження й дізнатися, чи гроші списано."
+sidebar:
+  order: 2
+  label: "Платіж"
+counterpart: guides/openbanking/payment
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**Для чого:** клієнт платить зі свого рахунку на IBAN, а ви створюєте платіж і показуєте його стан.
+
+**Що потрібно:** [клієнт із сертифікатом QWAC](/go/guides/openbanking/accounts/#1-створіть-клієнт).
+
+## Створіть платіж і перевірте стан
+
+<Example example="examples/site/openbanking_test.go#payment" />
+
+Сума записується рядком у гривнях із крапкою: `"100.02"`. IBAN пишіть без пробілів. `CreditTransfers` це
+звичайний переказ, `InstantCreditTransfers` миттєвий.
+
+Відправте клієнта на отримане посилання. Якщо воно порожнє, клієнт підтверджує платіж у застосунку банку.
+
+Стан запитуйте, доки `status.TransactionStatus.IsFinal()` не поверне `true`. Гроші списано, коли
+`IsDebited()` повертає `true`.
+
+## Якщо щось пішло не так
+
+| Що сталося | Що зробити |
+|---|---|
+| `monobank.MayHaveBeenDone(err)` після `CreatePayment` | Платіж міг зареєструватися. Не створюйте його вдруге автоматично. Без підтвердження клієнта гроші не рухаються. |
+| `openbanking.AcceptedError` | Банк прийняв платіж, але відповідь неповна. Візьміть `PaymentID` з результату, якщо він є. |
+| `openbanking.ErrInvalidRequest` | Запит не надіслано. У тексті названо поле, яке треба виправити. |
+| Клієнт передумав | Поки платіж не виконано, його скасовує `CancelPayment`. |

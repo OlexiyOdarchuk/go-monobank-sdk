@@ -1,0 +1,55 @@
+---
+title: "Рахунки клієнтів monobank з їхньої згоди: API провайдерів на Go"
+description: "Як сервісу обліку чи бюджету попросити клієнта monobank про доступ, дочекатися згоди й прочитати його рахунки та виписку."
+sidebar:
+  order: 1
+  label: "Доступ до рахунків клієнта"
+counterpart: guides/corporate/client-access
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**Для чого:** сервіс, яким користуються інші люди, наприклад облік чи бюджет, читає їхні рахунки, коли
+вони це дозволили. Для власних рахунків досить [персонального токена](/go/guides/personal/client-info/).
+
+**Що потрібно:** реєстрація провайдера в банку й ключ компанії. Токена тут немає: кожен запит
+підписує ваш приватний ключ.
+
+## 1. Створіть ключ і клієнт
+
+```sh
+openssl ecparam -name secp256k1 -genkey -noout -out private.pem
+openssl ec -in private.pem -pubout -out public.pem   # цей файл надішліть банку в заявці
+```
+
+<Example example="examples/site/corporate_test.go#client" />
+
+## 2. Попросіть клієнта про доступ
+
+<Example example="examples/site/corporate_test.go#access" />
+
+Посилання покажіть як кнопку на телефоні або QR-код на комп’ютері. `PermSt` просить виписку фізособи,
+`PermPI` ім’я клієнта, а для рахунків ФОП є `PermFOP`. Просіть лише те, що вам потрібно. Запит, на який не
+відповіли, банк видаляє через 24 години.
+
+## 3. Прочитайте виписку
+
+<Example example="examples/site/corporate_test.go#read" />
+
+Рахунки клієнта повертає `ClientInfo(ctx, requestID)`. Якщо доступу до балансу немає, поле
+`HasBalance` дорівнює `false`, тож не показуйте нуль.
+
+Повна програма:
+[`examples/corporate`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/corporate/main.go).
+
+## Якщо щось пішло не так
+
+| Що сталося | Що зробити |
+|---|---|
+| Клієнт відмовив | Банк не надсилає повідомлення про це. `CheckAuth` поверне причину `AuthReasonRejected`. Щоб спитати знову, створіть новий запит. |
+| Раніше доступ був, а тепер `401` | Згода діє 90 днів, і клієнт може забрати її раніше. Причину скаже `corporate.AuthReasonOf(err)`. |
+| Банк не приймає підпис | Перевірте, чи ключ той самий, що в заявці, і чи точний годинник сервера. |
+| `auth.ErrDecodePrivateKey` | Файл не є приватним ключем secp256k1 або зашифрований. |

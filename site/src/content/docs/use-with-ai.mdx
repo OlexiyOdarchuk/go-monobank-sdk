@@ -1,0 +1,53 @@
+---
+title: "Як писати код для monobank зі ШІ: Agent Skill для Go"
+description: "Як дати Claude Code, Codex, Cursor чи іншому асистенту правила й приклади go-monobank-sdk, щоб він не вигадував методів і не забував перевіряти підпис."
+sidebar:
+  label: "ШІ-асистенти"
+counterpart: use-with-ai
+---
+
+Асистент знає про monobank мало й охоче вигадує назви методів. Дайте йому Agent Skill: короткі правила
+й приклади, які перевіряє CI.
+
+## Встановіть skill
+
+Виконайте в корені свого проєкту:
+
+```sh
+curl -fsSLO https://monobank.ishawyha.dev/go/monobank-skill.zip
+mkdir -p .claude/skills && unzip monobank-skill.zip -d .claude/skills
+rm monobank-skill.zip
+```
+
+Claude Code читає `.claude/skills`. Для інструментів, які читають `.agents/skills`, замініть теку в
+команді. Щоб оновити skill, видаліть теку `monobank` і повторіть.
+
+## Або додайте правила до AGENTS.md
+
+Для асистентів без підтримки skills додайте це до `AGENTS.md`, `CLAUDE.md` чи файлу правил свого
+інструмента:
+
+```md
+## monobank
+This project calls the monobank APIs through github.com/OlexiyOdarchuk/go-monobank-sdk/v2.
+Read https://monobank.ishawyha.dev/go/llms.txt before writing code against it.
+Money is money.Money (integer minor units), never float64. Verify every webhook.
+After a write fails, ask monobank.MayHaveBeenDone(err) before repeating it.
+Never log tokens or personal data. Check names with go doc; do not guess them.
+```
+
+## Документація простим текстом
+
+| Файл | Що в ньому |
+|---|---|
+| [`llms.txt`](/go/llms.txt) | Зміст з описом сторінок |
+| [`llms-small.txt`](/go/llms-small.txt) | Сторінки без додаткових |
+| [`llms-full.txt`](/go/llms-full.txt) | Усі сторінки англійською |
+
+## Перевіряйте результат
+
+- Не вставляйте справжній токен у чат. Хай програма читає його зі змінної середовища.
+- Попросіть почати з готового [прикладу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/tree/main/examples).
+- Запустіть `go vet ./...` і тести: вигаданий метод не збереться.
+- Код, що стосується грошей і вебхуків, прочитайте самі. Перевірте, чи сума звіряється із замовленням і чи
+  оплата не повторюється наосліп.

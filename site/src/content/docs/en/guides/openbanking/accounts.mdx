@@ -1,0 +1,52 @@
+---
+title: "monobank Open Banking in Go: consent, accounts and balances"
+description: "How a licensed provider connects to monobank Open Banking with a QWAC certificate, gets a customer's consent and reads their accounts."
+sidebar:
+  order: 1
+  label: "Consent and accounts"
+counterpart: guides/openbanking/accounts
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** a licensed payment service provider reads a customer's accounts with their consent.
+
+**What you need:** a QWAC certificate and its private key. There is no token: the bank knows you by the certificate. Without a
+licence look at the [providers API](/go/en/guides/corporate/client-access/).
+
+## 1. Create a client
+
+<Example example="examples/site/openbanking_test.go#client" />
+
+The example works with the bank's test server. The bank itself issues the test certificate: send a request with
+`openbanking.NewSandbox().RequestTestCertificate` and learn the decision with `TestCertificateStatus`.
+
+## 2. Get the customer's consent
+
+<Example example="examples/site/openbanking_test.go#consent" />
+
+`customerIP` is the address of the customer, not of your server. The bank requires it.
+
+## 3. Read the accounts
+
+<Example example="examples/site/openbanking_test.go#accounts" />
+
+`TransactionsAll` gives the operations of an account. `FrequencyPerDay` in the consent limits how many times a day you
+read the data without the customer, so count the requests yourself.
+
+The whole program:
+[`examples/openbanking`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/openbanking/main.go).
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| A TLS error instead of an answer | The bank did not accept the certificate. Add the intermediate certificates to `CertPEM` and check that it is for this environment. |
+| The consent was rejected or has ended | `ConsentStatus` tells what happened. Ask for a new consent. |
+| `openbanking.ErrUnreadableRow` | One account could not be read, the others came together with the error. |
+| The bank refused | `openbanking.Messages(err)` gives all the reasons. |
+
+When a customer leaves the service, take the consent back with `RevokeConsent`.

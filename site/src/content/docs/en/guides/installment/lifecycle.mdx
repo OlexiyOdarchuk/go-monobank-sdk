@@ -1,0 +1,53 @@
+---
+title: "The state of an installment order: consent, refusal, return"
+description: "Which states an order of monobank's installments has, how to receive messages about them in Go and how to return the money for goods."
+sidebar:
+  order: 2
+  label: "States and returns"
+counterpart: guides/installment/lifecycle
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** learning that the buyer agreed or declined, and handing over the goods in time.
+
+## Receive messages
+
+Give the address in `ResultCallback` when you [create an order](/go/en/guides/installment/order/), and put the
+handler there:
+
+<Example example="examples/site/installment_test.go#callback" />
+
+The handler checks the signature with the store's secret. In `changed` put the order id into a queue, and call `handOver`
+from the previous page later: it makes several requests to the bank.
+
+A message has no time in it, so the state is read again with `OrderState` before the goods are handed over.
+
+## What a state means
+
+| `State` | `OrderSubState` | What to do |
+|---|---|---|
+| `IN_PROCESS` | `WAITING_FOR_CLIENT` | Wait for the buyer's answer |
+| `IN_PROCESS` | `WAITING_FOR_STORE_CONFIRM` | Hand over the goods and call `ConfirmOrder` |
+| `SUCCESS` | `ACTIVE` | The order is in force, the buyer pays the parts |
+| `SUCCESS` | `DONE` | The buyer has paid everything |
+| `SUCCESS` | `RETURNED` | The goods were returned |
+| `FAIL` | any | There will be no sale. The reason is in `OrderSubState`. |
+
+A returned order is `SUCCESS` too, so check `state.IsPaid()`.
+
+## Cancel or return
+
+- The goods are not there, and the buyer has already agreed: `RejectOrder`.
+- The buyer returned the goods: `ReturnOrder` with the amount and your own number of the return, `StoreReturnID`.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| No message came | Ask `OrderState` in a few minutes. |
+| The handler answers `401` | The secret is of another store or another environment. |
+| `ReturnOrder` got no answer | Do not repeat it at once. Read `OrderData` and compare `ReverseList` with your own returns. |

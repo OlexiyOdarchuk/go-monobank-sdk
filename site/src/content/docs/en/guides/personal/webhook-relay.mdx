@@ -1,0 +1,61 @@
+---
+title: "One monobank webhook for several programs: a relay in Go"
+description: "How to pass monobank webhook events on to several programs, filter them by account or amount, and give a program a limited key instead of the token."
+sidebar:
+  order: 7
+  label: "Webhook relay"
+counterpart: guides/personal/webhook-relay
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+**What it is for:** the bank takes only one webhook address for a token. A relay gets the events there and passes each
+of your programs the ones it needs.
+
+<NextRelease />
+
+**What you need:** a [personal token](https://api.monobank.ua/) and a server with an `https` address, as for an
+ordinary [webhook](/go/en/guides/personal/webhooks/).
+
+## Pass events on to your programs
+
+<Example example="examples/site/webhook_test.go#relay" />
+
+A program gets the body of the event and its signature just as the bank sent them. So it checks them with
+the usual webhook handler and the bank's key. `Filter` picks events by account, direction, amount,
+currency or category.
+
+When you stop, call `r.Shutdown(ctx)` before you stop the server: the relay then has time to deliver the events that
+wait in its queue. The queue is in memory.
+
+## Give a program a key instead of the token
+
+A program that should not have the token can register itself. Turn on the relay's HTTP API:
+
+<Example example="examples/site/webhook_test.go#relay-api" />
+
+Issue a key. `Scope` limits what the program can get at all:
+
+<Example example="examples/site/jar_test.go#relay-key" />
+
+With this key the program talks to the relay as it would to the bank:
+
+<Example example="examples/site/webhook_test.go#relay-client" />
+
+While it registers, the relay sends the program a `GET` that it must answer with `200`, so start the program
+first. A program without a public address can fetch the events itself: `GET /relay/v1/events/next`.
+
+Connect applications to one relay directly, not through a chain of relays.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| A program did not answer | The relay repeats after 60 and after 600 seconds, then calls `OnError`. What was missed is in the [statement](/go/en/guides/personal/statements/). |
+| An event was not passed on: it is not known whose account it is | The relay has just asked for the list of accounts. Add the ids of your accounts and jars to `Options.Accounts`. |
+| `relay.ErrStateFileInUse` | Another process has the state file. Stop it: one relay works with the file. |
+| A key is no longer needed | `RevokeKey` turns off the key and its addresses. |
+
+A program sees personal data in an event: the payer's name, the comment, the balance. Tell that to whoever runs
+it.

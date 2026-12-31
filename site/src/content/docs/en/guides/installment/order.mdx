@@ -1,0 +1,62 @@
+---
+title: "Sell in installments: monobank's Покупка частинами in Go"
+description: "How to offer a buyer to pay in parts: create an order in the test environment, wait for the consent, hand over the goods and confirm."
+sidebar:
+  order: 1
+  label: "Installment order"
+counterpart: guides/installment/order
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** the buyer pays in parts, and the shop gets the full price.
+
+**What you need:** a store id and a secret from the bank. To try it, there is a public test environment: its
+credentials are in the [bank's documentation](https://u2-demo-ext.mono.st4g3.com/docs/index.html).
+
+## 1. Create a client
+
+<Example example="examples/site/installment_test.go#client" />
+
+## 2. Create an order
+
+<Example example="examples/site/installment_test.go#create" />
+
+`AvailablePartsCount` lists into how many parts the price can be divided: from 3 to 25. The buyer chooses in the
+monobank app and agrees.
+
+`store.ValidateClient(ctx, phone)` tells beforehand whether the buyer has monobank.
+
+## 3. Hand over the goods and confirm
+
+<Example example="examples/site/installment_test.go#handover" />
+
+First wait until the buyer agrees. A [message from the bank](/go/en/guides/installment/lifecycle/) or
+`OrderState` tells that.
+
+## Try different answers
+
+In the test environment the answer depends on the last digit of the phone:
+
+| The phone ends in | What happens |
+|---|---|
+| `1` | The order is approved |
+| `2` | The buyer does not answer |
+| `3` | A refusal: the limit is too low |
+| `4` | The buyer agreed, the bank waits for the shop |
+
+The program
+[`examples/installment`](https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/examples/installment/main.go)
+goes the whole way.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The answer was lost | Repeat with the same `StoreOrderID`: there will be no second order. |
+| `*installment.APIError` with a 4xx status | The bank refused. The reason is in the text of the error. |
+| An error before sending | The SDK checks the phone, the amount and the basket. The name of the error, such as `ErrInvalidPhone`, tells what to correct. |
+| `ConfirmOrder` got no answer | Read `OrderState`: the order may be confirmed already. |

@@ -1,0 +1,56 @@
+---
+title: "monobank accounts, balance and jars through the API in Go"
+description: "How a Go program reads a card balance, the list of accounts, IBANs and your own jars with a personal monobank token, and what to do about 403 and 429."
+sidebar:
+  order: 2
+  label: "Accounts and balance"
+counterpart: guides/personal/client-info
+---
+
+import Example from '~/components/Example.astro';
+import NextRelease from '~/components/NextRelease.astro';
+
+<NextRelease />
+
+**What it is for:** showing your own balance, finding an account, or learning the id of a jar.
+
+**What you need:** a token from [api.monobank.ua](https://api.monobank.ua/). It opens only the accounts
+of the person who created it.
+
+## Read the accounts
+
+<Example example="examples/site/personal_test.go#accounts" />
+
+Create the client like this: `personal.New(os.Getenv("MONO_TOKEN"))`.
+
+The answer also has:
+
+- `Accounts`: accounts with the balance, currency, card type and IBAN;
+- `Jars`: your jars with the title, the balance and the goal;
+- `WebHookURL`: the address the bank sends events to, if you have set one;
+- `ManagedClients`: FOP (sole trader) accounts that somebody shared with you as their accountant.
+
+To take a certain account, look for its `AccountID` or `IBAN`, not for its place in the list: the bank
+decides the order. `info.Account(id)` and `info.Jar(id)` find an account and a jar by id.
+
+## Do not ask more than once a minute
+
+The bank allows one such request in 60 seconds. Keep the answer and read from it. If the requests are spread over
+the program, a limiter makes them wait for their turn:
+
+<Example example="examples/site/personal_test.go#limiter" />
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `monobank.ErrForbidden` (403) or `ErrUnauthorized` (401) | The token is wrong or was replaced. Create a new one. |
+| `monobank.ErrTooManyRequests` (429) | Less than a minute has passed since the last request. Wait. |
+| `400`, `IsVPNBlocked()` | The bank takes your address for a VPN or a hosting provider. Try another network. |
+| The balance is zero and `HasBalance` is `false` | The bank did not send a balance. Show "unknown", not zero. |
+
+The answer has your name, IBANs and card numbers. The SDK hides them in logs, but `json.Marshal`
+writes them in full.
+
+Next: the [statement of an account](/go/en/guides/personal/statements/) and
+[messages about new operations](/go/en/guides/personal/webhooks/).
