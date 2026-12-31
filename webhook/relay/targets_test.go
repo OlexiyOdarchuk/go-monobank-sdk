@@ -143,6 +143,7 @@ func TestTargetPersistenceAndRollback(t *testing.T) {
 	fakeTargets(t, r)
 	key := issueForTarget(t, r, 1)
 	require.Equal(t, 200, call(t, r.APIHandler(), "POST", pathWebhook, key, hookBody).Code)
+	crash(r)
 	r = newAPIRelay(t, opts)
 	require.Len(t, r.Targets(), 1)
 	fakeTargets(t, r)
@@ -152,10 +153,12 @@ func TestTargetPersistenceAndRollback(t *testing.T) {
 		assert.GreaterOrEqual(t, rec.Code, 400)
 		assert.Equal(t, "tickets.example", r.Targets()[0].Host)
 	}
+	crash(r)
 	r = newAPIRelay(t, opts)
 	id, _ := parseKey(key)
 	require.NoError(t, r.RevokeKey(t.Context(), id))
 	assert.Empty(t, r.Targets())
+	crash(r)
 	assert.Empty(t, newAPIRelay(t, opts).Targets())
 }
 
@@ -348,6 +351,7 @@ func TestFailureAndRecoverySurviveRestart(t *testing.T) {
 		target := r.registrations(true)[0].target
 		target.inFlight = 1
 		r.finish(target, &job{attempts: 1}, outcome{kind: kind})
+		crash(r)
 		r = newAPIRelay(t, opts)
 		assert.Equal(t, kind == delivered, r.registrations(true)[0].target.failingSince.IsZero())
 	}
@@ -651,6 +655,7 @@ func TestStaticTargetsOverHTTP(t *testing.T) {
 	assert.JSONEq(t, `{"targets":[]}`, call(t, h, http.MethodGet, pathTargets, issueForTarget(t, r, 1), "").Body.String())
 	require.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, pathTargets+"/"+ts[0].ID, adminSecret, "").Code)
 	assert.Len(t, r.Targets(), 1)
+	crash(r)
 	assert.Equal(t, ts, build().Targets(), "targets from code are back, with their ids, after a restart")
 }
 
@@ -795,6 +800,7 @@ func TestAdoptionGoesOnAfterARestart(t *testing.T) {
 	fakeTargets(t, r)
 	b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook"}}
 	b.duringSwitch = func() {
+		crash(r)
 		next := newAPIRelay(t, opts) // what a process started now would hold
 		fakeTargets(t, next)
 		require.Len(t, next.Targets(), 1)
@@ -1554,6 +1560,7 @@ func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
 			again := base
 			again.StateFile = opts.StateFile
 			if bytes.Equal(state, file) { // not a change of the file
+				crash(r)
 				back := newAPIRelay(t, again)
 				assert.Contains(t, wantedHosts(back), held.Host)
 			}
@@ -1573,6 +1580,7 @@ func TestHeldBackTargetIsResumedOnceAllowed(t *testing.T) {
 			call(t, r.APIHandler(), http.MethodPost, pathTargets, adminSecret, `{"url":"`+url+`"}`).Code)
 	}
 	opts.MaxTargets = 1
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	h := r.APIHandler()
@@ -1617,6 +1625,7 @@ func TestHeldBackTargetRegisteredAgain(t *testing.T) {
 						pathTargets+"/"+r.Targets()[1].ID, key, `{"paused":true}`).Code)
 				}
 				opts.MaxTargets = 1
+				crash(r)
 				r = newAPIRelay(t, opts)
 				fakeTargets(t, r)
 				h := r.APIHandler()
@@ -1674,6 +1683,7 @@ func TestStoredTargetsWithoutASlotAreNotHeldBack(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path,
 		[]byte(strings.ReplaceAll(string(state), `"owner": "admin"`, `"owner": "account"`)), 0o600))
+	crash(r)
 	r = newAPIRelay(t, APIOptions{StateFile: path, AccountCheck: &AccountCheck{ClientID: ownerID}})
 	assert.Equal(t, []string{"t0.example", "t1.example", "t2.example"}, wantedHosts(r))
 }
@@ -1703,9 +1713,11 @@ func TestStoredTargetsOfAMissingCredentialAreHeldBack(t *testing.T) {
 	for _, owner := range []string{ownerAdmin, ownerAccount} {
 		require.NoError(t, os.WriteFile(opts.StateFile,
 			[]byte(strings.Replace(string(state), `"owner": "admin"`, `"owner": "`+owner+`"`, 1)), 0o600))
+		crash(r)
 		next := newAPIRelay(t, APIOptions{StateFile: opts.StateFile})
 		assert.Len(t, next.Targets(), 1)
 		assert.Empty(t, wantedHosts(next), owner)
+		crash(next)
 	}
 }
 
@@ -1722,6 +1734,7 @@ func TestAdoptionOfAHeldBackTargetIsRefused(t *testing.T) {
 	require.Len(t, r.Targets(), 2)
 	b.err = nil
 	opts.MaxTargets = 1
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), errTooManyTargets)
@@ -1743,6 +1756,7 @@ func TestHeldBackSlotTakesNoNewURL(t *testing.T) {
 	key := issueForTarget(t, r, 1)
 	require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
 	opts.MaxTargets = 1
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	rec := call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://new.example/"}`)
@@ -1771,6 +1785,7 @@ func TestOneSlotKeyReplacesItsTargetWhenFileHoldsMore(t *testing.T) {
 	require.NotEqual(t, string(state), edited, "the key's maxTargets is in the file")
 	require.NoError(t, os.WriteFile(opts.StateFile, []byte(edited), 0o600))
 
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	h := r.APIHandler()
@@ -1799,6 +1814,7 @@ func TestHeldBackTargetIsNotStoredTwice(t *testing.T) {
 	require.NotEqual(t, string(state), edited, "the key's maxTargets is in the file")
 	require.NoError(t, os.WriteFile(opts.StateFile, []byte(edited), 0o600))
 
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	h = r.APIHandler()
@@ -1813,6 +1829,7 @@ func TestHeldBackTargetIsNotStoredTwice(t *testing.T) {
 	assert.Equal(t, "https://one.example/", saved[0].URL)
 	assert.Equal(t, "https://two.example/", saved[1].URL)
 	held(t, r)
+	crash(r)
 	assert.Len(t, newAPIRelay(t, opts).Targets(), 2, "the state file loads again")
 }
 
@@ -1867,6 +1884,7 @@ func TestHeldBackTargetRegisteredAgainCountsFailuresAnew(t *testing.T) {
 				time.Sleep(25 * time.Hour)
 
 				opts.MaxTargets = 1
+				crash(r)
 				r = newAPIRelay(t, opts)
 				fakeTargets(t, r)
 				h = r.APIHandler()
@@ -1928,6 +1946,7 @@ func TestHeldBackTargetRegisteredAgainIsNotPausedInTheAnswer(t *testing.T) {
 			call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"`+url+`"}`).Code)
 	}
 	opts.MaxTargets = 1
+	crash(r)
 	r = newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	h = r.APIHandler()

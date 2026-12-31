@@ -1508,6 +1508,13 @@ pause or delete targets. Both the key scope and the target filter apply.
 A failed attempt after 24 hours of continuous failures removes a registered
 target, if at least three events could not be delivered to it in that time. The state file holds the targets' full URLs: keep it as a secret.
 
+One process at a time works with a state file: `relay.New` locks the file
+`<StateFile>.lock` beside it, waits up to 30 seconds for the previous process
+to end, and then returns `relay.ErrStateFileInUse`. In a deployment, stop the
+old process first (in Kubernetes, the `Recreate` strategy): if it is stopped
+only once the new one is ready, the new one does not start. The old process's
+`Shutdown` has to fit into these 30 seconds. Keep the file on a local disk.
+
 Once the ingress is live, `r.AdoptExisting(ctx, bankClient)` registers
 the previous webhook and switches the bank to the relay. An application
 that restores its URL can take the webhook back. Give it a relay key and

@@ -125,6 +125,7 @@ func TestRestartStartsTheCountOfLostEventsAnew(t *testing.T) {
 		require.NotNil(t, since)
 		time.Sleep(25 * time.Hour)
 
+		crash(r)
 		next := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: r.api.stateFile})
 		next.send = func(context.Context, *target, *forward) outcome { return *status }
 		sendTo(t, next, "4")

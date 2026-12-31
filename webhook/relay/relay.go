@@ -192,7 +192,9 @@ type Options struct {
 	// Forward or to the handler again.
 	//
 	// [New] may call it too, for a target in the state file that the
-	// options no longer allow, before it has returned the Relay. In that
+	// options no longer allow, and when no lock for the state file can be had
+	// (see "One process at a time" in the package documentation), before it
+	// has returned the Relay. In that
 	// call the hook must not use the Relay it is being built for, not even
 	// in a goroutine: let it signal one that stops the Relay once New has
 	// returned.
@@ -297,8 +299,11 @@ type Relay struct {
 }
 
 // New checks opts and returns a Relay. It starts no goroutines: those
-// start with the first event for a target. Its only I/O is reading
-// [APIOptions.StateFile].
+// start with the first event for a target. Its only I/O is locking and
+// reading [APIOptions.StateFile], once the options are checked. While
+// another process has that file New waits, up to 30 s, and then fails with
+// [ErrStateFileInUse]. It has no context: a signal that the program catches
+// does not end that wait.
 //
 // It fails with [ErrInvalidTarget] for a target URL that is not an
 // absolute URL with a host, has user information or a fragment, or is
@@ -760,8 +765,9 @@ func incomingHops(h http.Header) (int, bool) {
 // events waiting to be pulled are dropped and reported per key. Changes of
 // keys and targets are refused from now on with [webhook.ErrShuttingDown],
 // 503 over HTTP. Shutdown waits for one that is being saved, even past ctx:
-// once it returns, the state file is not written again, so the next process
-// may have it.
+// then the state file is not written again, and its lock is given up: the
+// next process may have it. A Shutdown that returned at the end of its own
+// ctx, while another call was at work, has not given it up.
 //
 // Call it before http.Server.Shutdown, which does not wait for the
 // relay. A second call waits for the first to end (or for its own ctx),
@@ -821,8 +827,8 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	r.client.CloseIdleConnections()
 	if r.api != nil {
 		// Later ones are refused, so the state file is not written after
-		// this.
-		r.api.waitForChange()
+		// this, and the next process may have it.
+		r.api.endChanges()
 		if r.api.check != nil {
 			r.api.check.stop()
 		}

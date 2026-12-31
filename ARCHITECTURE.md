@@ -1458,6 +1458,29 @@ Changes of keys and targets are refused once `Shutdown` was called, checked unde
 lock (a revocation also before it holds anything), and `Shutdown` waits for the one that has
 the lock, so the state file is not written after it returns.
 
+One relay at a time has a state file (`statelock.go`). `New`, once the options are checked and
+before it reads anything, locks `<StateFile>.lock` (`flock`, or `LockFileEx` on Windows): the
+state file itself is replaced at each save and cannot carry the lock. A relative path is made
+absolute before that, once, so a program that changes its working directory later still saves to
+the file it has locked. The path is not cleaned,
+so the system finds the directory as it does for the rename of a save. The attempts do not block and
+are 100 ms apart, on the goroutine that called `New`, so nothing is left behind after the 30 s
+(the same in monobank-rs). `Shutdown` gives the lock up while it holds the change lock, after the
+workers have ended: that is the last moment at which anything may write. A `Shutdown` that returns
+early, because another one is at work, does not give it up, and a `New` that fails later does.
+The end of the process frees it in any case; a child process does not inherit it. The lock file is
+never deleted: one that waits has it open, and the next would lock another file.
+
+| The system answers | `New` |
+|---|---|
+| Somebody has the lock (also `EACCES` of `flock`, from the SMB client of Linux, and a sharing violation on Windows) | tries again, after 30 s `ErrStateFileInUse` |
+| The lock file exists, and no open mode is permitted, or only reading where a lock needs writing (`EBADF` on NFS) | `ErrStateFileInUse` at once, which also wraps `fs.ErrPermission` |
+| The lock file cannot be created | one warning to `OnError`, works without a lock |
+| Anything else: no such lock in the file system or the system | the same warning |
+
+A failed creation is followed by another look, because the file may have appeared meanwhile.
+Solaris, AIX, Plan 9, js and wasip1 have no such lock in `syscall`, and no lock file is made there.
+
 Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
 names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
 events with its own relay key. The wire is the same as in monobank-rs; the package
@@ -1614,7 +1637,8 @@ events a mailbox dropped, the queue of a removed or paused target), the caller o
 `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state file directory that could not be synced,
 the queues and mailbox events of a key that is gone, the queue of a removed or paused
 target), the
-caller of `New` (a stored target the options no longer allow; the Relay is not returned yet),
+caller of `New` (a stored target the options no longer allow, a state file used without a lock; the
+Relay is not returned yet),
 or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a callback
 that blocks inside a worker or an `attempt` keeps that goroutine alive, so `Shutdown` keeps
 waiting for it even after its context has ended; a callback there that itself waits for

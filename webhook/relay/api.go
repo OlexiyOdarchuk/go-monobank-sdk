@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,8 +97,14 @@ type APIOptions struct {
 	// URLs. [New] reads it, makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
-	// path is replaced by a regular file. One process per state file: two
-	// relays sharing it overwrite each other, and the last write wins.
+	// path is replaced by a regular file. A relative path is made absolute
+	// once, in [New], which fails if the working directory is unknown.
+	//
+	// One relay at a time has the file: [New] locks the file with the same
+	// name and ".lock" beside it, waits up to 30 s for another process or
+	// relay to end, and then fails with [ErrStateFileInUse]. Stop the old
+	// process before, or while, the new one starts: see "One process at a
+	// time" in the package documentation. Keep the file on a local disk.
 	//
 	// A target in it that the options no longer allow (IngressURL,
 	// AllowPrivateTargets or MaxTargets changed, or its owner's credential
@@ -237,6 +244,10 @@ type api struct {
 	warnings []error
 	// write replaces the state file; a field so tests can slow it down.
 	write func(path string, data []byte) error
+	// lock is the open lock file of the state file, nil without one. It is
+	// held here until the last write is over (see endChanges): a file that
+	// nothing refers to is closed, and its lock lost. Guarded by changing.
+	lock *os.File
 }
 
 // mappedRange is the first address of ::ffff:0:0/96. A prefix not written
@@ -265,7 +276,7 @@ func checkIngressURL(raw string) error {
 	return err
 }
 
-// newAPI checks o and reads the state file. static are the targets from
+// newAPI checks o, and then locks and reads the state file. static are the targets from
 // code, which the API lists and may change until the process ends.
 func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
@@ -368,12 +379,8 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 	}
 	a.keys = make(map[string]*apiKey)
 	if a.stateFile != "" {
-		keys, stored, err := loadState(a.stateFile)
-		if err != nil {
-			return nil, err
-		}
-		a.keys = keys
-		if err := a.restoreTargets(stored); err != nil {
+		// Last: the options are checked before the wait for the lock.
+		if err := a.openState(); err != nil {
 			return nil, err
 		}
 	}

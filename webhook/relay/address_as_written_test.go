@@ -148,6 +148,7 @@ func TestStateFileKeepsAnAddressThatMayBeReadAsAnother(t *testing.T) {
 
 			var log errs
 			opts.IngressURL = "https://relay.example/hook"
+			crash(r)
 			r, err = New(Options{Accounts: []string{"jar"}, OnError: log.add, API: &opts})
 			require.NoError(t, err)
 

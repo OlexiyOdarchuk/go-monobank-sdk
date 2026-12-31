@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -142,6 +143,64 @@ func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	return keys, st.Targets, nil
 }
 
+// absolutePath fixes a relative path to the working directory of now, so
+// that a later change of it moves neither the saves nor the lock.
+func absolutePath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("%w: the path is relative and the working directory is unknown: %w", errState, withoutPath(err))
+	}
+	if runtime.GOOS == "windows" {
+		// Also for a path relative to a drive, such as C:relay.json.
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", fileError(err)
+		}
+
+		return abs, nil
+	}
+
+	// Not filepath.Abs, which cleans: "link/../relay.json" would be another
+	// file when link is a symbolic link.
+	return dir + string(filepath.Separator) + path, nil
+}
+
+// openState locks the state file and puts what it holds in memory. Nothing
+// of it is read before the lock is held: the process that has it may still
+// write. Without a lock to be had, the relay works as if alone, with one
+// warning.
+func (a *api) openState() (err error) {
+	a.stateFile, err = absolutePath(a.stateFile)
+	if err != nil {
+		return err
+	}
+	a.lock, err = lockStateFile(a.stateFile)
+	if errors.Is(err, ErrStateFileInUse) {
+		return err
+	}
+	if err != nil {
+		a.warnings = append(a.warnings, fmt.Errorf(
+			"%w: its lock file gave no lock, so nothing keeps out a second process with the same state file: %w",
+			errState, withoutPath(err)))
+	}
+	defer func() {
+		if err != nil {
+			releaseStateFile(a.lock)
+			a.lock = nil
+		}
+	}()
+	keys, stored, err := loadState(a.stateFile)
+	if err != nil {
+		return err
+	}
+	a.keys = keys
+
+	return a.restoreTargets(stored)
+}
+
 func (sk *stateKey) key() (*apiKey, error) {
 	if !validKeyID(sk.ID) {
 		return nil, errors.New("the id is not a key id")
@@ -209,9 +268,14 @@ func (a *api) startChange(ctx context.Context) error {
 	return nil
 }
 
-// waitForChange waits until the change in progress, if any, has ended.
-func (a *api) waitForChange() {
+// endChanges waits until the change in progress, if any, has ended, and
+// gives up the lock of the state file. Shutdown calls it once the workers
+// have ended: a change that gets its turn later sees that the relay is
+// stopping and writes nothing. A second call finds no lock to give up.
+func (a *api) endChanges() {
 	a.changing <- struct{}{}
+	releaseStateFile(a.lock)
+	a.lock = nil
 	<-a.changing
 }
 
