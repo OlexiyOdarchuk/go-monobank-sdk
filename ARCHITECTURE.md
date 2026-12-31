@@ -29,7 +29,8 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/baseurl       checks the base URL given to a client                -
 internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
-internal/dedupclaim    asks a deduper for an event, within 2 s               -
+internal/dedupclaim    asks a deduper for an event; time limit of a          -
+                       delivery's store calls before the function
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/inprogress    counts verified deliveries, for WaitForHandlers       -
@@ -1110,20 +1111,33 @@ first `OnRequest` still runs; the retry waits for it and finds the event recorde
 from the deduper's check on ends with the request, so once a delivery holds its key, a
 hang-up cannot leave it claimed but neither completed nor released.
 
-The function's context is made just before the function runs, so what comes earlier takes
-nothing from `EventTimeout`. The earlier steps have limits of their own. Waiting for a
-concurrent duplicate runs on the request's context, and until 3 s after the delivery arrived
+The function's context is made just before the function runs, so what comes earlier takes nothing
+from `EventTimeout`. The earlier steps have limits of their own. Waiting for a concurrent
+duplicate runs on the request's context, and until 3 s after the delivery arrived
 (`keylock.Left`): then the answer is 503, `OnError` hears of it, and the bank repeats the
 delivery. The 3 s are one budget of a delivery: the wait for the bank's key (`keycache`) and
-those of the relay end by then too. Every call of the deduper's store, and of the relay's
-`Options.Record`, gets 2 s on a detached context; a check (`Has`, `Claim`) that fails or takes
-longer is answered 503. So a delivery gets to the function within 3 s + 2 s, the bank's 5 s,
-except that a body may take `BodyTimeout`, longer than the 3 s, and a relay's `Record` can add
-2 s for its check and 2 s for its record. The limits only end a context: a store that ignores it
-is waited for. A `Claim` that failed may have taken the key. `internal/dedupclaim` releases it
-when `Claim` gave its token with the error, in 2 s more, so that 503 can come after 7 s; without
-one it could be another replica's, so it is left to the store's lease. A free key is taken
-however late it is. The direct calls of monobank-rs have the same limit.
+those of the relay end by then too. A store call before the function gets at most 2 s on a
+detached context; a check (`Has`, `Claim`) that fails or takes longer is answered 503. In
+`webhook` several come before the function, the deduper's check and those of the relay's
+`Options.Record`, and they have a limit together: until 4 s after the delivery arrived, or until
+they have used 2 s, whichever is later. The first lets slow stores use the time there is, the
+second leaves 2 s to a delivery that waited 3 s for the key. The limit travels as a value of the
+context (`dedupclaim.Share`), not as its deadline, since the relay's waits between the calls have
+limits of their own; the function's context does not have it. The limit ends when the handler's
+call of the relay returns, so a `Forward` that keeps the context for later starts a new one. Two
+calls have a least time whatever was used before. `Record.Has` has 0.5 s, in which a quick store
+answers, so a slow deduper does not cost the event. `Record.Add` has 1 s after the event was
+queued, since without the record the event would be relayed again after a restart. So the
+deduper's check is over within 3 s + 2 s of the arrival, the bank's 5 s, `Record.Has` within
+5.5 s, and the function starts within 6.5 s. Two things can add to that: a body may take
+`BodyTimeout`, longer than the 3 s, and for `OnUnknownType`, which runs although the deduper
+failed, the release of a failed claim comes before the relay and may take 2 s. Each call after
+the function (`Add`, `Complete`, `Release`) has 2 s of its own. The limits only end a context: a
+store that ignores it is waited for. A `Claim` that failed may have taken the key.
+`internal/dedupclaim` releases it when `Claim` gave its token with the error, in 2 s more, so
+that 503 can come after 7 s; without one it could be another replica's, so it is left to the
+store's lease. A free key is taken however late it is. The direct calls of monobank-rs have the
+same limit.
 
 The handler answers only after the function returns. `http.Server.Shutdown` waits for that
 over HTTP/1, but over HTTP/2 not once the sender has closed the connection. So each receiver
