@@ -29,6 +29,19 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 
 			return err
 		},
+		"access": func(t *testing.T) error {
+			c, err := corporate.New(corpAuth{})
+			require.NoError(t, err)
+
+			return c.CheckAuth(t.Context(), "r")
+		},
+		"rename": func(t *testing.T) error {
+			c, err := corporate.New(corpAuth{})
+			require.NoError(t, err)
+			_, err = c.Rename(t.Context(), "New")
+
+			return err
+		},
 		"settings": func(t *testing.T) error {
 			c, err := corporate.New(corpAuth{})
 			require.NoError(t, err)
@@ -49,10 +62,13 @@ func TestClientCalls_FieldsLeftOut(t *testing.T) {
 		"an unknown value too": {"personal", `{"clientId":"c","name":5,"accounts":[{"id":"a","type":"newCard"}]}`, false, []string{
 			dropped + "accounts[].type string", dropped + "name integer",
 		}},
-		"rates":              {"rates", `[{"currencyCodeA":840,"currencyCodeB":980,"rateBuy":"SECRET"}]`, false, []string{dropped + "[].rateBuy string"}},
-		"settings":           {"settings", `{"id":"k","canRename":"SECRET"}`, false, []string{dropped + "canRename string"}},
-		"statement field":    {"statement", `[{"id":"a","time":1,"amount":1,"hold":"SECRET"}]`, false, []string{dropped + "[].hold string"}},
-		"statement row":      {"statement", `[{"id":"a","time":1,"amount":1},{"id":"b","time":1,"amount":"SECRET"}]`, true, []string{"unparsed returned-decode-error [].amount string"}},
+		"rates":                  {"rates", `[{"currencyCodeA":840,"currencyCodeB":980,"rateBuy":"SECRET"}]`, false, []string{dropped + "[].rateBuy string"}},
+		"settings":               {"settings", `{"id":"k","canRename":"SECRET"}`, false, []string{dropped + "canRename string"}},
+		"statement field":        {"statement", `[{"id":"a","time":1,"amount":1,"hold":"SECRET"}]`, false, []string{dropped + "[].hold string"}},
+		"statement row":          {"statement", `[{"id":"a","time":1,"amount":1},{"id":"b","time":1,"amount":"SECRET"}]`, true, []string{"unparsed returned-decode-error [].amount string"}},
+		"a field the call needs": {"rename", `{"renameRequest":"SECRET"}`, true, []string{"unparsed returned-decode-error renameRequest string"}},
+		// CheckAuth does not give the field to the caller.
+		"access":             {"access", `{"validUntil":"SECRET"}`, false, nil},
 		"text of a currency": {"statement", `[{"id":"a","time":1,"amount":1,"currencyCode":"UAH"}]`, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

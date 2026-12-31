@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -99,4 +100,25 @@ func TestAnswer_keepsNotTooMany(t *testing.T) {
 	require.NoError(t, json.Unmarshal(fmt.Appendf(nil, `{"tags":[%s1]}`, strings.Repeat("1,", 1000)), a))
 	assert.Empty(t, got.Tags)
 	assert.Len(t, a.Dropped(), maxDropped)
+}
+
+// The field of the outer struct hides one of the same name, as in encoding/json.
+func TestAnswer_hiddenField(t *testing.T) {
+	type hidden struct {
+		M string `json:"n"`
+	}
+	type outer struct {
+		N int `json:"n"`
+		hidden
+	}
+	type inside struct {
+		hidden
+		N []int `json:"n"`
+	}
+	f, ok := field(reflect.TypeFor[outer](), "n")
+	assert.True(t, ok)
+	assert.Equal(t, reflect.Int, f.Type.Kind())
+	f, ok = field(reflect.TypeFor[inside](), "n")
+	assert.True(t, ok)
+	assert.Equal(t, reflect.Slice, f.Type.Kind())
 }

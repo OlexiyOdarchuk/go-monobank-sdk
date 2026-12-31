@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
@@ -98,4 +100,21 @@ func TestPage_leaves(t *testing.T) {
 	_, ok = standsFor(&p.All[0])
 	assert.False(t, ok)
 	assert.NoError(t, p.Refused())
+}
+
+// An error of a later request does not hide that rows were left out.
+func TestRange_joinsTheRefusalWithAnError(t *testing.T) {
+	var p Page
+	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","time":1700000009,"amount":"x"}]`), &p))
+	to := time.Unix(1_700_000_010, 0)
+	calls := 0
+	_, err := Range(t.Context(), to.AddDate(0, -2, 0), to, to, func(_, _ time.Time) (bank.Transactions, error) {
+		if calls++; calls == 1 {
+			return p.All, nil
+		}
+
+		return nil, assert.AnError
+	}, func(bank.Transaction) bool { t.Error("no row can be read"); return true })
+	require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
+	require.ErrorIs(t, err, assert.AnError)
 }

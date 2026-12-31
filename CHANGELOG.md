@@ -9,6 +9,8 @@
 
 ### Added
 
+- `bank.ErrStatementRowsUnreadable` — помилка виписки, частину рядків якої не вдалося прочитати
+  (#666), див. «Fixed».
 - **`WaitForHandlers(ctx)` у `webhook.Handler`, `acquiring.WebhookHandler`,
   `corporate.BankRequestHandler`, `corporate.SignatureCallbackHandler`,
   `installment.CallbackHandler` і `business.WebhookHandler` (#631)** чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
@@ -623,6 +625,28 @@
 
 ### Changed
 
+- **Увага: `corporate` і `personal` перевіряють відповіді зі статусом 200 суворіше (#666).**
+  - `CheckAuth` і `CheckAuthStatus`: доступ підтверджує лише порожній об'єкт JSON або об'єкт з
+    `validUntil` чи `prolongStatus`. Відповідь зі статусом без жодного описаного поля — помилка,
+    як і будь-яке інше тіло. `null` у `validUntil` означає доступ без кінця.
+  - `RevokeGrant` без `requestId`, `Rename` і `RenameCancel` без `renameRequest` — помилка
+    (`monobank.ErrEmptyResponse`), яка каже, що дію могло бути виконано, і де це перевірити:
+    `Grants` чи `GetSettings`. Помилка `nil` від `Rename` і `RenameCancel` означає лише, що банк
+    прийняв виклик: дивіться `RenameRequest.Status`.
+  - `SignatureStatus`, `PaymentStatus` і `RevokeGrant`: відповідь з іншим ID, ніж у запиті, —
+    помилка без результату.
+  - `SetWebHook`, `SetWebHookWithFilter`, `DeleteWebHook` і `SignatureCancel`: успіх — порожнє
+    тіло або цілий JSON без помилки в ньому. Інше тіло, наприклад сторінка проксі, — помилка, яка
+    каже, що операцію могло бути виконано.
+
+  Якщо ваші тести підставляють такі відповіді, доповніть їх.
+- **Увага: виписка в `personal` і `corporate` та `bank.DrainWindow` не приймають `from`, не
+  пізніший за 1970-01-01 UTC (#666).** Це нульовий `time.Time` або незаданий Unix-час; помилка —
+  `bank.ErrInvalidTimeRange`, запит не надсилається. Щоб прочитати всю історію, передайте дату,
+  раніше за яку рахунку не було.
+- **Увага: `corporate.New` не приймає `*auth.CorpAuthMaker`, що дорівнює `nil`
+  (`ErrEmptyAuthMaker`), а `UpdateCompany` — символи в `Permissions`, які не є латинськими літерами
+  (`ErrInvalidCompanyUpdate`) (#666).**
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
   - рахунок без `currency` в `Accounts` і `Account`, як і без `iban` чи `balance`;
@@ -2664,6 +2688,13 @@
 
 ### Fixed
 
+- **`corporate`, `personal` і `bank`: необов'язкове поле іншого типу JSON не губить усю відповідь
+  (#666).** Текст і прапорці читаються як відсутні, код валюти — і числом, і текстом. Це
+  стосується виписки, даних клієнта, банок, курсів, часу ключа банку, налаштувань компанії, стану
+  підпису та `expiresAt` у `RevokeGrant`. **Увага:** рядок виписки, у якому не читається сума,
+  баланс, комісія, кешбек чи код валюти, не повертається, а решта рядків приходить разом із
+  помилкою `bank.ErrStatementRowsUnreadable`; `TransactionsRange` та ітератор віддають її останньою.
+  Вебхуки читаються так само суворо, як і раніше.
 - **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
   має не той тип. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не

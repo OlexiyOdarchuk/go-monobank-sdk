@@ -34,7 +34,8 @@ internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/inprogress    counts verified deliveries, for WaitForHandlers       -
 internal/keylock       per-key lock that serializes webhook deliveries       -
-internal/lenient       error-body code read as text whatever its JSON type   -
+internal/lenient       values of another JSON type: text of error bodies,
+                       optional fields of an answer                         internal
 internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
@@ -157,7 +158,9 @@ bank checks the signature with the key from the body; they go without `X-Key-Id`
 A date that decides access never reads as "without end" when it cannot be read. In
 `GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
 the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
-could be read, and takes only a JSON object for an answer. A missing `expiresAt` is a pointer to
+could be read. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
+access, in `CheckAuth` too: a status answer without any described field is an error (decision of
+2026-12-31, as in monobank-rs). A missing `expiresAt` is a pointer to
 the zero time too, with no text: only null means "no expiry" (agreed with monobank-rs).
 
 A page of grants is read row by row. A number in a text field is kept as text
@@ -235,8 +238,8 @@ nothing beside it too; one that it cannot show always is, and a decoding error n
 there is. An error status that the caller expects is the caller's to read. `jar` also refuses an
 `errCode` of a type that holds no code.
 
-A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
-whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
+A `business`, `corporate` or `personal` write that needs nothing from its answer, deletes included,
+takes an empty body or any whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
 error that says that the operation may have been done (decision of 2026-12-31, agreed with
 monobank-rs). `PayslipPDF` gives only a body that starts with `%PDF-`.
 
@@ -386,7 +389,8 @@ and never sends a request with `from` equal to `to`, which the bank answers with
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
 Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
-a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+a request when `to` precedes `from` and when `from` is not later than 1970-01-01 UTC, which is
+a time that was not set. A later HTTP 400 remains an error alongside the rows
 already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
@@ -402,7 +406,11 @@ within one second, the rest of that second cannot be fetched, and the drain stop
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
 stops the drain with an error too. The statement calls themselves refuse a `null` answer and
 a row without `id`, `time` or `amount` (`internal/statement.Page`); `bank.Transaction` does
-not, because webhooks decode it as well. An open-ended `to` is
+not, because webhooks decode it as well. A row with an amount, a balance or a currency code that
+cannot be read is left out, because 0 would look like data, and the other rows come with
+`bank.ErrStatementRowsUnreadable`; a row whose `id` or `time` cannot be read is an error of the whole
+page, as it has no place in the walk. For the walk a stand-in keeps the place of a row that is left
+out, so a full page still counts 500, and `Range` gives the error at its end. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -472,6 +480,13 @@ one.
   (`openbanking/statement_wire.go`), so the same `Amount` in a balance or a payment stays
   strict, and so does `openbanking.Date`, the end of a consent. A decoding error names the
   field, not its value.
+- In the answers of `bank`, `personal` and `corporate` an optional field of another JSON type reads
+  as absent and does not cost the rest (`lenient.Into`): the call decodes strictly first, and only
+  when that fails looks for the members that do not fit. What the call needs is named there and
+  stays strict: ids, and the lists of accounts, jars, managed clients and signers with their TIN and
+  EDRPOU. It is the call that is lenient, not the models, so a webhook still refuses such an event.
+  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `RevokeGrant`)
+  is an error without a result.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
@@ -1463,8 +1478,10 @@ error answer, `Decoded` at a body it decoded itself. A package that decodes an a
 field that did not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls
 `Decoded` or `Missing` on it. `acquiring` reads every body itself, field by field, and gives
 `Decoded` the result: its error is an `undoc.FieldError`, which names the field the call could not
-use, so the report is about that one and not about an optional field that is odd too. A missing
-field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
+use, so the report is about that one and not about an optional field that is odd too. An optional
+field that `lenient.Into` left out is reported at the end of the call as an unknown value, with the
+JSON type that came, and a statement row that was left out as an answer that does not decode.
+A missing field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
 sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
 answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
 Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be
