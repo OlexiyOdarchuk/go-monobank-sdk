@@ -140,3 +140,26 @@ func TestLockFileOpenErrors(t *testing.T) {
 		})
 	}
 }
+
+// A directory can be opened for reading, and flock takes it.
+func TestLockFileThatIsADirectoryNotToBeWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json.lock")
+	require.NoError(t, os.Mkdir(path, 0o700))
+	var opened *os.File
+	l := stateLocker{try: tryLock, open: func(path string, flag int, perm os.FileMode) (*os.File, error) {
+		if flag != os.O_RDONLY {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.EACCES}
+		}
+		var err error
+		opened, err = os.OpenFile(path, flag, perm)
+
+		return opened, err
+	}}
+	f, err := l.take(path)
+	assert.Nil(t, f)
+	require.ErrorIs(t, err, errDirectory)
+	require.NotErrorIs(t, err, ErrStateFileInUse)
+	_, warns := errors.AsType[*noLockError](err)
+	assert.False(t, warns)
+	require.ErrorIs(t, opened.Close(), os.ErrClosed)
+}
